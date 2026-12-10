@@ -35,6 +35,7 @@ failed=0
 count=0
 while IFS=$'\t' read -r name expected path; do
   [[ -z "$name" || "$name" == \#* ]] && continue
+  path="${path%$'\r'}"
   file="$DEST/$name"
   if [[ ! -f "$file" || "$(sha256 "$file")" != "$expected" ]]; then
     if ! curl -sfL --retry 3 -o "$file.part" "$BASE/$(urlencode "$path")"; then

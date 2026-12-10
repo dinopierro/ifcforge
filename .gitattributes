@@ -1,0 +1,4 @@
+# Data files and scripts read by shell tools keep LF line endings on every
+# platform (a CR would end up in URLs and checksums on Windows checkouts).
+*.tsv text eol=lf
+*.sh text eol=lf

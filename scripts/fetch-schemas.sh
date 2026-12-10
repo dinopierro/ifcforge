@@ -36,6 +36,7 @@ mkdir -p "$DEST"
 failed=0
 count=0
 while IFS=$'\t' read -r id express identifiers approximates status lenient release expected url; do
+  url="${url%$'\r'}"
   [[ -z "$id" || "$id" == \#* ]] && continue
   if $only_current && [[ "$status" != "current" ]]; then continue; fi
   if (( ${#wanted[@]} )) && [[ ! " ${wanted[*]} " =~ " $id " ]]; then continue; fi

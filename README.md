@@ -33,6 +33,7 @@ ifcforge aims to cover the openBIM standards published by [buildingSMART Interna
 | [`crates/ifcforge-schema`](crates/ifcforge-schema) | Compiles EXPRESS into the **Schema IR**, the language-neutral, resolved description of a schema | ✅ |
 | [`tools/ifcforge-cli`](tools/ifcforge-cli) | `ifcforge` command-line tool | ✅ |
 | [`crates/ifcforge-step`](crates/ifcforge-step) | Streaming STEP Part 21 reader (editions 1–3) with schema validation; writer next | 🚧 |
+| [`crates/ifcforge-eval`](crates/ifcforge-eval) | EXPRESS evaluator: functions, derived and inverse attributes, and every rule of a schema (WHERE, UNIQUE, inverse cardinalities, global rules) | ✅ |
 | `crates/ifcforge-model` | Schema-driven runtime with an SDAI-style API | Next |
 | `crates/ifcforge-geometry`, `viewer/` | Geometry engine and viewer | Planned |
 
@@ -62,6 +63,7 @@ cargo run --release -p ifcforge-cli -- schema compile-all
 # Read a Part 21 file: header, statistics, validation, one instance
 cargo run --release -p ifcforge-cli -- step info model.ifc
 cargo run --release -p ifcforge-cli -- step check model.ifc
+cargo run --release -p ifcforge-cli -- step check model.ifc --rules   # also the schema's rules
 cargo run --release -p ifcforge-cli -- step get model.ifc '#42'
 ```
 
@@ -81,9 +83,27 @@ The compiler checks the schema as ISO 10303-11 requires: name resolution in decl
 
 `StepFile::open` reads a file once, in fixed-size chunks, from any `ByteSource` (a buffer, a file, or a browser blob). It parses the header and the edition 3 ANCHOR, REFERENCE and SIGNATURE sections and builds an index of 16 bytes per entity instance, stored in fixed pages so that it never over-allocates; instances are decoded only on request, by id or in file order. Strings are decoded with every control directive of ISO 10303-21 (`\S\`, `\PA\`–`\PI\` with ISO 8859-1 to 8859-9, `\X\`, `\X2\`, `\X4\`). Malformed input never panics: tolerant mode reports problems and reads what it can, strict mode rejects the file at the first error.
 
-`validate` checks every instance against the compiled schema: known and instantiable types, complex instances (Annex B combinations, alphabetical order), attribute counts, `$` and `*`, value kinds, enumeration items, SELECT members and typed values, aggregate sizes, string and binary widths, and references to existing instances of a compatible type. WHERE rules, UNIQUE rules, inverse cardinalities and global rules need the EXPRESS evaluator and come next.
+`validate` checks every instance against the compiled schema: known and instantiable types, complex instances (Annex B combinations, alphabetical order), attribute counts, `$` and `*`, value kinds, enumeration items, SELECT members and typed values, aggregate sizes, string and binary widths, and references to existing instances of a compatible type. The rules of the schema are checked by `ifcforge-eval` (below).
 
-All 35 buildingSMART certification datasets (IFC2x3 TC1, IFC4 ADD2 TC1, IFC4.3 ADD2) read and validate in strict mode without any diagnostic. Measured on a synthetic IFC4 file of 1 GB (18 million instances) on an Apple silicon laptop: scan 2.3 s (about 420 MiB/s) with a peak of 290 MB, full validation about 120 MiB/s.
+All 35 buildingSMART certification datasets (IFC2x3 TC1, IFC4 ADD2 TC1, IFC4.3 ADD2) read and validate in strict mode without any diagnostic. Measured on a synthetic IFC4 file of 1 GB (18 million instances) on an Apple silicon laptop: scan 2.3 s (about 420 MiB/s) with a peak of 290 MB, full validation about 135 MiB/s.
+
+### Checking the rules of a schema
+
+`ifcforge-eval` runs EXPRESS on a population read by `ifcforge-step`: every expression and statement of ISO 10303-11 (three-valued logic, aggregates and their operators, `QUERY`, intervals, `LIKE`, entity constructors and `||`, `ALIAS`, `CASE`, `REPEAT` with `WHILE`/`UNTIL`, `ESCAPE`/`SKIP`, `VAR` parameters), the built-in functions and procedures of clause 15 (`TYPEOF`, `USEDIN`, `ROLESOF`, `SIZEOF`, `NVL`, `VALUE_UNIQUE`, `HIINDEX`, …), derived attributes (including redeclarations written as `*`) and inverse attributes. `check_rules` checks, in one pass over the file:
+
+- the WHERE rules of every entity and of every defined type, through alias chains, selects and aggregates;
+- the UNIQUE rules of entities, across all instances of the entity and its subtypes;
+- the cardinality of inverse attributes (`SET [1:?]`, `SET [0:1]`, single-valued), honouring redeclarations;
+- the uniqueness of the elements of `SET` and `... OF UNIQUE` aggregates;
+- global rules (`RULE ... FOR`), on the extents of their entities;
+- the values of derived attributes against their declared types: type rules, aggregate sizes, string widths and unique elements (an `ARRAY [0:n]` built by a function must have its `n + 1` elements);
+- aggregate bounds of explicit attributes that depend on other values (`LIST [1:SELF\IfcVoxelData.GridSize]`); fixed bounds are already checked when the file is validated.
+
+A rule is violated only when it evaluates to FALSE (UNKNOWN satisfies it, and a UNIQUE rule ignores instances with an indeterminate value); a rule that cannot be evaluated is reported separately. Evaluation is bounded in steps and in stack, so a looping or deeply recursive function ends with an error and never hangs or overflows, also on small WebAssembly stacks.
+
+Instances are decoded on demand through a small cache. Inverse attributes, `USEDIN` and `ROLESOF` use a reverse reference index built on first use from the raw bytes, without decoding: 4 bytes per instance and 5 per reference, with the attribute holding each reference so that most inverse attributes are resolved without reading the referencing instances. Functions are pure, so the results of recent calls are remembered (4,096 slots, small arguments and results only) and a call repeated with the same arguments is not evaluated again. UNIQUE rules keep 8 bytes per instance (a keyed 32-bit hash of the values and the position); instances whose hashes match are compared value by value at the end.
+
+Every rule holds on the 35 certification datasets (about 522,000 evaluations). Targeted mutations of the IFC4 and IFC4.3 datasets are all detected, 1,040 of 1,040: zero directions, negative lengths, parallel axes, wrong representation types, user-defined types without a name, wrong units, mixed dimensions, self-aggregation, wrong type objects, ratios out of range, duplicate GlobalIds, a second project, repeated set elements, an object typed twice. On the synthetic 1 GB IFC4 file: 112 million rule evaluations in about 46 s (22 MiB/s), with a peak of 502 MB.
 
 ## License
 

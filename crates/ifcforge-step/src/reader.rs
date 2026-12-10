@@ -919,16 +919,52 @@ impl<S: ByteSource> StepFile<S> {
     /// Position (in file order) of instance `#id`.
     pub fn position(&self, id: u64) -> Option<usize> {
         let n = self.entries.len();
-        let (mut lo, mut hi) = (0, n);
+        if n == 0 {
+            return None;
+        }
+        let key = |k: usize| self.id_at(self.sorted_index(k));
+        // Ids ascend through `by_id` and are usually close to evenly
+        // spread: a few interpolation probes, then bisection (which also
+        // bounds the cost on adversarial numbering).
+        let (mut lo, mut hi) = (0usize, n - 1);
+        let (mut id_lo, mut id_hi) = (key(lo), key(hi));
+        if id < id_lo || id > id_hi {
+            return None;
+        }
+        for _ in 0..4 {
+            if id_lo == id {
+                return Some(self.sorted_index(lo));
+            }
+            if id_hi == id {
+                return Some(self.sorted_index(hi));
+            }
+            if hi <= lo + 1 {
+                return None;
+            }
+            let span = (id_hi - id_lo) as u128;
+            let off = ((id - id_lo) as u128 * (hi - lo) as u128 / span) as usize;
+            let mid = (lo + off).clamp(lo + 1, hi - 1);
+            let m = key(mid);
+            if m == id {
+                return Some(self.sorted_index(mid));
+            }
+            if m < id {
+                (lo, id_lo) = (mid, m);
+            } else {
+                (hi, id_hi) = (mid, m);
+            }
+        }
+        // key(lo) < id < key(hi).
+        let (mut lo, mut hi) = (lo + 1, hi);
         while lo < hi {
             let mid = (lo + hi) / 2;
-            if self.id_at(self.sorted_index(mid)) < id {
+            if key(mid) < id {
                 lo = mid + 1;
             } else {
                 hi = mid;
             }
         }
-        (lo < n && self.id_at(self.sorted_index(lo)) == id).then(|| self.sorted_index(lo))
+        (key(lo) == id).then(|| self.sorted_index(lo))
     }
 
     pub fn contains(&self, id: u64) -> bool {
@@ -997,6 +1033,13 @@ impl<S: ByteSource> StepFile<S> {
         &self,
         mut f: impl FnMut(usize, Result<Instance, DecodeError>) -> bool,
     ) -> io::Result<()> {
+        let strict = self.options.strict;
+        self.for_each_raw(|k, bytes| f(k, decode_instance(bytes, strict)))
+    }
+
+    /// Like [`StepFile::for_each`], but gives the bytes of each instance
+    /// (from its name to the closing `;`) without decoding them.
+    pub fn for_each_raw(&self, mut f: impl FnMut(usize, &[u8]) -> bool) -> io::Result<()> {
         let block = self.options.chunk_size.max(1 << 16) as u64;
         let mut buf = Vec::new();
         let mut i = 0;
@@ -1018,7 +1061,7 @@ impl<S: ByteSource> StepFile<S> {
             for k in i..j {
                 let (s, e) = self.span(k);
                 let bytes = &buf[(s - start) as usize..(e - start) as usize];
-                if !f(k, decode_instance(bytes, self.options.strict)) {
+                if !f(k, bytes) {
                     return Ok(());
                 }
             }

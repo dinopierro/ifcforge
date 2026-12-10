@@ -6,6 +6,16 @@ version = 4
 name = "ifcforge-cli"
 version = "0.1.0"
 dependencies = [
+ "ifcforge-eval",
+ "ifcforge-express",
+ "ifcforge-schema",
+ "ifcforge-step",
+]
+
+[[package]]
+name = "ifcforge-eval"
+version = "0.1.0"
+dependencies = [
  "ifcforge-express",
  "ifcforge-schema",
  "ifcforge-step",

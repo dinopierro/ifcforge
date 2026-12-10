@@ -19,6 +19,7 @@ struct StepArgs<'a> {
     strict: bool,
     schema: Option<&'a str>,
     max: usize,
+    rules: bool,
 }
 
 fn step_args<'a>(args: &[&'a str]) -> Result<StepArgs<'a>, Failure> {
@@ -27,11 +28,13 @@ fn step_args<'a>(args: &[&'a str]) -> Result<StepArgs<'a>, Failure> {
         strict: false,
         schema: None,
         max: 50,
+        rules: false,
     };
     let mut it = args.iter();
     while let Some(&a) = it.next() {
         match a {
             "--strict" => out.strict = true,
+            "--rules" => out.rules = true,
             "--schema" => out.schema = Some(it.next().ok_or(Failure::Usage)?),
             "--max" => {
                 out.max = it
@@ -211,11 +214,47 @@ pub(crate) fn check(args: &[&str]) -> Result<(), Failure> {
     print_diagnostics(&f.diagnostics, a.max);
     print_diagnostics(&v.diagnostics, a.max);
     let unknown: u64 = v.unknown_types.iter().map(|(_, n)| n).sum();
+    let mut failed_rules = 0;
+    if a.rules {
+        let t2 = Instant::now();
+        let options = ifcforge_eval::RuleOptions {
+            max_failures: a.max,
+            ..Default::default()
+        };
+        let r = ifcforge_eval::check_rules(&f, &ir, &options)
+            .map_err(|e| format!("{}: {e}", a.file))?;
+        let secs = t2.elapsed().as_secs_f64();
+        println!(
+            "rules         {} evaluations on {} instances in {:.0} ms",
+            r.evaluations,
+            r.instances,
+            secs * 1000.0
+        );
+        for x in &r.failures {
+            println!("  error: {x}");
+        }
+        let hidden = r.violations + r.errors - r.failures.len() as u64;
+        if hidden > 0 {
+            println!("  ... and {hidden} more");
+        }
+        println!(
+            "              {} unknown (satisfied), {} violated, {} not evaluable",
+            r.unknown, r.violations, r.errors
+        );
+        failed_rules = r.violations + r.errors;
+    }
     println!(
-        "result        {} errors, {} warnings, {} instances of unknown types",
-        errors, warnings, unknown
+        "result        {} errors, {} warnings, {} instances of unknown types{}",
+        errors,
+        warnings,
+        unknown,
+        if a.rules {
+            format!(", {failed_rules} rule failures")
+        } else {
+            String::new()
+        }
     );
-    if errors + unknown > 0 {
+    if errors + unknown + failed_rules > 0 {
         return Err(Failure::Message("the file is not valid".into()));
     }
     Ok(())

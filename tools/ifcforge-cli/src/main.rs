@@ -46,9 +46,13 @@ USAGE:
         Scan a Part 21 file: header, sections, instance counts, index size
         and speed, and any syntax problem found.
 
-    ifcforge step check <FILE.ifc> [--strict] [--schema SCHEMA] [--max N]
+    ifcforge step check <FILE.ifc> [--strict] [--schema SCHEMA] [--rules] [--max N]
         Check every instance against the file's schema (FILE_SCHEMA, or
-        --schema): types, attribute counts, values, references.
+        --schema): types, attribute counts, values, references. --rules also
+        checks the rules of the schema: WHERE rules of entities and types,
+        UNIQUE rules, inverse cardinalities, unique aggregate elements,
+        global rules, derived attribute values and bounds that depend on
+        other values.
 
     ifcforge step get <FILE.ifc> #<ID> [--schema SCHEMA]
         Decode one instance, with attribute names when the schema is known.

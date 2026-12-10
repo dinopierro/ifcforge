@@ -123,10 +123,17 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v5
+      # Only the packages: the github-pages artifact (artifact.tar) is not
+      # a release asset.
       - uses: actions/download-artifact@v4
         with:
+          pattern: console-*
           path: dist
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: web
+          path: dist
       - name: Checksums
         run: cd dist && sha256sum * > SHA256SUMS.txt
       - name: Create the release

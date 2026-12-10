@@ -1,0 +1,198 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 Dino Pierro and ifcforge contributors
+
+//! The ifcforge geometry engine: turns the geometric representations of an
+//! IFC model into triangle meshes, placed in project or map coordinates.
+//!
+//! Everything is computed in double precision, in metres and radians,
+//! whatever the units of the file. Placements follow the IFC functions
+//! (IfcBuildAxes, IfcBaseAxis...), and the georeferencing a file declares
+//! (`IfcMapConversion`, `IfcMapConversionScaled`, `IfcRigidOperation`, or
+//! the IFC2x3 property sets) is applied in [`Coordinates::Map`].
+
+mod access;
+mod alignment;
+mod boolean;
+pub mod curve;
+pub mod export;
+mod georef;
+pub mod math;
+pub mod mesh;
+mod placement;
+pub mod profile;
+mod shape;
+pub mod solid;
+mod style;
+mod surface;
+pub mod triangulate;
+mod units;
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+use ifcforge_model::Model;
+
+pub use access::Reader;
+pub use curve::{Curve, Tol};
+pub use export::ExportSummary;
+pub use georef::{Crs, GeorefMethod, Georeference, Location, SiteLocation};
+pub use math::{Aabb, Transform, Vec2, Vec3};
+pub use mesh::Mesh;
+pub use profile::{Profile, Region};
+pub use shape::Shape;
+pub use solid::Piece;
+pub use style::Color;
+pub use units::Units;
+
+/// A problem with the geometry of an instance.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GeomError {
+    pub instance: Option<u64>,
+    pub message: String,
+}
+
+impl GeomError {
+    pub fn at(instance: u64, message: impl Into<String>) -> GeomError {
+        GeomError {
+            instance: Some(instance),
+            message: message.into(),
+        }
+    }
+
+    pub fn new(message: impl Into<String>) -> GeomError {
+        GeomError {
+            instance: None,
+            message: message.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for GeomError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.instance {
+            Some(i) => write!(f, "#{i}: {}", self.message),
+            None => f.write_str(&self.message),
+        }
+    }
+}
+
+impl std::error::Error for GeomError {}
+
+/// The coordinate system of the results.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Coordinates {
+    /// The project's engineering coordinates (the world coordinate system
+    /// of the model context applied).
+    Project,
+    /// Map coordinates when the file is georeferenced (eastings,
+    /// northings, height, in metres), else project coordinates.
+    #[default]
+    Map,
+}
+
+/// How geometry is computed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Options {
+    pub coordinates: Coordinates,
+    /// The largest distance, in metres, between a curve and the segments
+    /// that approximate it.
+    pub chord_tolerance: f64,
+    /// The largest angle, in radians, between two segments of a curve.
+    pub angle_tolerance: f64,
+    /// Segments for a full circle, at most.
+    pub max_circle_segments: usize,
+    /// Whether openings (`IfcRelVoidsElement`) are cut from the elements.
+    pub openings: bool,
+    /// Whether spaces, spatial zones and external spatial elements are
+    /// among the products exported.
+    pub spaces: bool,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Options {
+            coordinates: Coordinates::Map,
+            chord_tolerance: 0.001,
+            angle_tolerance: 0.2,
+            max_circle_segments: 128,
+            openings: true,
+            spaces: false,
+        }
+    }
+}
+
+/// Geometry of one model.
+pub struct Engine<'m> {
+    pub(crate) r: Reader<'m>,
+    pub units: Units,
+    pub location: Location,
+    pub options: Options,
+    pub(crate) placements: RefCell<HashMap<u64, Transform>>,
+    pub(crate) styles: RefCell<Option<HashMap<u64, Color>>>,
+    pub(crate) materials: RefCell<Option<HashMap<u64, Color>>>,
+    pub(crate) voids: RefCell<Option<HashMap<u64, Vec<u64>>>>,
+    pub(crate) curves: RefCell<HashMap<u64, std::rc::Rc<curve::Curve>>>,
+}
+
+impl std::fmt::Debug for Engine<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Engine")
+            .field("units", &self.units)
+            .field("location", &self.location)
+            .finish()
+    }
+}
+
+impl<'m> Engine<'m> {
+    pub fn new(model: &'m Model, options: Options) -> Engine<'m> {
+        let r = Reader::new(model);
+        let units = Units::of_project(&r);
+        let mut e = Engine {
+            r,
+            units,
+            location: Location::default(),
+            options,
+            placements: RefCell::default(),
+            styles: RefCell::default(),
+            materials: RefCell::default(),
+            voids: RefCell::default(),
+            curves: RefCell::default(),
+        };
+        let units = e.units.clone();
+        e.location = Location::read(&e.r, &units, &e);
+        e
+    }
+
+    pub fn reader(&self) -> &Reader<'m> {
+        &self.r
+    }
+
+    /// Whether results are in map coordinates.
+    pub fn in_map_coordinates(&self) -> bool {
+        self.options.coordinates == Coordinates::Map && self.map_transform().is_some()
+    }
+
+    fn map_transform(&self) -> Option<Transform> {
+        self.location.georeference.as_ref().and_then(|g| g.to_map)
+    }
+
+    /// From coordinates relative to the world coordinate system (object
+    /// placements) to the coordinates of the results.
+    pub fn frame(&self) -> Transform {
+        match (self.options.coordinates, self.map_transform()) {
+            (Coordinates::Map, Some(m)) => m,
+            _ => self.location.world,
+        }
+    }
+
+    /// The placement of a product (its `ObjectPlacement`) in the
+    /// coordinates of the results.
+    pub fn product_placement(&self, product: u64) -> Result<Transform, GeomError> {
+        let p = self.r.inst(product)?;
+        let local = match access::reference(self.r.attr(&p, "ObjectPlacement")) {
+            Some(id) => self.object_placement(id)?,
+            None => Transform::IDENTITY,
+        };
+        Ok(self.frame().then_after(&local))
+    }
+}

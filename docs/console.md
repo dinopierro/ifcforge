@@ -191,6 +191,29 @@ The full report goes to `<output name>.migration.html` and `<output name>.migrat
 
 `ifcforge schema diff <FROM> <TO>` prints what a migration between two schemas changes, from the schemas alone, marking with `LOSS` what loses information.
 
+## Geometry
+
+```bash
+ifcforge geometry house.ifc house.glb
+ifcforge geometry bridge.ifcZIP bridge.obj --coordinates project --tolerance 5
+ifcforge geometry site.ifc --info
+```
+
+`geometry` computes the shape of every product and writes it as glTF binary (`.glb`: a node per product, y up, ready for any glTF viewer) or Wavefront OBJ (`.obj` and its `.mtl`, z up, full precision). Openings are cut from the elements that host them (`--no-openings`: not), and spaces are left out (`--spaces`: included).
+
+When the file is georeferenced, the output is in map coordinates: the conversion to the CRS (scale, rotation and offsets) is applied to every product. `--coordinates project` keeps project coordinates. `--info` prints the units, the CRS, the offsets, rotation and scale, and the site, for example:
+
+```
+units     length MILLIMETRE (0.001 m), angle RADIAN (1 rad)
+georef    MapConversion (#20)
+crs       EPSG:32760 (EPSG:32760 - WGS 84 / UTM zone 60S)
+datum     WGS 84
+offsets   eastings 729013.3488297004 m, northings 9063992.684697364 m, height 1.3000000000000018 m
+rotation  60.000000000° anticlockwise from grid east, scale 0.001
+```
+
+`--tolerance` is the largest distance between a curve and its chords, in millimetres (default 1). `--memory`, `--schemas` and `--offline` work as for `check`. The output is written to `<output>.part` and renamed when complete, so an interrupted run never leaves a truncated file. The exit status is 0 when written, 1 when written but some items could not be meshed (listed), 2 when nothing was written and 3 for a usage error. What is read and how coordinates are computed is in [geometry](geometry.md).
+
 ## Other commands
 
 The program also exposes lower-level tools: `ifcforge step info` (header, sections, statistics and speed of a Part 21 file), `ifcforge step check`, `ifcforge step get <file> #<id>` (decode one instance), and the `ifcforge schema` commands. `ifcforge --help` lists them all.

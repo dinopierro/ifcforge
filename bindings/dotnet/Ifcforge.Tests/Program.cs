@@ -167,6 +167,37 @@ using (var fresh = Model.New(schemas, "IFC4X3_ADD2"))
     Check(Encoding.UTF8.GetString(fresh.ToBytes()).Contains("#2=IFCAXIS2PLACEMENT3D(#1,$,$);"), "new model written");
 }
 
+// Geometry.
+{
+    using var m = Model.Open(sample, schemas);
+    ulong wall = m.InstancesOf("IfcWall")[0];
+    var shape = m.Geometry([wall])[0]!;
+    Check((ulong)shape["product"]! == wall && shape["placement"]!.AsArray().Count == 16, "geometry of a wall");
+    int Triangles(JsonNode s) => s["pieces"]![0]!["indices"]!.AsArray().Count / 3;
+    Check(Triangles(shape) > 12, "opening cut from the wall");
+    Check(Triangles(m.Geometry([wall], new GeometryOptions { Openings = false })[0]!) == 12, "wall without openings");
+    Check(m.Geometry().Count >= 2, "geometry of every product");
+    Check((string)m.Location(new GeometryOptions { Coordinates = "project" })["coordinates"]! == "project", "location");
+    var steps = new List<string>();
+    var glb = m.GeometryBytes(progress: (s, d, t, x) => steps.Add(s));
+    Check(Encoding.ASCII.GetString(glb, 0, 4) == "glTF" && steps.Contains("geometry"), "GLB with progress");
+    using var obj = new MemoryStream();
+    m.WriteGeometryTo(obj, GeometryFormat.Obj);
+    Check(obj.ToArray().SequenceEqual(m.GeometryBytes(GeometryFormat.Obj)), "streamed OBJ");
+    var streamed = new List<GeometryShape>();
+    m.StreamGeometry(streamed.Add);
+    var bodies = m.Geometry().Where(s => s!["placement"] is not null).ToList();
+    Check(streamed.Select(s => s.Product).SequenceEqual(bodies.Select(s => (ulong)s!["product"]!)), "streamed products");
+    Check(streamed.Zip(bodies).All(p => p.First.Pieces.Select(x => x.Indices.Length).SequenceEqual(p.Second!["pieces"]!.AsArray().Select(x => x!["indices"]!.AsArray().Count))), "streamed pieces");
+    try
+    {
+        m.StreamGeometry(_ => throw new InvalidOperationException("stop"));
+        Check(false, "a handler's exception stops the stream");
+    }
+    catch (InvalidOperationException) { }
+    Throws(8, () => m.Geometry(options: new GeometryOptions { Tolerance = -1 }), "bad geometry options");
+}
+
 // Migration between schema versions.
 {
     var preview = Ifc.MigrationPreview(schemas, "IFC4", "IFC2X3");

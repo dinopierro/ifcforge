@@ -604,3 +604,286 @@ pub fn write(h: &Handle, format: i32) -> Result<Vec<u8>> {
         f => Err(argument(format!("unknown format {f}"))),
     }
 }
+
+// --- Geometry ----------------------------------------------------------
+
+/// Geometry output formats of [`geometry_write`].
+pub const GEOMETRY_GLB: i32 = 0;
+pub const GEOMETRY_OBJ: i32 = 1;
+
+/// Geometry options from JSON (`null` or absent fields: the defaults):
+/// `{"coordinates": "map"|"project", "tolerance": metres, "angle": radians,
+/// "openings": bool, "spaces": bool}`.
+pub fn geometry_options(json: Option<&str>) -> Result<ifcforge_geometry::Options> {
+    let mut o = ifcforge_geometry::Options::default();
+    let Some(text) = json.filter(|t| !t.trim().is_empty()) else {
+        return Ok(o);
+    };
+    let j: Json = serde_json::from_str(text).map_err(|e| argument(format!("options: {e}")))?;
+    if j.is_null() {
+        return Ok(o);
+    }
+    let Some(map) = j.as_object() else {
+        return Err(argument("options must be a JSON object"));
+    };
+    for (k, v) in map {
+        if v.is_null() {
+            continue;
+        }
+        match k.as_str() {
+            "coordinates" => {
+                o.coordinates = match v.as_str() {
+                    Some("map") => ifcforge_geometry::Coordinates::Map,
+                    Some("project") => ifcforge_geometry::Coordinates::Project,
+                    _ => return Err(argument("coordinates: \"map\" or \"project\"")),
+                }
+            }
+            "tolerance" => {
+                o.chord_tolerance = v
+                    .as_f64()
+                    .filter(|x| *x > 0.0 && x.is_finite())
+                    .ok_or_else(|| argument("tolerance: a positive number of metres"))?
+            }
+            "angle" => {
+                o.angle_tolerance = v
+                    .as_f64()
+                    .filter(|x| *x > 0.0 && x.is_finite())
+                    .ok_or_else(|| argument("angle: a positive number of radians"))?
+            }
+            "openings" => {
+                o.openings = v.as_bool().ok_or_else(|| argument("openings: a boolean"))?
+            }
+            "spaces" => o.spaces = v.as_bool().ok_or_else(|| argument("spaces: a boolean"))?,
+            other => return Err(argument(format!("options: unknown field '{other}'"))),
+        }
+    }
+    Ok(o)
+}
+
+fn io_error(e: std::io::Error) -> Error {
+    Error::from(ModelError::Io(e.to_string()))
+}
+
+/// Writes the geometry in `format` to `out` (GLB keeps its binary chunk
+/// in memory until the end).
+pub fn geometry_write_to<W: std::io::Write>(
+    h: &Handle,
+    format: i32,
+    options: Option<&str>,
+    out: W,
+    progress: Option<Progress>,
+) -> Result<()> {
+    let engine = ifcforge_geometry::Engine::new(&h.model, geometry_options(options)?);
+    let mut report = |done: usize, total: usize| {
+        if let Some(p) = &progress {
+            p("geometry", done as u64, total as u64, "");
+        }
+    };
+    match format {
+        GEOMETRY_GLB => engine
+            .write_glb(out, std::io::Cursor::new(Vec::new()), Some(&mut report))
+            .map(drop)
+            .map_err(io_error),
+        GEOMETRY_OBJ => engine
+            .write_obj(out, None, Some(&mut report))
+            .map(drop)
+            .map_err(io_error),
+        f => Err(argument(format!("unknown geometry format {f}"))),
+    }
+}
+
+/// Streams every product's shape to `out` in the binary format of
+/// `Engine::write_stream`.
+pub fn geometry_stream_to<W: std::io::Write>(
+    h: &Handle,
+    options: Option<&str>,
+    out: W,
+    progress: Option<Progress>,
+) -> Result<()> {
+    let engine = ifcforge_geometry::Engine::new(&h.model, geometry_options(options)?);
+    let mut report = |done: usize, total: usize| {
+        if let Some(p) = &progress {
+            p("geometry", done as u64, total as u64, "");
+        }
+    };
+    engine
+        .write_stream(out, Some(&mut report))
+        .map(drop)
+        .map_err(io_error)
+}
+
+/// The geometry in `format`, in memory.
+pub fn geometry_write(
+    h: &Handle,
+    format: i32,
+    options: Option<&str>,
+    progress: Option<Progress>,
+) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    geometry_write_to(h, format, options, &mut out, progress)?;
+    Ok(out)
+}
+
+/// The shapes of products (all of them for an empty list) as JSON: the
+/// placement (16 numbers, by column) and, per piece, the colour, the
+/// positions (product coordinates, metres) and the triangles.
+pub fn geometry_json(h: &Handle, ids: &[u64], options: Option<&str>) -> Result<String> {
+    let engine = ifcforge_geometry::Engine::new(&h.model, geometry_options(options)?);
+    let ids: Vec<u64> = if ids.is_empty() {
+        engine.products()
+    } else {
+        ids.to_vec()
+    };
+    let num = |v: f64| {
+        if v.is_finite() {
+            format!("{v}")
+        } else {
+            "null".into()
+        }
+    };
+    let mut s = String::from("[");
+    for (k, id) in ids.iter().enumerate() {
+        if k > 0 {
+            s.push(',');
+        }
+        let shape = match engine.product_shape(*id) {
+            Ok(Some(shape)) => shape,
+            Ok(None) => {
+                let _ = write!(
+                    s,
+                    "{{\"product\":{id},\"placement\":null,\"pieces\":[],\"errors\":[]}}"
+                );
+                continue;
+            }
+            Err(e) => {
+                let _ = write!(
+                    s,
+                    "{{\"product\":{id},\"placement\":null,\"pieces\":[],\"errors\":[{{\"instance\":{},\"message\":{}}}]}}",
+                    e.instance.map_or("null".into(), |i| i.to_string()),
+                    quote(&e.message)
+                );
+                continue;
+            }
+        };
+        let cols: Vec<String> = shape
+            .placement
+            .to_columns()
+            .iter()
+            .map(|v| num(*v))
+            .collect();
+        let _ = write!(
+            s,
+            "{{\"product\":{id},\"placement\":[{}],\"pieces\":[",
+            cols.join(",")
+        );
+        for (j, p) in shape.pieces.iter().enumerate() {
+            let mut mesh = p.mesh.clone();
+            mesh.compact();
+            if j > 0 {
+                s.push(',');
+            }
+            let color = p.color.map_or("null".into(), |c| {
+                format!("[{},{},{},{}]", c.r, c.g, c.b, c.a)
+            });
+            let _ = write!(s, "{{\"item\":{},\"color\":{color},\"positions\":[", p.item);
+            for (i, v) in mesh.positions.iter().enumerate() {
+                let _ = write!(
+                    s,
+                    "{}{},{},{}",
+                    if i > 0 { "," } else { "" },
+                    num(v.x),
+                    num(v.y),
+                    num(v.z)
+                );
+            }
+            s.push_str("],\"indices\":[");
+            for (i, t) in mesh.triangles.iter().enumerate() {
+                let _ = write!(
+                    s,
+                    "{}{},{},{}",
+                    if i > 0 { "," } else { "" },
+                    t[0],
+                    t[1],
+                    t[2]
+                );
+            }
+            s.push_str("]}");
+        }
+        s.push_str("],\"errors\":[");
+        for (j, e) in shape.errors.iter().enumerate() {
+            let _ = write!(
+                s,
+                "{}{{\"instance\":{},\"message\":{}}}",
+                if j > 0 { "," } else { "" },
+                e.instance.map_or("null".into(), |i| i.to_string()),
+                quote(&e.message)
+            );
+        }
+        s.push_str("]}");
+    }
+    s.push(']');
+    Ok(s)
+}
+
+/// Units, georeferencing, site and the frame of the results as JSON.
+pub fn location_json(h: &Handle, options: Option<&str>) -> Result<String> {
+    let engine = ifcforge_geometry::Engine::new(&h.model, geometry_options(options)?);
+    let num = |v: f64| {
+        if v.is_finite() {
+            Json::from(v)
+        } else {
+            Json::Null
+        }
+    };
+    let opt = |v: Option<f64>| v.map_or(Json::Null, num);
+    let cols = |t: ifcforge_geometry::Transform| {
+        Json::Array(t.to_columns().iter().map(|v| num(*v)).collect())
+    };
+    let loc = &engine.location;
+    let georef = loc.georeference.as_ref().map_or(Json::Null, |g| {
+        serde_json::json!({
+            "method": format!("{:?}", g.method),
+            "source": g.source,
+            "crs": g.crs.as_ref().map(|c| serde_json::json!({
+                "name": c.name,
+                "description": c.description,
+                "geodeticDatum": c.geodetic_datum,
+                "verticalDatum": c.vertical_datum,
+                "mapProjection": c.map_projection,
+                "mapZone": c.map_zone,
+                "mapUnit": c.map_unit,
+                "mapUnitMetres": num(c.map_unit_metres),
+                "wkt": c.wkt,
+                "entity": c.entity,
+            })),
+            "eastings": num(g.eastings),
+            "northings": num(g.northings),
+            "orthogonalHeight": num(g.orthogonal_height),
+            "rotation": num(g.rotation),
+            "scale": num(g.scale),
+            "factors": [num(g.factors.x), num(g.factors.y), num(g.factors.z)],
+            "toMap": g.to_map.map_or(Json::Null, cols),
+            "notes": g.notes,
+        })
+    });
+    let j = serde_json::json!({
+        "units": {
+            "length": num(engine.units.length),
+            "lengthName": engine.units.length_name,
+            "angle": num(engine.units.angle),
+            "angleName": engine.units.angle_name,
+        },
+        "coordinates": if engine.in_map_coordinates() { "map" } else { "project" },
+        "frame": cols(engine.frame()),
+        "world": cols(loc.world),
+        "georeference": georef,
+        "site": loc.site.as_ref().map(|s| serde_json::json!({
+            "site": s.site,
+            "latitude": opt(s.latitude),
+            "longitude": opt(s.longitude),
+            "elevation": opt(s.elevation),
+        })),
+        "trueNorth": loc.true_north.map(|n| vec![num(n.x), num(n.y)]),
+    });
+    Ok(j.to_string())
+}

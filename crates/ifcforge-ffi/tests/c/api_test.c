@@ -329,6 +329,52 @@ int main(int argc, char **argv) {
   CHECK(ifc_model_write_to(m, IFC_FORMAT_STEP, refuse, NULL, NULL, NULL) == IFC_ERR_IO);
   CHECK(ifc_model_write_to(m, IFC_FORMAT_STEP, NULL, NULL, NULL, NULL) == IFC_ERR_ARGUMENT);
 
+  /* Geometry: GLB and OBJ, in memory and streamed, shapes and location. */
+  for (int32_t f = IFC_GEOMETRY_GLB; f <= IFC_GEOMETRY_OBJ; f++) {
+    Output out = {NULL, 0};
+    uint8_t *data = NULL;
+    size_t len = 0;
+    progress_calls = 0;
+    CHECK(ifc_model_geometry_write(m, f, NULL, &data, &len, on_progress, &progress_calls) == IFC_OK);
+    CHECK(progress_calls > 0);
+    CHECK(len > 0);
+    CHECK(f != IFC_GEOMETRY_GLB || memcmp(data, "glTF", 4) == 0);
+    CHECK(f != IFC_GEOMETRY_OBJ || contains(data, len, "\nf "));
+    CHECK(ifc_model_geometry_write_to(m, f, "{\"coordinates\":\"map\"}", collect, &out, NULL, NULL) == IFC_OK);
+    CHECK(out.len == len && memcmp(out.data, data, len) == 0);
+    ifc_bytes_free(data, len);
+    free(out.data);
+  }
+  {
+    uint8_t *data = NULL;
+    size_t len = 0;
+    CHECK(ifc_model_geometry_write(m, 7, NULL, &data, &len, NULL, NULL) == IFC_ERR_ARGUMENT);
+    CHECK(ifc_model_geometry_write(m, IFC_GEOMETRY_GLB, "{\"tolerance\":-1}", &data, &len, NULL, NULL) ==
+          IFC_ERR_ARGUMENT);
+    CHECK(ifc_model_geometry_write(m, IFC_GEOMETRY_GLB, "{\"colour\":1}", &data, &len, NULL, NULL) ==
+          IFC_ERR_ARGUMENT);
+    uint64_t walls[4];
+    int64_t nw = ifc_model_instances_of(m, "IfcWall", 1, walls, 4);
+    CHECK(nw >= 1);
+    char *shapes = ifc_model_geometry_json(m, walls, 1, "{\"openings\":true}");
+    CHECK(shapes && strstr(shapes, "\"positions\":[") && strstr(shapes, "\"indices\":["));
+    ifc_string_free(shapes);
+    char *all = ifc_model_geometry_json(m, NULL, 0, NULL);
+    CHECK(all && all[0] == '[');
+    ifc_string_free(all);
+    CHECK(ifc_model_geometry_json(m, NULL, 3, NULL) == NULL);
+    CHECK(ifc_last_error_code() == IFC_ERR_ARGUMENT);
+    Output stream = {NULL, 0};
+    CHECK(ifc_model_geometry_stream(m, NULL, collect, &stream, NULL, NULL) == IFC_OK);
+    CHECK(stream.len > 16 + 8 + 128 + 4 && memcmp(stream.data, "IFCGEOM\0\1\0\0\0", 12) == 0);
+    CHECK(stream.len % 4 == 0);
+    free(stream.data);
+    CHECK(ifc_model_geometry_stream(m, NULL, NULL, NULL, NULL, NULL) == IFC_ERR_ARGUMENT);
+    char *where = ifc_model_location_json(m, NULL);
+    CHECK(where && strstr(where, "\"units\":") && strstr(where, "\"georeference\":"));
+    ifc_string_free(where);
+  }
+
   /* A file read through the host, spilling to the host's device. */
   {
     Device dev = {NULL, 0, 0};

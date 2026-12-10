@@ -1,6 +1,6 @@
 # ifcforge web application
 
-The web application reads, validates and converts IFC files (STEP `.ifc`, `.ifcXML`, `.ifcZIP`) in the browser, with the same engine and the same reports as the [console application](console.md). The file never leaves the computer: a WebAssembly module reads it in the browser, a slice at a time, so files of several gigabytes can be checked without loading them whole.
+The web application reads, validates, converts and shows in 3D IFC files (STEP `.ifc`, `.ifcXML`, `.ifcZIP`) in the browser, with the same engine and the same reports as the [console application](console.md). The file never leaves the computer: a WebAssembly module reads it in the browser, a slice at a time, so files of several gigabytes can be checked without loading them whole.
 
 ## Open it
 
@@ -49,8 +49,63 @@ The conversion runs the module of the JavaScript binding (`ifcforge.mjs`, `ifcfo
 
 The first time a schema is needed, the page downloads it from its pinned buildingSMART URL on GitHub and keeps it in the browser cache; the module checks its SHA-256 before using it. Nothing else is sent anywhere.
 
+## View a file in 3D
+
+*View in 3D* (`view.html`) shows the model with the [geometry engine](geometry.md). Open a file with *Open*, or drop it on the page.
+
+The view uses map coordinates when the file is georeferenced: the conversion to its CRS (offsets, rotation, scale) is applied to every product. *Options* on the first screen offer:
+
+- project coordinates instead;
+- whether openings are cut;
+- whether spaces and zones are shown;
+- a memory budget.
+
+Products appear as they are meshed, with a status line counting them.
+
+**Moving around**
+
+| Action | Mouse | Touch |
+|---|---|---|
+| Orbit | drag | drag with one finger |
+| Pan | right-drag or shift-drag | move two fingers together |
+| Zoom | scroll | pinch |
+| Select a product | click | tap |
+| Centre on a point | double-click | double-tap |
+
+**Keys**
+
+| Key | Effect |
+|---|---|
+| F | Fit the selection, or what is shown, in view |
+| T | View from above |
+| H | Hide the selection |
+| I | Show only the selection |
+| A | Show everything |
+| Esc | Clear the selection |
+| O | Open another file |
+
+**The Details panel** shows:
+
+- the model: schema, instance, product and triangle counts, the origin of the view, the loading time;
+- the location: units, coordinates, CRS and datum, eastings, northings, height, rotation, scale, and the site;
+- the selected product: entity, name, description, type, tag, GlobalId and every attribute;
+- a checkbox per entity, to show or hide every product of that entity;
+- the problems met while meshing (click one to select its product).
+
+Clicking a product also shows the clicked point in map coordinates (E, N, H) at the bottom left, or in project coordinates.
+
+**How it works**
+
+- A module worker (`view-worker.js`) opens the file a slice at a time and streams the geometry a product at a time (`streamGeometry`). It places each product in the scene's coordinates, minus an origin rounded to 100 m so that 32-bit positions keep millimetre precision, and packs products into batches of up to a million vertices.
+- The page (`view.js`) uploads each batch to the GPU and keeps no copy. It is a WebGL2 renderer written for ifcforge, with no other library:
+  - flat shading;
+  - transparent materials drawn after opaque ones;
+  - a per-product state texture for hiding and highlighting;
+  - an offscreen pass that turns a click into a product and a point.
+- The page needs WebGL2, which current browsers on computers, tablets and phones have.
+
 ## How it works
 
-- `index.html`, `app.js` and `style.css` are the page; `worker.js` runs the module in a Web Worker so that the page stays responsive.
+- `index.html`, `app.js` and `style.css` are the page; `worker.js` runs the module in a Web Worker so that the page stays responsive. `convert.js` (conversion) and `view-worker.js` (the viewer) share `engine.js`, which loads the module of the JavaScript binding and downloads the schemas.
 - `ifcforge_web.wasm` is built from `tools/ifcforge-web` for `wasm32-unknown-unknown`, without any binding generator. The worker gives it the file (read synchronously with `FileReaderSync`), a clock, a progress callback and, when the browser allows it, one OPFS file (`createSyncAccessHandle`) in which all spilled data lives; the file is deleted after each check.
 - The report is produced by the same code as the console application (`crates/ifcforge-check`); only the platform field differs (`web (WebAssembly)`).

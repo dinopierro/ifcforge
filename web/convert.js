@@ -7,7 +7,8 @@
 // saves. Data beyond the memory budget spills to another OPFS file. Uses
 // the module of the JavaScript binding (ifcforge.mjs, ifcforge.wasm).
 
-import { load, openSpill, IFCXML, IFCZIP, IFCZIP_XML, STEP } from "./ifcforge.mjs?v=__BUILD__";
+import { openSpill, IFCXML, IFCZIP, IFCZIP_XML, STEP } from "./ifcforge.mjs?v=__BUILD__";
+import { engine, reset, schemasFor, start, step } from "./engine.js?v=__BUILD__";
 
 const FORMATS = {
   step: { code: STEP, ext: "ifc", type: "application/x-step" },
@@ -23,85 +24,6 @@ const GENERATIONS = [
 ];
 const generation = (id) => GENERATIONS.findIndex((g) => g.match.test(id));
 const OUTPUT = "ifcforge-output";
-const decoder = new TextDecoder();
-
-let ifc = null;
-let last = { key: "", detail: "", at: 0 };
-
-/// Tells the page about a step: at most every 50 ms, except when the step
-/// or its detail changes or it ends.
-function step(key, done, total, detail) {
-  const now = performance.now();
-  if (key === last.key && detail === last.detail && now - last.at < 50 && !(total > 0 && done >= total)) return;
-  last = { key, detail, at: now };
-  postMessage({ type: "step", key, done, total, detail });
-}
-const engine = (stage, done, total, detail) => step(stage, done, total, detail);
-
-/// The body of `response`, reporting the bytes received as `key`.
-async function download(response, key, detail) {
-  const total = Number(response.headers.get("content-length")) || 0;
-  if (!response.body) {
-    const b = new Uint8Array(await response.arrayBuffer());
-    step(key, b.length, b.length, detail);
-    return b;
-  }
-  const r = response.body.getReader();
-  const parts = [];
-  let got = 0;
-  step(key, 0, total, detail);
-  for (;;) {
-    const { done, value } = await r.read();
-    if (done) break;
-    parts.push(value);
-    got += value.length;
-    step(key, got, total >= got ? total : 0, detail);
-  }
-  const out = new Uint8Array(got);
-  let at = 0;
-  for (const p of parts) { out.set(p, at); at += p.length; }
-  step(key, got, got, detail);
-  return out;
-}
-
-async function start() {
-  if (ifc) return;
-  step("load", 0, 0, "ifcforge.wasm");
-  const response = await fetch(new URL("ifcforge.wasm?v=__BUILD__", self.location.href));
-  if (!response.ok) throw new Error(`loading the engine failed (${response.status})`);
-  const bytes = await download(response, "load", "ifcforge.wasm");
-  step("start", 0, 0, "compiling the WebAssembly module");
-  ifc = await load(bytes);
-  step("start", 1, 1, "");
-}
-
-const hex = (buf) => Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("");
-
-/// The EXPRESS text of a registered schema: from the cache, else from its
-/// pinned URL, checked against its SHA-256.
-async function schemaText(entry) {
-  const cache = "caches" in self ? await caches.open("ifcforge-schemas") : null;
-  let response = cache ? await cache.match(entry.url) : null;
-  let bytes;
-  if (response) {
-    bytes = await download(response, "schema-download", `${entry.id}, from the browser cache`);
-  } else {
-    step("schema-download", 0, 0, `${entry.id}: connecting to ${new URL(entry.url).host}`);
-    response = await fetch(entry.url);
-    if (!response.ok) throw new Error(`downloading ${entry.url} failed (${response.status})`);
-    bytes = await download(response, "schema-download", `${entry.id} from ${new URL(entry.url).host}`);
-  }
-  step("schema-download", bytes.length, bytes.length, `${entry.id}: checking its SHA-256`);
-  const sum = hex(await crypto.subtle.digest("SHA-256", bytes));
-  if (entry.sha256 && sum !== entry.sha256) {
-    if (cache) await cache.delete(entry.url);
-    throw new Error(`${entry.id}: the downloaded schema does not match its pinned SHA-256`);
-  }
-  if (cache && !(await cache.match(entry.url))) {
-    await cache.put(entry.url, new Response(bytes, { headers: { "content-type": "text/plain", "content-length": String(bytes.length) } }));
-  }
-  return decoder.decode(bytes);
-}
 
 /// The schemas a conversion needs: the file's, and every generation up
 /// to the target.
@@ -134,20 +56,11 @@ onmessage = async (event) => {
   let model = null;
   let migrated = null;
   try {
-    await start();
+    const ifc = await start();
     step("identify", 0, 0, `${file.name}: detecting the schema`);
     const declared = ifc.detectSchema(file);
     step("identify", 1, 1, `schema ${declared}`);
-    const registry = ifc.registry();
-    const schemas = ifc.schemas();
-    for (const id of needed(declared, options.target)) {
-      const entry = registry.find((e) => e.id === id);
-      if (!entry) throw new Error(`${id} is not a registered schema`);
-      const text = await schemaText(entry);
-      step("schema-load", 0, 0, `${id}: compiling`);
-      schemas.addText(id, text);
-      step("schema-load", 1, 1, "");
-    }
+    const schemas = await schemasFor(needed(declared, options.target));
     step("storage", 0, 0, "opening a private file (OPFS) for data beyond the memory budget");
     try {
       spill = await openSpill();
@@ -220,7 +133,7 @@ onmessage = async (event) => {
   } catch (e) {
     try { await release(); } catch (x) {}
     // A trap leaves the module unusable: load a fresh one next time.
-    ifc = null;
+    reset();
     postMessage({ type: "error", message: String(e && e.message ? e.message : e) });
   }
 

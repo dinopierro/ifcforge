@@ -839,6 +839,59 @@ model.writeTo(STEP, (chunk) => pieces.push(chunk)); // each chunk is a Uint8Arra
 
 ifcXML numbers instances in document order: reading an ifcXML file back gives ids `1, 2, 3...`, every reference kept. See [coverage](coverage.md) for every format detail.
 
+## Geometry
+
+```javascript
+const scene = ifc.open("house.ifc", schemas);
+const where = scene.location();
+const g = where.georeference;
+console.log(where.units.lengthName, where.coordinates, g.crs.name);
+console.log(g.eastings.toFixed(3), g.northings.toFixed(3), g.rotation.toFixed(6), g.scale);
+
+const shapes = scene.geometry();
+const triangles = shapes.reduce((n, s) => n + s.pieces.reduce((k, p) => k + p.indices.length / 3, 0), 0);
+console.log(shapes.length, "products,", triangles, "triangles");
+
+const [wall] = scene.geometry(scene.instancesOf("IfcWall").slice(0, 1));
+const m = wall.placement; // 16 numbers by column: product -> map coordinates
+const [x, y, z] = wall.pieces[0].positions;
+console.log(scene.entityName(wall.product), wall.pieces[0].color);
+console.log([
+  m[0] * x + m[4] * y + m[8] * z + m[12],
+  m[1] * x + m[5] * y + m[9] * z + m[13],
+  m[2] * x + m[6] * y + m[10] * z + m[14],
+].map((v) => +v.toFixed(3)));
+
+// A product at a time, as it is meshed: for viewers and large models.
+const sizes = [];
+scene.streamGeometry((s) => sizes.push(s.pieces.reduce((n, p) => n + p.indices.length / 3, 0)));
+console.log(sizes.length, "products streamed,", sizes.reduce((a, b) => a + b, 0), "triangles");
+
+const fd = openSync(path.join(OUT, "scene.glb"), "w");
+scene.writeGeometryTo(GEOMETRY_GLB, (chunk) => writeSync(fd, chunk));
+closeSync(fd);
+const obj = scene.geometryBytes(GEOMETRY_OBJ, { coordinates: "project", tolerance: 0.005 });
+assert.equal(obj[0], "#".charCodeAt(0));
+const local = scene.geometry(null, { coordinates: "project", openings: false });
+assert.equal(local.length, shapes.length);
+scene.free();
+```
+
+```
+MILLIMETRE map EPSG:32760
+729013.349 9063992.685 1.047198 0.001
+17 products, 1106 triangles
+IfcWall [ 1, 1, 1, 1 ]
+[ 729012.792, 9064001.32, 4.476 ]
+11 products streamed, 1106 triangles
+```
+
+`location(options)` gives the units, `coordinates` (`"map"` when the results are in map coordinates), `georeference` (`method`, `crs` with `name`, `geodeticDatum`, `verticalDatum`, `mapProjection`, `mapZone`, `wkt`...; `eastings`, `northings`, `orthogonalHeight`, `rotation` in radians, `scale`, `toMap`, `notes`), `site` and `trueNorth`.
+
+`geometry(ids, options)` meshes the products given (every product when `ids` is `null`): each shape has `product`, `placement` (16 numbers by column, from the product's coordinates to the output ones, ready for a WebGL or three.js matrix), `pieces` (`item`, `color` as [r, g, b, a] or `null`, `positions` [x, y, z, ...] in metres, `indices` [i, j, k, ...]) and `errors`. Every product is listed, those without a body with `placement` `null` and no pieces (17 here, 11 with a body). Ask in batches to bound memory, or use `streamGeometry(onShape, options)`, which calls `onShape` with each product that has a body as it is meshed, one engine for the whole model and one product in memory at a time, with `placement` a `Float64Array`, `positions` a `Float32Array` and `indices` a `Uint32Array`, ready for WebGL (`geometryParser` reads the same binary stream from any source). `geometryBytes(format, options)` and `writeGeometryTo(format, sink, options)` give every product as GLB (`GEOMETRY_GLB`, for any glTF viewer) or OBJ (`GEOMETRY_OBJ`); `options.progress` counts products.
+
+Options: `coordinates` (`"map"` or `"project"`), `tolerance` (metres, default 0.001), `angle` (radians, default 0.2), `openings` (default `true`), `spaces` (default `false`). What is read, and how map coordinates are computed, is in [geometry](geometry.md).
+
 ## Migrating to another IFC version
 
 ```js
@@ -945,4 +998,5 @@ Module exports:
 | `validate({rules, maxItems, progress})`, `validateInstance(id, {maxItems})` | Validation. |
 | `save(path, format = STEP, {progress})`, `toBytes(format = STEP)`, `toBlob(format = STEP, {progress})`, `writeTo(format, sink, {progress})` | Writing. |
 | `migrate(target, {tables, memoryBudget, validate, progress})` | Migration, returning `{model, report, html}`. |
+| `location(options)`, `geometry(ids, options)`, `geometryBytes(format = GEOMETRY_GLB, options)`, `writeGeometryTo(format, sink, options)`, `streamGeometry(onShape, options)` | Geometry: georeferencing, shapes, GLB and OBJ. |
 | `free()` | Freeing. |

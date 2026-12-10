@@ -50,6 +50,7 @@ static class Tour
         Check((bool)model.Validate()["valid"]!, "the edited model is valid");
         WriteExamples(model, schemas);
         MigrateExamples(model, schemas);
+        GeometryExamples(schemas);
         NewModel(schemas).Dispose();
         LargeExamples(schemas);
         Console.WriteLine("tour: every example ran");
@@ -678,6 +679,39 @@ static class Tour
         // Read back: the same instances.
         using var again = Model.FromBytes(zippedXml, schemas);
         Check(again.Count == model.Count, "read back");
+    }
+
+    // --- [geometry] --------------------------------------------------------
+    static void GeometryExamples(Schemas schemas)
+    {
+        using var scene = Model.Open(Scene, schemas);
+        var where = scene.Location();
+        var g = where["georeference"]!;
+        Console.WriteLine($"{where["units"]!["lengthName"]} {where["coordinates"]} {g["crs"]!["name"]}");
+        Console.WriteLine(FormattableString.Invariant($"{(double)g["eastings"]!:F3} {(double)g["northings"]!:F3} {(double)g["rotation"]!:F6} {g["scale"]}"));
+
+        var shapes = scene.Geometry();
+        int triangles = shapes.Sum(s => s!["pieces"]!.AsArray().Sum(p => p!["indices"]!.AsArray().Count / 3));
+        Console.WriteLine($"{shapes.Count} products, {triangles} triangles");
+
+        var wall = scene.Geometry(scene.InstancesOf("IfcWall").Take(1))[0]!;
+        var m = wall["placement"]!.AsArray().Select(v => (double)v!).ToArray(); // by column: product -> map
+        var positions = wall["pieces"]![0]!["positions"]!.AsArray();
+        double x = (double)positions[0]!, y = (double)positions[1]!, z = (double)positions[2]!;
+        Console.WriteLine($"{scene.EntityName((ulong)wall["product"]!)} {wall["pieces"]![0]!["color"]!.ToJsonString()}");
+        Console.WriteLine(FormattableString.Invariant($"[{m[0] * x + m[4] * y + m[8] * z + m[12]:F3}, {m[1] * x + m[5] * y + m[9] * z + m[13]:F3}, {m[2] * x + m[6] * y + m[10] * z + m[14]:F3}]"));
+
+        // A product at a time, as it is meshed: for viewers and large models.
+        var sizes = new List<int>();
+        scene.StreamGeometry(s => sizes.Add(s.Pieces.Sum(p => p.Indices.Length / 3)));
+        Console.WriteLine($"{sizes.Count} products streamed, {sizes.Sum()} triangles");
+
+        using (var file = File.Create(Path.Combine(Out, "scene.glb")))
+            scene.WriteGeometryTo(file, GeometryFormat.Glb);
+        var obj = scene.GeometryBytes(GeometryFormat.Obj, new GeometryOptions { Coordinates = "project", Tolerance = 0.005 });
+        Check(obj[0] == (byte)'#', "OBJ written");
+        var local = scene.Geometry(options: new GeometryOptions { Coordinates = "project", Openings = false });
+        Check(local.Count == shapes.Count, "geometry in project coordinates");
     }
 
     // --- [migrate] ---------------------------------------------------------

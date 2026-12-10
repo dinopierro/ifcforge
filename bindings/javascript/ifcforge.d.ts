@@ -24,6 +24,84 @@ export const IFCXML: 1;
 export const IFCZIP: 2;
 export const IFCZIP_XML: 3;
 export type IfcFormat = 0 | 1 | 2 | 3;
+export const GEOMETRY_GLB: 0;
+export const GEOMETRY_OBJ: 1;
+export type GeometryFormat = 0 | 1;
+
+/** Options of the geometry functions; absent fields keep the defaults. */
+export interface GeometryOptions {
+  /** "map" (when georeferenced, the default) or "project". */
+  coordinates?: "map" | "project";
+  /** Chord tolerance of curved geometry, metres (default 0.001). */
+  tolerance?: number;
+  /** Angle tolerance of curved geometry, radians (default 0.2). */
+  angle?: number;
+  /** Whether openings are cut (default true). */
+  openings?: boolean;
+  /** Whether spaces and spatial zones are included (default false). */
+  spaces?: boolean;
+}
+
+export interface ShapePiece {
+  /** The representation item. */
+  item: number;
+  color: [number, number, number, number] | null;
+  /** x, y, z, ... in product coordinates, metres. */
+  positions: number[];
+  /** Triangles: i, j, k, ... */
+  indices: number[];
+}
+
+export interface Shape {
+  product: number;
+  /** Product to result coordinates, 16 numbers by column (null when it failed). */
+  placement: number[] | null;
+  pieces: ShapePiece[];
+  errors: { instance: number | null; message: string }[];
+}
+
+/** A product's shape from streamGeometry. */
+export interface StreamedShape {
+  product: number;
+  /** Product to output coordinates, by column. */
+  placement: Float64Array;
+  pieces: {
+    item: number;
+    color: [number, number, number, number] | null;
+    /** x, y, z, ... in product coordinates, metres. */
+    positions: Float32Array;
+    indices: Uint32Array;
+  }[];
+  errors: { instance: number | null; message: string }[];
+}
+
+/** A parser of the binary geometry stream of ifc_model_geometry_stream. */
+export function geometryParser(onShape: (shape: StreamedShape) => void): {
+  push(chunk: Uint8Array): void;
+  end(): void;
+};
+
+export interface Location {
+  units: { length: number; lengthName: string; angle: number; angleName: string };
+  coordinates: "map" | "project";
+  frame: number[];
+  world: number[];
+  georeference: {
+    method: string;
+    source: number | null;
+    crs: Record<string, unknown> | null;
+    eastings: number;
+    northings: number;
+    orthogonalHeight: number;
+    rotation: number;
+    scale: number;
+    factors: [number, number, number];
+    toMap: number[] | null;
+    notes: string[];
+  } | null;
+  site: { site: number; latitude: number | null; longitude: number | null; elevation: number | null } | null;
+  trueNorth: [number, number] | null;
+}
 
 export class IfcError extends Error {
   /** One of the IFC_ERR_* codes. */
@@ -173,6 +251,20 @@ export interface Model {
   toBlob(format?: IfcFormat, options?: { progress?: IfcProgress }): Blob;
   /** The model as bytes, held whole in memory (prefer writeTo or toBlob). */
   toBytes(format?: IfcFormat): Uint8Array;
+  /** The shapes of products (every product without ids). */
+  geometry(ids?: Iterable<number> | null, options?: GeometryOptions | null): Shape[];
+  /** Units, georeferencing, site and the frame of the results. */
+  location(options?: GeometryOptions | null): Location;
+  /** Streams every product's geometry as GLB or OBJ; progress counts products. */
+  writeGeometryTo(
+    format: GeometryFormat,
+    sink: (chunk: Uint8Array) => void,
+    options?: GeometryOptions & { progress?: IfcProgress },
+  ): void;
+  /** Calls onShape with each product's shape as it is meshed, one product at a time. */
+  streamGeometry(onShape: (shape: StreamedShape) => void, options?: GeometryOptions & { progress?: IfcProgress }): void;
+  /** Every product's geometry as GLB or OBJ bytes. */
+  geometryBytes(format?: GeometryFormat, options?: GeometryOptions & { progress?: IfcProgress }): Uint8Array;
   /** Writes the model to a file (Node only). */
   save(path: string, format?: IfcFormat, options?: { progress?: IfcProgress }): void;
   free(): void;

@@ -1,0 +1,208 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 Dino Pierro and ifcforge contributors
+
+//! Surface colours of representation items (`IfcStyledItem`) and of
+//! materials (`IfcMaterialDefinitionRepresentation`).
+
+use std::collections::HashMap;
+
+use crate::Engine;
+use crate::access::{Inst, list, number, reference};
+
+/// A colour with opacity, components in 0..=1.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Color {
+    pub r: f32,
+    pub g: f32,
+    pub b: f32,
+    pub a: f32,
+}
+
+impl Engine<'_> {
+    /// The colour of a representation item, if a style gives one.
+    pub fn item_color(&self, item: u64) -> Option<Color> {
+        if self.styles.borrow().is_none() {
+            let map = self.read_styles();
+            *self.styles.borrow_mut() = Some(map);
+        }
+        self.styles
+            .borrow()
+            .as_ref()
+            .and_then(|m| m.get(&item).copied())
+    }
+
+    /// Styled items by the item they style (one pass over the file).
+    fn read_styles(&self) -> HashMap<u64, Color> {
+        let mut map = HashMap::new();
+        let Ok(ids) = self.r.model.instances_of("IfcStyledItem", true) else {
+            return map;
+        };
+        for id in ids {
+            let Ok(si) = self.r.inst(id) else { continue };
+            let Some(item) = reference(self.r.attr(&si, "Item")) else {
+                continue;
+            };
+            if let Some(c) = self.styled_item_color(&si) {
+                map.entry(item).or_insert(c);
+            }
+        }
+        map
+    }
+
+    /// The colour of a product's material, or of its type's material.
+    pub fn material_color(&self, product: u64) -> Option<Color> {
+        if self.materials.borrow().is_none() {
+            let map = self.read_materials();
+            *self.materials.borrow_mut() = Some(map);
+        }
+        self.materials
+            .borrow()
+            .as_ref()
+            .and_then(|m| m.get(&product).copied())
+    }
+
+    /// Material colours by object (product or type), in one pass over the
+    /// material relationships.
+    fn read_materials(&self) -> HashMap<u64, Color> {
+        let r = &self.r;
+        let ids = |e: &str| r.model.instances_of(e, true).unwrap_or_default();
+        // The colour of each IfcMaterial with a styled representation.
+        let mut of_material: HashMap<u64, Color> = HashMap::new();
+        for id in ids("IfcMaterialDefinitionRepresentation") {
+            let Ok(d) = r.inst(id) else { continue };
+            let Some(material) = reference(r.attr(&d, "RepresentedMaterial")) else {
+                continue;
+            };
+            let colour = list(r.attr(&d, "Representations"))
+                .iter()
+                .filter_map(reference)
+                .filter_map(|rep| r.inst(rep).ok())
+                .flat_map(|rep| {
+                    list(r.attr(&rep, "Items"))
+                        .iter()
+                        .filter_map(reference)
+                        .collect::<Vec<_>>()
+                })
+                .filter_map(|item| r.inst(item).ok())
+                .filter(|item| r.is(item, "IfcStyledItem"))
+                .find_map(|item| self.styled_item_color(&item));
+            if let Some(c) = colour {
+                of_material.entry(material).or_insert(c);
+            }
+        }
+        let mut map = HashMap::new();
+        if of_material.is_empty() {
+            return map;
+        }
+        for id in ids("IfcRelAssociatesMaterial") {
+            let Ok(rel) = r.inst(id) else { continue };
+            let Some(m) = reference(r.attr(&rel, "RelatingMaterial")) else {
+                continue;
+            };
+            let Some(c) = self.definition_color(m, &of_material, 0) else {
+                continue;
+            };
+            for o in list(r.attr(&rel, "RelatedObjects"))
+                .iter()
+                .filter_map(reference)
+            {
+                map.entry(o).or_insert(c);
+            }
+        }
+        // Objects without a material of their own take their type's.
+        for id in ids("IfcRelDefinesByType") {
+            let Ok(rel) = r.inst(id) else { continue };
+            let Some(c) =
+                reference(r.attr(&rel, "RelatingType")).and_then(|t| map.get(&t).copied())
+            else {
+                continue;
+            };
+            for o in list(r.attr(&rel, "RelatedObjects"))
+                .iter()
+                .filter_map(reference)
+            {
+                map.entry(o).or_insert(c);
+            }
+        }
+        map
+    }
+
+    /// The colour of a material definition: a material, or the first
+    /// coloured material of a layer, profile or constituent set, a list or
+    /// a usage.
+    fn definition_color(
+        &self,
+        id: u64,
+        of_material: &HashMap<u64, Color>,
+        depth: u32,
+    ) -> Option<Color> {
+        if let Some(c) = of_material.get(&id) {
+            return Some(*c);
+        }
+        if depth > 8 {
+            return None;
+        }
+        let r = &self.r;
+        let d = r.inst(id).ok()?;
+        if r.is(&d, "IfcMaterial") {
+            return None;
+        }
+        const PARTS: [&str; 7] = [
+            "ForLayerSet",
+            "ForProfileSet",
+            "MaterialLayers",
+            "MaterialProfiles",
+            "MaterialConstituents",
+            "Materials",
+            "Material",
+        ];
+        for name in PARTS {
+            let v = r.attr(&d, name);
+            let parts: Vec<u64> = match reference(v) {
+                Some(one) => vec![one],
+                None => list(v).iter().filter_map(reference).collect(),
+            };
+            for part in parts {
+                if let Some(c) = self.definition_color(part, of_material, depth + 1) {
+                    return Some(c);
+                }
+            }
+        }
+        None
+    }
+
+    /// The surface colour of a styled item.
+    pub(crate) fn styled_item_color(&self, si: &Inst) -> Option<Color> {
+        let r = &self.r;
+        let mut todo: Vec<u64> = list(r.attr(si, "Styles"))
+            .iter()
+            .filter_map(reference)
+            .collect();
+        let mut seen = 0;
+        while let Some(id) = todo.pop() {
+            seen += 1;
+            if seen > 64 {
+                break;
+            }
+            let Ok(s) = r.inst(id) else { continue };
+            if r.is(&s, "IfcPresentationStyleAssignment") || r.is(&s, "IfcSurfaceStyle") {
+                todo.extend(list(r.attr(&s, "Styles")).iter().filter_map(reference));
+            } else if r.is(&s, "IfcSurfaceStyleShading") {
+                let Ok(Some(c)) = r.attr_inst(&s, "SurfaceColour") else {
+                    continue;
+                };
+                let ch = |n: &str| number(r.attr(&c, n)).unwrap_or(0.8).clamp(0.0, 1.0) as f32;
+                let t = number(r.attr(&s, "Transparency"))
+                    .unwrap_or(0.0)
+                    .clamp(0.0, 1.0) as f32;
+                return Some(Color {
+                    r: ch("Red"),
+                    g: ch("Green"),
+                    b: ch("Blue"),
+                    a: 1.0 - t,
+                });
+            }
+        }
+        None
+    }
+}

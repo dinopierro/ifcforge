@@ -81,6 +81,10 @@ Callbacks return 0 for success. In WebAssembly a NULL callback with a non-zero `
 
 The schemas of the source, the target and the generations in between must be available to `s` (a schema directory, or `ifc_schemas_add_text`).
 
+## Geometry
+
+`ifc_model_geometry_write` and `ifc_model_geometry_write_to` write every product's geometry as GLB (`IFC_GEOMETRY_GLB`) or OBJ (`IFC_GEOMETRY_OBJ`), in memory or streamed, with progress stage `"geometry"`. `ifc_model_geometry_stream` streams every product's shape in a compact binary format, a product at a time, for viewers and large models; the format is described in the header. `ifc_model_geometry_json` gives the shapes of chosen products (or all of them) as JSON, to be drawn or processed by the host in batches. `ifc_model_location_json` gives the units, the georeferencing and the site. Each takes options as JSON or NULL: `{"coordinates": "map" | "project", "tolerance": 0.001, "angle": 0.2, "openings": true, "spaces": false}`. See [geometry](geometry.md).
+
 ## WebAssembly
 
 The same functions are exported by `ifcforge.wasm`; its only imports are the optional host functions above (`progress`, `read`, `spill_write`, `spill_read`, `write`). Hosts place inputs in the module's memory with `ifc_alloc` and free them with `ifc_dealloc`; `ifc_model_open_buffer` opens a file placed this way without copying it. The JavaScript binding ([bindings.md](bindings.md)) does all of this.

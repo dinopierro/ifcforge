@@ -1347,6 +1347,130 @@ pub extern "C" fn ifc_model_unset(m: *mut c_void, id: u64, attribute: *const c_c
     status(|| set_value(m, id, attribute, Value::Null))
 }
 
+// --- Geometry ------------------------------------------------------------
+
+/// The geometry of the model in `format` (IFC_GEOMETRY_*), in memory:
+/// `*data` and `*len`, freed with `ifc_bytes_free`. `options` (JSON) may
+/// be NULL.
+#[unsafe(no_mangle)]
+pub extern "C" fn ifc_model_geometry_write(
+    m: *const c_void,
+    format: i32,
+    options: *const c_char,
+    data: *mut *mut u8,
+    len: *mut usize,
+    progress: ProgressCallback,
+    progress_user: *mut c_void,
+) -> i32 {
+    status(|| {
+        if data.is_null() || len.is_null() {
+            return Err(argument("data or len is NULL"));
+        }
+        if !data.is_aligned() || !len.is_aligned() {
+            return Err(argument("data or len is not aligned"));
+        }
+        let options = optional_text(options, "options")?;
+        let out = crate::geometry_write(
+            model(m)?,
+            format,
+            options,
+            progress_of(progress, progress_user),
+        )?
+        .into_boxed_slice();
+        let n = out.len();
+        let p = Box::into_raw(out) as *mut u8;
+        record(p as usize, Kind::Bytes(n));
+        put(data, p, "data")?;
+        put(len, n, "len")
+    })
+}
+
+/// Writes the geometry in `format` a piece at a time to `write` (called
+/// with `user`). In WebAssembly, `write` NULL and `user` not NULL: the
+/// import `ifcforge.write`.
+#[unsafe(no_mangle)]
+pub extern "C" fn ifc_model_geometry_write_to(
+    m: *const c_void,
+    format: i32,
+    options: *const c_char,
+    write: WriteCallback,
+    user: *mut c_void,
+    progress: ProgressCallback,
+    progress_user: *mut c_void,
+) -> i32 {
+    status(|| {
+        let out = HostOutput(host(write, user, "write")?);
+        let options = optional_text(options, "options")?;
+        crate::geometry_write_to(
+            model(m)?,
+            format,
+            options,
+            std::io::BufWriter::with_capacity(1 << 16, out),
+            progress_of(progress, progress_user),
+        )
+    })
+}
+
+/// Streams every product's shape to `write` in the binary geometry stream
+/// format (see the header).
+#[unsafe(no_mangle)]
+pub extern "C" fn ifc_model_geometry_stream(
+    m: *const c_void,
+    options: *const c_char,
+    write: WriteCallback,
+    user: *mut c_void,
+    progress: ProgressCallback,
+    progress_user: *mut c_void,
+) -> i32 {
+    status(|| {
+        let out = HostOutput(host(write, user, "write")?);
+        let options = optional_text(options, "options")?;
+        crate::geometry_stream_to(
+            model(m)?,
+            options,
+            std::io::BufWriter::with_capacity(1 << 16, out),
+            progress_of(progress, progress_user),
+        )
+    })
+}
+
+/// The shapes of the products `ids[0..count]` (every product when count
+/// is 0) as JSON.
+#[unsafe(no_mangle)]
+pub extern "C" fn ifc_model_geometry_json(
+    m: *const c_void,
+    ids: *const u64,
+    count: usize,
+    options: *const c_char,
+) -> *mut c_char {
+    guard(std::ptr::null_mut(), || {
+        let list: &[u64] = if count == 0 {
+            &[]
+        } else {
+            if ids.is_null() || !ids.is_aligned() {
+                return Err(argument("ids is NULL or not aligned"));
+            }
+            if count > isize::MAX as usize / 8 {
+                return Err(argument("count is too large"));
+            }
+            // SAFETY: the caller gives `count` ids at `ids`, checked not NULL
+            // and aligned above.
+            unsafe { std::slice::from_raw_parts(ids, count) }
+        };
+        let options = optional_text(options, "options")?;
+        give_text(crate::geometry_json(model(m)?, list, options)?)
+    })
+}
+
+/// Units, georeferencing and site of the model as JSON.
+#[unsafe(no_mangle)]
+pub extern "C" fn ifc_model_location_json(m: *const c_void, options: *const c_char) -> *mut c_char {
+    guard(std::ptr::null_mut(), || {
+        let options = optional_text(options, "options")?;
+        give_text(crate::location_json(model(m)?, options)?)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

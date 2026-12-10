@@ -886,6 +886,58 @@ assert b"".join(pieces) == step
 
 ifcXML numbers instances in document order: reading an ifcXML file back gives ids `1, 2, 3...`, with every reference kept. Strings with control characters cannot be written as ifcXML (XML 1.0 forbids them); see [coverage](coverage.md) for every format detail.
 
+## Geometry
+
+```python
+with ifcforge.Model.open("house.ifc", schemas) as scene:
+    where = scene.location()
+    g = where["georeference"]
+    print(where["units"]["lengthName"], where["coordinates"], g["crs"]["name"])
+    print(round(g["eastings"], 3), round(g["northings"], 3), round(g["rotation"], 6), g["scale"])
+
+    shapes = scene.geometry()
+    triangles = sum(len(p["indices"]) // 3 for s in shapes for p in s["pieces"])
+    print(len(shapes), "products,", triangles, "triangles")
+
+    [wall] = scene.geometry(scene.instances_of("IfcWall")[:1])
+    m = wall["placement"]  # 16 numbers by column: product -> map coordinates
+    piece = wall["pieces"][0]
+    x, y, z = piece["positions"][0:3]
+    print(scene.entity_name(wall["product"]), piece["color"])
+    print([round(v, 3) for v in (
+        m[0] * x + m[4] * y + m[8] * z + m[12],
+        m[1] * x + m[5] * y + m[9] * z + m[13],
+        m[2] * x + m[6] * y + m[10] * z + m[14],
+    )])
+
+    # A product at a time, as it is meshed: for viewers and large models.
+sizes = []
+scene.stream_geometry(lambda s: sizes.append(sum(len(p["indices"]) // 3 for p in s["pieces"])))
+print(len(sizes), "products streamed,", sum(sizes), "triangles")
+
+with open(os.path.join(OUT, "scene.glb"), "wb") as f:
+        scene.write_geometry_to(f, ifcforge.GEOMETRY_GLB)
+    obj = scene.geometry_bytes(ifcforge.GEOMETRY_OBJ, coordinates="project", tolerance=0.005)
+    assert obj.startswith(b"#")
+    local = scene.geometry(coordinates="project", openings=False)
+    assert len(local) == len(shapes)
+```
+
+```
+MILLIMETRE map EPSG:32760
+729013.349 9063992.685 1.047198 0.001
+17 products, 1106 triangles
+IfcWall [1, 1, 1, 1]
+[729012.792, 9064001.32, 4.476]
+11 products streamed, 1106 triangles
+```
+
+`location(**options)` gives the units, `coordinates` (`"map"` when the results are in map coordinates), `georeference` (`method`, `crs` with `name`, `geodeticDatum`, `verticalDatum`, `mapProjection`, `mapZone`, `wkt`...; `eastings`, `northings`, `orthogonalHeight`, `rotation` in radians, `scale`, `toMap`, `notes`), `site` (reference latitude, longitude, elevation) and `trueNorth`.
+
+`geometry(ids=None, **options)` meshes the products given (every product when `None`): each shape has `product`, `placement` (16 numbers by column, from the product's coordinates to the output ones), `pieces` (`item`, `color` as [r, g, b, a] or `None`, `positions` [x, y, z, ...] in metres, `indices` [i, j, k, ...]) and `errors`. Every product is listed, those without a body with `placement` `None` and no pieces (17 here, 11 with a body). Ask in batches to bound memory, or use `stream_geometry(on_shape, progress=None, **options)`, which calls `on_shape` with each product that has a body as it is meshed, one engine for the whole model and one product in memory at a time; its `positions` are `array("f")` and `indices` `array("I")` (`GeometryParser` reads the same binary stream from any source). `geometry_bytes(format, progress=None, **options)` and `write_geometry_to(out, format, progress=None, **options)` give every product as GLB (`GEOMETRY_GLB`) or OBJ (`GEOMETRY_OBJ`).
+
+Options: `coordinates` (`"map"` or `"project"`), `tolerance` (metres, default 0.001), `angle` (radians, default 0.2), `openings` (default `True`), `spaces` (default `False`). What is read, and how map coordinates are computed, is in [geometry](geometry.md).
+
 ## Migrating to another IFC version
 
 ```python
@@ -1012,4 +1064,5 @@ Module functions and constants:
 | `validate(rules=True, max_items=1000, progress=None)`, `validate_instance(id, max_items=1000)` | Validation. |
 | `save(path, progress=None)`, `to_bytes(format=STEP)`, `write_to(out, format=STEP, progress=None)` | Writing. |
 | `migrate(target, tables=True, memory_budget=0, validate=False, progress=None)` | Migration. |
+| `location(**options)`, `geometry(ids=None, **options)`, `geometry_bytes(format=GEOMETRY_GLB, progress=None, **options)`, `write_geometry_to(out, format=GEOMETRY_GLB, progress=None, **options)`, `stream_geometry(on_shape, progress=None, **options)` | Geometry: georeferencing, shapes, GLB and OBJ. |
 | `close()`, `with` | Freeing. |

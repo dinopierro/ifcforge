@@ -15,6 +15,8 @@ import path from "node:path";
 import { randomBytes } from "node:crypto";
 
 import {
+  GEOMETRY_GLB,
+  GEOMETRY_OBJ,
   IFCXML,
   IFCZIP,
   IFCZIP_XML,
@@ -450,6 +452,43 @@ newer.model.free();
 
 for (const c of ifc.migrationPreview(schemas, "IFC4", "IFC2X3").slice(0, 5)) {
   console.log(c.kind, c.entity, c.attribute ?? "", c.loss ? "LOSS" : "");
+}
+
+// --- [geometry] --------------------------------------------------------------
+{
+  const scene = ifc.open(SCENE, schemas);
+  const where = scene.location();
+  const g = where.georeference;
+  console.log(where.units.lengthName, where.coordinates, g.crs.name);
+  console.log(g.eastings.toFixed(3), g.northings.toFixed(3), g.rotation.toFixed(6), g.scale);
+
+  const shapes = scene.geometry();
+  const triangles = shapes.reduce((n, s) => n + s.pieces.reduce((k, p) => k + p.indices.length / 3, 0), 0);
+  console.log(shapes.length, "products,", triangles, "triangles");
+
+  const [wall] = scene.geometry(scene.instancesOf("IfcWall").slice(0, 1));
+  const m = wall.placement; // 16 numbers by column: product -> map coordinates
+  const [x, y, z] = wall.pieces[0].positions;
+  console.log(scene.entityName(wall.product), wall.pieces[0].color);
+  console.log([
+    m[0] * x + m[4] * y + m[8] * z + m[12],
+    m[1] * x + m[5] * y + m[9] * z + m[13],
+    m[2] * x + m[6] * y + m[10] * z + m[14],
+  ].map((v) => +v.toFixed(3)));
+
+  // A product at a time, as it is meshed: for viewers and large models.
+  const sizes = [];
+  scene.streamGeometry((s) => sizes.push(s.pieces.reduce((n, p) => n + p.indices.length / 3, 0)));
+  console.log(sizes.length, "products streamed,", sizes.reduce((a, b) => a + b, 0), "triangles");
+
+  const fd = openSync(path.join(OUT, "scene.glb"), "w");
+  scene.writeGeometryTo(GEOMETRY_GLB, (chunk) => writeSync(fd, chunk));
+  closeSync(fd);
+  const obj = scene.geometryBytes(GEOMETRY_OBJ, { coordinates: "project", tolerance: 0.005 });
+  assert.equal(obj[0], "#".charCodeAt(0));
+  const local = scene.geometry(null, { coordinates: "project", openings: false });
+  assert.equal(local.length, shapes.length);
+  scene.free();
 }
 
 // --- [new] -------------------------------------------------------------------

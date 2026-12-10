@@ -832,6 +832,54 @@ using (var file = File.Create(Path.Combine(Out, "tour-streamed.ifcZIP")))
 
 ifcXML numbers instances in document order: reading an ifcXML file back gives ids `1, 2, 3...`, every reference kept. See [coverage](coverage.md) for every format detail.
 
+## Geometry
+
+```csharp
+using var scene = Model.Open("house.ifc", schemas);
+var where = scene.Location();
+var g = where["georeference"]!;
+Console.WriteLine($"{where["units"]!["lengthName"]} {where["coordinates"]} {g["crs"]!["name"]}");
+Console.WriteLine(FormattableString.Invariant($"{(double)g["eastings"]!:F3} {(double)g["northings"]!:F3} {(double)g["rotation"]!:F6} {g["scale"]}"));
+
+var shapes = scene.Geometry();
+int triangles = shapes.Sum(s => s!["pieces"]!.AsArray().Sum(p => p!["indices"]!.AsArray().Count / 3));
+Console.WriteLine($"{shapes.Count} products, {triangles} triangles");
+
+var wall = scene.Geometry(scene.InstancesOf("IfcWall").Take(1))[0]!;
+var m = wall["placement"]!.AsArray().Select(v => (double)v!).ToArray(); // by column: product -> map
+var positions = wall["pieces"]![0]!["positions"]!.AsArray();
+double x = (double)positions[0]!, y = (double)positions[1]!, z = (double)positions[2]!;
+Console.WriteLine($"{scene.EntityName((ulong)wall["product"]!)} {wall["pieces"]![0]!["color"]!.ToJsonString()}");
+Console.WriteLine(FormattableString.Invariant($"[{m[0] * x + m[4] * y + m[8] * z + m[12]:F3}, {m[1] * x + m[5] * y + m[9] * z + m[13]:F3}, {m[2] * x + m[6] * y + m[10] * z + m[14]:F3}]"));
+
+// A product at a time, as it is meshed: for viewers and large models.
+var sizes = new List<int>();
+scene.StreamGeometry(s => sizes.Add(s.Pieces.Sum(p => p.Indices.Length / 3)));
+Console.WriteLine($"{sizes.Count} products streamed, {sizes.Sum()} triangles");
+
+using (var file = File.Create(Path.Combine(Out, "scene.glb")))
+    scene.WriteGeometryTo(file, GeometryFormat.Glb);
+var obj = scene.GeometryBytes(GeometryFormat.Obj, new GeometryOptions { Coordinates = "project", Tolerance = 0.005 });
+Check(obj[0] == (byte)'#', "OBJ written");
+var local = scene.Geometry(options: new GeometryOptions { Coordinates = "project", Openings = false });
+Check(local.Count == shapes.Count, "geometry in project coordinates");
+```
+
+```
+MILLIMETRE map EPSG:32760
+729013.349 9063992.685 1.047198 0.001
+17 products, 1106 triangles
+IfcWall [1,1,1,1]
+[729012.792, 9064001.320, 4.476]
+11 products streamed, 1106 triangles
+```
+
+`Location(options)` gives the units, `coordinates` (`"map"` when the results are in map coordinates), `georeference` (`method`, `crs` with `name`, `geodeticDatum`, `verticalDatum`, `mapProjection`, `mapZone`, `wkt`...; `eastings`, `northings`, `orthogonalHeight`, `rotation` in radians, `scale`, `toMap`, `notes`), `site` and `trueNorth`.
+
+`Geometry(ids, options)` meshes the products given (every product when `ids` is null): each shape has `product`, `placement` (16 numbers by column, from the product's coordinates to the output ones), `pieces` (`item`, `color` as [r, g, b, a] or null, `positions` [x, y, z, ...] in metres, `indices` [i, j, k, ...]) and `errors`. Every product is listed, those without a body with `placement` null and no pieces (17 here, 11 with a body). Ask in batches to bound memory, or use `StreamGeometry(onShape, options, progress)`, which calls `onShape` with a `GeometryShape` (`Product`, `Placement`, `Pieces` with `Positions` as `float[]` and `Indices` as `uint[]`, `Errors`) for each product that has a body as it is meshed, one engine for the whole model and one product in memory at a time (`GeometryParser` reads the same binary stream from any source). `GeometryBytes(format, options, progress)` and `WriteGeometryTo(stream, format, options, progress)` give every product as GLB (`GeometryFormat.Glb`) or OBJ (`GeometryFormat.Obj`).
+
+`GeometryOptions` (null fields keep the defaults): `Coordinates` (`"map"` or `"project"`), `Tolerance` (metres, default 0.001), `Angle` (radians, default 0.2), `Openings` (default true), `Spaces` (default false). What is read, and how map coordinates are computed, is in [geometry](geometry.md).
+
 ## Migrating to another IFC version
 
 ```csharp
@@ -931,4 +979,5 @@ Using a disposed model or library throws `ObjectDisposedException`. The library 
 | `Validate(rules = true, maxItems = 1000, progress = null)`, `ValidateInstance(id, maxItems = 1000)` | Validation. |
 | `Save(path, progress = null)`, `ToBytes(format = Step)`, `WriteTo(stream, format = Step, progress = null)` | Writing. |
 | `Migrate(target, tables = true, memoryBudget = 0, validate = false, progress = null)` | Migration, returning `Migration(Model, Report, Html)`. |
+| `Location(options = null)`, `Geometry(ids = null, options = null)`, `GeometryBytes(format = Glb, options = null, progress = null)`, `WriteGeometryTo(stream, format = Glb, options = null, progress = null)`, `StreamGeometry(onShape, options = null, progress = null)` | Geometry: georeferencing, shapes, GLB and OBJ. |
 | `Dispose()` | Freeing. |

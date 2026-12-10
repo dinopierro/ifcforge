@@ -19,6 +19,7 @@ ifcforge-step.workspace = true
 ifcforge-eval.workspace = true
 ifcforge-check.workspace = true
 ifcforge-model.workspace = true
+ifcforge-geometry.workspace = true
 
 [lints]
 workspace = true

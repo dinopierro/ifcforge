@@ -21,6 +21,7 @@ dependencies = [
  "ifcforge-check",
  "ifcforge-eval",
  "ifcforge-express",
+ "ifcforge-geometry",
  "ifcforge-model",
  "ifcforge-schema",
  "ifcforge-step",
@@ -48,9 +49,19 @@ name = "ifcforge-ffi"
 version = "0.2.0"
 dependencies = [
  "ifcforge-check",
+ "ifcforge-geometry",
  "ifcforge-model",
  "ifcforge-schema",
  "ifcforge-step",
+ "serde_json",
+]
+
+[[package]]
+name = "ifcforge-geometry"
+version = "0.2.0"
+dependencies = [
+ "ifcforge-model",
+ "ifcforge-schema",
  "serde_json",
 ]
 

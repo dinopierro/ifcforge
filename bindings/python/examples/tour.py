@@ -644,6 +644,42 @@ def migrate_examples(model, schemas):
         print(change["kind"], change["entity"], change.get("attribute"), "LOSS" if change["loss"] else "")
 
 
+# --- [geometry] ------------------------------------------------------------
+def geometry_examples(schemas):
+    with ifcforge.Model.open(SCENE, schemas) as scene:
+        where = scene.location()
+        g = where["georeference"]
+        print(where["units"]["lengthName"], where["coordinates"], g["crs"]["name"])
+        print(round(g["eastings"], 3), round(g["northings"], 3), round(g["rotation"], 6), g["scale"])
+
+        shapes = scene.geometry()
+        triangles = sum(len(p["indices"]) // 3 for s in shapes for p in s["pieces"])
+        print(len(shapes), "products,", triangles, "triangles")
+
+        [wall] = scene.geometry(scene.instances_of("IfcWall")[:1])
+        m = wall["placement"]  # 16 numbers by column: product -> map coordinates
+        piece = wall["pieces"][0]
+        x, y, z = piece["positions"][0:3]
+        print(scene.entity_name(wall["product"]), piece["color"])
+        print([round(v, 3) for v in (
+            m[0] * x + m[4] * y + m[8] * z + m[12],
+            m[1] * x + m[5] * y + m[9] * z + m[13],
+            m[2] * x + m[6] * y + m[10] * z + m[14],
+        )])
+
+        # A product at a time, as it is meshed: for viewers and large models.
+        sizes = []
+        scene.stream_geometry(lambda s: sizes.append(sum(len(p["indices"]) // 3 for p in s["pieces"])))
+        print(len(sizes), "products streamed,", sum(sizes), "triangles")
+
+        with open(os.path.join(OUT, "scene.glb"), "wb") as f:
+            scene.write_geometry_to(f, ifcforge.GEOMETRY_GLB)
+        obj = scene.geometry_bytes(ifcforge.GEOMETRY_OBJ, coordinates="project", tolerance=0.005)
+        assert obj.startswith(b"#")
+        local = scene.geometry(coordinates="project", openings=False)
+        assert len(local) == len(shapes)
+
+
 # --- [large] ---------------------------------------------------------------
 class FileSpill:
     """A spill device: what exceeds the memory budget goes to this file."""
@@ -687,6 +723,7 @@ def main():
     assert model.validate()["valid"]
     write_examples(model)
     migrate_examples(model, schemas)
+    geometry_examples(schemas)
     new_model(schemas).close()
     large_examples(schemas)
     model.close()

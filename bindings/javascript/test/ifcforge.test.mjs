@@ -11,7 +11,20 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
-import { IFCXML, IFCZIP, IFCZIP_XML, IfcError, STEP, load, openSpill, ref, typed } from "../ifcforge.mjs";
+import {
+  geometryParser,
+  GEOMETRY_GLB,
+  GEOMETRY_OBJ,
+  IFCXML,
+  IFCZIP,
+  IFCZIP_XML,
+  IfcError,
+  STEP,
+  load,
+  openSpill,
+  ref,
+  typed,
+} from "../ifcforge.mjs";
 import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 
@@ -191,6 +204,92 @@ test("SDAI operations", () => {
   } finally {
     m.free();
   }
+});
+
+test("geometry", () => {
+  const m = ifc.open(bytes, schemas);
+  try {
+    const [wall] = m.instancesOf("IfcWall");
+    const [shape] = m.geometry([wall]);
+    assert.equal(shape.product, wall);
+    assert.equal(shape.placement.length, 16);
+    const triangles = (s) => s.pieces[0].indices.length / 3;
+    assert.ok(triangles(shape) > 12, "the opening is cut");
+    assert.equal(triangles(m.geometry([wall], { openings: false })[0]), 12);
+    assert.ok(m.geometry().length >= 2);
+    assert.equal(m.location({ coordinates: "project" }).coordinates, "project");
+    const stages = [];
+    const glb = m.geometryBytes(GEOMETRY_GLB, { progress: (s) => stages.push(s) });
+    assert.equal(new TextDecoder().decode(glb.subarray(0, 4)), "glTF");
+    assert.ok(stages.includes("geometry"));
+    const obj = m.geometryBytes(GEOMETRY_OBJ);
+    assert.match(new TextDecoder().decode(obj), /\nf /);
+    // The stream gives the same shapes as the JSON.
+    const streamed = [];
+    m.streamGeometry((s) => streamed.push(s), { openings: true });
+    const all = m.geometry().filter((s) => s.placement !== null);
+    assert.equal(streamed.length, all.length);
+    for (const [a, b] of streamed.map((s, i) => [s, all[i]])) {
+      assert.equal(a.product, b.product);
+      a.placement.forEach((v, i) => assert.ok(Math.abs(v - b.placement[i]) < 1e-9));
+      assert.equal(a.pieces.length, b.pieces.length);
+      a.pieces.forEach((p, i) => {
+        assert.deepEqual(Array.from(p.indices), b.pieces[i].indices);
+        p.positions.forEach((v, k) => assert.ok(Math.abs(v - b.pieces[i].positions[k]) < 1e-5));
+      });
+    }
+    assert.throws(() => m.streamGeometry(() => { throw new Error("stop"); }), /stop/);
+    assert.throws(() => m.geometry(null, { tolerance: -1 }), (e) => e instanceof IfcError && e.kind === "argument");
+  } finally {
+    m.free();
+  }
+});
+
+test("geometry stream parser, a byte at a time", () => {
+  // Header, then one record: product 7, the identity, one piece (item 9,
+  // no colour, 3 vertices, 1 triangle), one error ("bad", instance 5).
+  const parts = [];
+  const u32 = (v) => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, v, true); parts.push(b); };
+  const u64 = (v) => { const b = new Uint8Array(8); new DataView(b.buffer).setBigUint64(0, BigInt(v), true); parts.push(b); };
+  const f32 = (v) => { const b = new Uint8Array(4); new DataView(b.buffer).setFloat32(0, v, true); parts.push(b); };
+  const f64 = (v) => { const b = new Uint8Array(8); new DataView(b.buffer).setFloat64(0, v, true); parts.push(b); };
+  parts.push(new TextEncoder().encode("IFCGEOM\0"));
+  u32(1);
+  u32(0);
+  u64(7);
+  for (let i = 0; i < 16; i++) f64(i % 5 === 0 ? 1 : 0);
+  u32(1);
+  u64(9);
+  for (let i = 0; i < 4; i++) f32(-1);
+  u32(3);
+  u32(1);
+  for (const v of [0, 0, 0, 1, 0, 0, 0, 1, 0]) f32(v);
+  for (const v of [0, 1, 2]) u32(v);
+  u32(1);
+  u64(5);
+  u32(3);
+  parts.push(new Uint8Array([98, 97, 100, 0]));
+  const stream = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  parts.reduce((at, p) => (stream.set(p, at), at + p.length), 0);
+  for (const step of [1, 3, 7, stream.length]) {
+    const shapes = [];
+    const parser = geometryParser((s) => shapes.push(s));
+    for (let at = 0; at < stream.length; at += step) parser.push(stream.slice(at, at + step));
+    parser.end();
+    assert.equal(shapes.length, 1);
+    const [s] = shapes;
+    assert.equal(s.product, 7);
+    assert.deepEqual(Array.from(s.placement), [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+    assert.equal(s.pieces[0].item, 9);
+    assert.equal(s.pieces[0].color, null);
+    assert.deepEqual(Array.from(s.pieces[0].positions), [0, 0, 0, 1, 0, 0, 0, 1, 0]);
+    assert.deepEqual(Array.from(s.pieces[0].indices), [0, 1, 2]);
+    assert.deepEqual(s.errors, [{ instance: 5, message: "bad" }]);
+  }
+  const cut = geometryParser(() => {});
+  cut.push(stream.slice(0, 40));
+  assert.throws(() => cut.end());
+  assert.throws(() => geometryParser(() => {}).push(new Uint8Array(16)));
 });
 
 test("migrating between schema versions", () => {

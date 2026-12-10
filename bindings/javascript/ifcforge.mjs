@@ -28,6 +28,119 @@ export const STEP = 0;
 export const IFCXML = 1;
 export const IFCZIP = 2;
 export const IFCZIP_XML = 3;
+export const GEOMETRY_GLB = 0;
+export const GEOMETRY_OBJ = 1;
+
+/**
+ * A parser of the binary geometry stream (ifcforge.h,
+ * ifc_model_geometry_stream): `push(chunk)` takes the bytes as they come
+ * and calls `onShape` with each complete product.
+ */
+export function geometryParser(onShape) {
+  let parts = [];
+  let total = 0;
+  let need = 16;
+  let header = false;
+  const join = () => {
+    if (parts.length === 1) return parts[0];
+    const out = new Uint8Array(total);
+    let at = 0;
+    for (const p of parts) {
+      out.set(p, at);
+      at += p.length;
+    }
+    return out;
+  };
+  // The length of the record at `at`, or the bytes needed to know it.
+  const measure = (dv, at, end) => {
+    let p = at + 136;
+    if (p + 4 > end) return { need: p + 4 - at };
+    const pieces = dv.getUint32(p, true);
+    p += 4;
+    for (let i = 0; i < pieces; i++) {
+      if (p + 32 > end) return { need: p + 32 - at };
+      p += 32 + dv.getUint32(p + 24, true) * 12 + dv.getUint32(p + 28, true) * 12;
+    }
+    if (p + 4 > end) return { need: p + 4 - at };
+    const errors = dv.getUint32(p, true);
+    p += 4;
+    for (let i = 0; i < errors; i++) {
+      if (p + 12 > end) return { need: p + 12 - at };
+      p += 12 + ((dv.getUint32(p + 8, true) + 3) & ~3);
+    }
+    return { length: p - at };
+  };
+  const decoder = new TextDecoder();
+  const parse = (buf, dv, at) => {
+    const copy = (Type, offset, n) => new Type(buf.buffer.slice(buf.byteOffset + offset, buf.byteOffset + offset + n * 4));
+    const product = Number(dv.getBigUint64(at, true));
+    const placement = new Float64Array(16);
+    for (let i = 0; i < 16; i++) placement[i] = dv.getFloat64(at + 8 + i * 8, true);
+    let p = at + 136;
+    const pieces = [];
+    const pieceCount = dv.getUint32(p, true);
+    p += 4;
+    for (let i = 0; i < pieceCount; i++) {
+      const item = Number(dv.getBigUint64(p, true));
+      const c = [0, 1, 2, 3].map((k) => dv.getFloat32(p + 8 + k * 4, true));
+      const v = dv.getUint32(p + 24, true);
+      const t = dv.getUint32(p + 28, true);
+      p += 32;
+      const positions = copy(Float32Array, p, v * 3);
+      p += v * 12;
+      const indices = copy(Uint32Array, p, t * 3);
+      p += t * 12;
+      pieces.push({ item, color: c[3] < 0 ? null : c, positions, indices });
+    }
+    const errors = [];
+    const errorCount = dv.getUint32(p, true);
+    p += 4;
+    for (let i = 0; i < errorCount; i++) {
+      const id = dv.getBigUint64(p, true);
+      const len = dv.getUint32(p + 8, true);
+      errors.push({
+        instance: id === 0xffffffffffffffffn ? null : Number(id),
+        message: decoder.decode(buf.subarray(p + 12, p + 12 + len)),
+      });
+      p += 12 + ((len + 3) & ~3);
+    }
+    return { product, placement, pieces, errors };
+  };
+  return {
+    push(chunk) {
+      parts.push(chunk);
+      total += chunk.length;
+      if (total < need) return;
+      const buf = join();
+      const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+      let at = 0;
+      if (!header) {
+        if (decoder.decode(buf.subarray(0, 7)) !== "IFCGEOM" || dv.getUint32(8, true) !== 1) {
+          throw new Error("not an ifcforge geometry stream of version 1");
+        }
+        header = true;
+        at = 16;
+      }
+      need = 0;
+      for (;;) {
+        const m = measure(dv, at, buf.length);
+        if (m.length === undefined || at + m.length > buf.length) {
+          need = m.length === undefined ? m.need : m.length;
+          break;
+        }
+        onShape(parse(buf, dv, at));
+        at += m.length;
+      }
+      const rest = buf.subarray(at);
+      parts = rest.length ? [rest.slice()] : [];
+      total = rest.length;
+    },
+    /** Checks that the stream ended at a record boundary. */
+    end() {
+      if (!header || total !== 0) throw new Error("the geometry stream ended in the middle of a record");
+    },
+  };
+}
 
 const KINDS = ["", "io", "read", "schema", "not found", "decode", "value", "evaluation", "argument", "internal"];
 
@@ -258,6 +371,9 @@ export async function load(source) {
     }
   };
   const big = (id) => BigInt(id);
+  /** Geometry options as a C string to place, or nothing for the defaults. */
+  const optionsOf = (options) =>
+    options && Object.keys(options).length ? [cstr(JSON.stringify(options))] : [];
 
   /** What `open` reads: a host reader, or bytes. */
   const readerOf = (source) => {
@@ -561,6 +677,93 @@ export async function load(source) {
         parts.push(chunk);
         size += chunk.length;
       });
+      const out = new Uint8Array(size);
+      let at = 0;
+      for (const p of parts) {
+        out.set(p, at);
+        at += p.length;
+      }
+      return out;
+    }
+
+    /**
+     * The shapes of products (`ids`, or every product): per product the
+     * placement (16 numbers by column) and pieces with item, color
+     * [r, g, b, a] or null, positions [x, y, z, ...] in product coordinates
+     * (metres) and indices [i, j, k, ...], and errors. Options:
+     * coordinates ("map" or "project"), tolerance (metres), angle
+     * (radians), openings, spaces.
+     */
+    geometry(ids = null, options = null) {
+      const list = ids ? Array.from(ids, big) : [];
+      const bytes = new Uint8Array(new BigUint64Array(list).buffer);
+      return withBytes([bytes, ...optionsOf(options)], ([p], o) =>
+        json(x.ifc_model_geometry_json(this.handle, list.length ? p : 0, list.length, o ? o[0] : 0)),
+      );
+    }
+
+    /** Units, georeferencing (map conversion, CRS, offsets, rotation, scale), site and the frame of the results. */
+    location(options = null) {
+      return withBytes(optionsOf(options), (o) => json(x.ifc_model_location_json(this.handle, o ? o[0] : 0)));
+    }
+
+    /**
+     * Streams every product's geometry as GLB or OBJ to `sink(chunk)`;
+     * `progress("geometry", done, total)` counts the products.
+     */
+    writeGeometryTo(format, sink, { progress, ...options } = {}) {
+      withBytes(optionsOf(options), (o) =>
+        withHost({ sink, progress }, (token) =>
+          check(x.ifc_model_geometry_write_to(this.handle, format, o ? o[0] : 0, 0, token, 0, progress ? token : 0)),
+        ),
+      );
+    }
+
+    /**
+     * Calls `onShape` with each product's shape, a product at a time, as
+     * it is meshed: `{product, placement (Float64Array(16), by column),
+     * pieces: [{item, color, positions (Float32Array, product coordinates),
+     * indices (Uint32Array)}], errors}`. One engine serves the whole model,
+     * and only one product is held at a time.
+     */
+    streamGeometry(onShape, { progress, ...options } = {}) {
+      let failure = null;
+      const parser = geometryParser((shape) => {
+        try {
+          onShape(shape);
+        } catch (e) {
+          failure ??= e;
+          throw e;
+        }
+      });
+      const sink = (chunk) => {
+        try {
+          parser.push(chunk);
+        } catch (e) {
+          failure ??= e;
+          throw e;
+        }
+      };
+      try {
+        withBytes(optionsOf(options), (o) =>
+          withHost({ sink, progress }, (token) =>
+            check(x.ifc_model_geometry_stream(this.handle, o ? o[0] : 0, 0, token, 0, progress ? token : 0)),
+          ),
+        );
+      } catch (e) {
+        throw failure ?? e;
+      }
+      parser.end();
+    }
+
+    /** Every product's geometry as GLB or OBJ bytes. */
+    geometryBytes(format = GEOMETRY_GLB, options = {}) {
+      const parts = [];
+      let size = 0;
+      this.writeGeometryTo(format, (chunk) => {
+        parts.push(chunk);
+        size += chunk.length;
+      }, options);
       const out = new Uint8Array(size);
       let at = 0;
       for (const p of parts) {

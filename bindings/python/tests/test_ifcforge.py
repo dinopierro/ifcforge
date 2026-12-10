@@ -206,6 +206,69 @@ class BindingTest(unittest.TestCase):
         schemas.set_spill(None)
         schemas.close()
 
+    def test_geometry(self):
+        with self.open() as m:
+            wall = m.instances_of("IfcWall")[0]
+            [shape] = m.geometry([wall])
+            self.assertEqual(shape["product"], wall)
+            self.assertEqual(len(shape["placement"]), 16)
+            piece = shape["pieces"][0]
+            self.assertEqual(len(piece["positions"]) % 3, 0)
+            self.assertEqual(len(piece["indices"]) % 3, 0)
+            # The opening is cut: more triangles than the 12 of a box.
+            self.assertGreater(len(piece["indices"]) // 3, 12)
+            [whole] = m.geometry([wall], openings=False)
+            self.assertEqual(len(whole["pieces"][0]["indices"]) // 3, 12)
+            self.assertTrue(all(s["product"] for s in m.geometry()))
+            where = m.location(coordinates="project")
+            self.assertEqual(where["coordinates"], "project")
+            self.assertAlmostEqual(where["units"]["length"], 0.001)
+            steps = []
+            glb = m.geometry_bytes(progress=lambda *a: steps.append(a))
+            self.assertEqual(glb[:4], b"glTF")
+            self.assertTrue(steps and steps[-1][0] == "geometry")
+            chunks = []
+            m.write_geometry_to(chunks.append, ifcforge.GEOMETRY_OBJ)
+            self.assertEqual(b"".join(chunks), m.geometry_bytes(ifcforge.GEOMETRY_OBJ))
+            streamed = []
+            m.stream_geometry(streamed.append)
+            bodies = [s for s in m.geometry() if s["placement"] is not None]
+            self.assertEqual([s["product"] for s in streamed], [s["product"] for s in bodies])
+            for a, b in zip(streamed, bodies):
+                self.assertEqual([list(p["indices"]) for p in a["pieces"]], [p["indices"] for p in b["pieces"]])
+                for pa, pb in zip(a["pieces"], b["pieces"]):
+                    for x, y in zip(pa["positions"], pb["positions"]):
+                        self.assertAlmostEqual(x, y, places=4)
+            with self.assertRaises(RuntimeError):
+                m.stream_geometry(lambda s: (_ for _ in ()).throw(RuntimeError("stop")))
+            with self.assertRaises(ifcforge.Error):
+                m.geometry(tolerance=-1)
+
+    def test_geometry_parser_byte_at_a_time(self):
+        import struct
+
+        record = struct.pack("<Q16dI", 7, *[1.0 if i % 5 == 0 else 0.0 for i in range(16)], 1)
+        record += struct.pack("<Q4fII", 9, -1, -1, -1, -1, 3, 1)
+        record += struct.pack("<9f", 0, 0, 0, 1, 0, 0, 0, 1, 0) + struct.pack("<3I", 0, 1, 2)
+        record += struct.pack("<IQI", 1, 5, 3) + b"bad\0"
+        stream = b"IFCGEOM\0" + struct.pack("<II", 1, 0) + record
+        for step in (1, 3, 7, len(stream)):
+            shapes = []
+            parser = ifcforge.GeometryParser(shapes.append)
+            for at in range(0, len(stream), step):
+                parser.push(stream[at : at + step])
+            parser.end()
+            [s] = shapes
+            self.assertEqual(s["product"], 7)
+            self.assertEqual(s["pieces"][0]["item"], 9)
+            self.assertIsNone(s["pieces"][0]["color"])
+            self.assertEqual(list(s["pieces"][0]["indices"]), [0, 1, 2])
+            self.assertEqual(s["errors"], [{"instance": 5, "message": "bad"}])
+        cut = ifcforge.GeometryParser(lambda s: None)
+        cut.push(stream[:40])
+        with self.assertRaises(ValueError):
+            cut.end()
+
     def test_migrating(self):
         preview = ifcforge.migration_preview(self.schemas, "IFC4", "IFC2X3")
         self.assertTrue(any(c["kind"] == "entity_dropped" and c["loss"] for c in preview))

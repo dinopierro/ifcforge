@@ -11,14 +11,14 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="${1:-$ROOT/target/web}"
 cd "$ROOT"
 rustup target add wasm32-unknown-unknown >/dev/null 2>&1 || true
-# The checking module, and the C API module used by the conversion worker
-# through the JavaScript binding.
+# The checking module, and the C API module used by the conversion and
+# viewer workers through the JavaScript binding.
 cargo build --release --target wasm32-unknown-unknown -p ifcforge-web -p ifcforge-ffi
 TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
 WASM="$TARGET_DIR/wasm32-unknown-unknown/release/ifcforge_web.wasm"
 FFI="$TARGET_DIR/wasm32-unknown-unknown/release/ifcforge.wasm"
 mkdir -p "$OUT"
-cp web/index.html web/style.css "$WASM" "$FFI" "$OUT/"
+cp web/index.html web/view.html web/style.css web/view.css "$WASM" "$FFI" "$OUT/"
 # A build stamp in the URLs of the worker and the module, so that browsers
 # never mix a cached file of an older build with a newer one.
 if command -v sha256sum >/dev/null; then
@@ -26,9 +26,10 @@ if command -v sha256sum >/dev/null; then
 else
   STAMP=$(cat "$WASM" "$FFI" web/*.js bindings/javascript/ifcforge.mjs | shasum -a 256 | cut -c1-12)
 fi
-for f in app.js worker.js convert.js; do
+for f in app.js worker.js convert.js engine.js view.js view-worker.js; do
   sed "s/__BUILD__/$STAMP/g" "web/$f" > "$OUT/$f"
 done
 cp bindings/javascript/ifcforge.mjs "$OUT/"
 sed -i.bak "s/app.js\"/app.js?v=$STAMP\"/" "$OUT/index.html" && rm -f "$OUT/index.html.bak"
+sed -i.bak "s/view.js\"/view.js?v=$STAMP\"/" "$OUT/view.html" && rm -f "$OUT/view.html.bak"
 echo "web application in $OUT"

@@ -1,0 +1,420 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 Dino Pierro and ifcforge contributors
+
+//! The geometry engine on the buildingSMART samples (scripts/fetch-samples.sh)
+//! with the published schemas (scripts/fetch-schemas.sh).
+
+use std::path::PathBuf;
+
+use ifcforge_geometry::{Coordinates, Curve, Engine, GeorefMethod, Options, Vec2, Vec3};
+use ifcforge_model::{Model, OpenOptions, SchemaLibrary};
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn required(var: &str) -> bool {
+    std::env::var(var).is_ok_and(|v| v == "1")
+}
+
+fn print() -> bool {
+    required("IFCFORGE_PRINT_GEOMETRY")
+}
+
+/// The sample files present (all of them when required).
+fn samples() -> Vec<(String, PathBuf)> {
+    let root = root();
+    let list = std::fs::read_to_string(root.join("crates/ifcforge-step/samples.tsv")).unwrap();
+    let mut out = Vec::new();
+    for name in list
+        .lines()
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .filter_map(|l| l.split('\t').next())
+    {
+        let path = root.join("samples").join(name);
+        if path.exists() {
+            out.push((name.to_string(), path));
+        } else {
+            assert!(
+                !required("IFCFORGE_REQUIRE_SAMPLES"),
+                "{} is missing",
+                path.display()
+            );
+        }
+    }
+    out
+}
+
+fn library() -> Option<SchemaLibrary> {
+    let dir = root().join("schemas");
+    if dir.join("IFC4_ADD2_TC1.exp").exists() {
+        Some(SchemaLibrary::new(dir))
+    } else {
+        assert!(!required("IFCFORGE_REQUIRE_SCHEMAS"), "schemas are missing");
+        None
+    }
+}
+
+#[test]
+fn placements_and_georeferencing() {
+    let Some(mut lib) = library() else { return };
+    let mut georeferenced = 0;
+    for (name, path) in samples() {
+        let model = Model::open(&path, &mut lib, OpenOptions::default()).unwrap();
+        let engine = Engine::new(&model, Options::default());
+        let loc = &engine.location;
+        if print() {
+            println!(
+                "{name}: units {} m, {} rad",
+                engine.units.length, engine.units.angle
+            );
+            println!("  {loc:?}");
+        }
+        if let Some(g) = &loc.georeference {
+            georeferenced += 1;
+            assert!(matches!(
+                g.method,
+                GeorefMethod::MapConversion | GeorefMethod::PropertySets
+            ));
+            assert!(g.to_map.is_some(), "{name}");
+            let crs = g.crs.as_ref().expect("a CRS");
+            assert!(!crs.name.is_empty(), "{name}");
+        }
+        // Every product placement resolves to a finite transformation, and
+        // map coordinates are the project ones converted.
+        let project = Engine::new(
+            &model,
+            Options {
+                coordinates: Coordinates::Project,
+                ..Options::default()
+            },
+        );
+        for id in model.instances_of("IfcProduct", true).unwrap() {
+            let p = project
+                .product_placement(id)
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert!(p.is_finite());
+            let m = engine.product_placement(id).unwrap();
+            if let Some(to_map) = loc.georeference.as_ref().and_then(|g| g.to_map) {
+                let world_inv = loc.world.inverse().unwrap();
+                let expected = to_map.then_after(&world_inv).point(p.t);
+                assert!((expected - m.t).length() < 1e-6, "{name} #{id}");
+            }
+        }
+    }
+    if print() {
+        println!("{georeferenced} georeferenced samples");
+    }
+}
+
+#[test]
+fn shapes_of_every_product() {
+    let Some(mut lib) = library() else { return };
+    let mut totals = (0usize, 0usize, 0usize);
+    for (name, path) in samples() {
+        let model = Model::open(&path, &mut lib, OpenOptions::default()).unwrap();
+        let engine = Engine::new(&model, Options::default());
+        let (mut shapes, mut tris, mut errors) = (0usize, 0usize, Vec::new());
+        for id in model.instances_of("IfcProduct", true).unwrap() {
+            let Some(shape) = engine
+                .product_shape(id)
+                .unwrap_or_else(|e| panic!("{name}: {e}"))
+            else {
+                continue;
+            };
+            shapes += 1;
+            for p in &shape.pieces {
+                tris += p.mesh.triangles.len();
+                assert!(
+                    p.mesh.positions.iter().all(|q| q.is_finite()),
+                    "{name} #{id}"
+                );
+                let n = p.mesh.positions.len() as u32;
+                assert!(
+                    p.mesh.triangles.iter().flatten().all(|&i| i < n),
+                    "{name} #{id}"
+                );
+            }
+            errors.extend(shape.errors.iter().map(|e| e.to_string()));
+        }
+        if print() {
+            println!(
+                "{name}: {shapes} shapes, {tris} triangles, {} errors",
+                errors.len()
+            );
+            for e in errors.iter().take(5) {
+                println!("  {e}");
+            }
+        }
+        totals.0 += shapes;
+        totals.1 += tris;
+        totals.2 += errors.len();
+    }
+    if print() {
+        println!(
+            "total: {} shapes, {} triangles, {} errors",
+            totals.0, totals.1, totals.2
+        );
+    }
+}
+
+#[test]
+fn opening_is_cut_from_the_wall() {
+    let Some(mut lib) = library() else { return };
+    let name = "4.0.2.1__ISO_Spec_-_ReferenceView_V1.2__wall-with-opening-and-window.ifc";
+    let Some((_, path)) = samples().into_iter().find(|(n, _)| n == name) else {
+        return;
+    };
+    let model = Model::open(&path, &mut lib, OpenOptions::default()).unwrap();
+    let volume = |openings: bool| {
+        let e = Engine::new(
+            &model,
+            Options {
+                openings,
+                ..Options::default()
+            },
+        );
+        let wall = model.instances_of("IfcWall", true).unwrap()[0];
+        let s = e.product_shape(wall).unwrap().unwrap();
+        s.pieces.iter().map(|p| p.mesh.volume()).sum::<f64>()
+    };
+    let (full, cut) = (volume(false), volume(true));
+    // The opening: let the file tell its size through the engine too.
+    let e = Engine::new(&model, Options::default());
+    let opening = model.instances_of("IfcOpeningElement", true).unwrap()[0];
+    let o = e.product_shape(opening).unwrap().unwrap();
+    let ov: f64 = o.pieces.iter().map(|p| p.mesh.volume()).sum();
+    if print() {
+        println!("wall {full} m³, opening {ov} m³, cut wall {cut} m³");
+    }
+    assert!((cut - (full - ov)).abs() < 1e-6);
+    assert!(cut > 0.0);
+}
+
+/// tests/data/alignment.ifc: a line (100 m), a clothoid (60 m, A = √12000)
+/// and a circular arc (R = 200 m, 50 m), with a constant 2 % gradient
+/// from an elevation of 10 m.
+#[test]
+fn alignment_curves_and_linear_placement() {
+    let Some(mut lib) = library() else { return };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/alignment.ifc");
+    let model = Model::open(&path, &mut lib, OpenOptions::default()).unwrap();
+    let engine = Engine::new(&model, Options::default());
+    let r = engine.reader();
+    // The horizontal curve: continuous, and ends where the arc does.
+    let horizontal = engine.curve(&r.inst(41).unwrap()).unwrap();
+    let Curve::Sampled(frames) = &horizontal else {
+        panic!("not sampled")
+    };
+    for w in frames.windows(2) {
+        // Chords as long as the distance between them: no jumps.
+        let chord = (w[1].1.t - w[0].1.t).length();
+        assert!(
+            chord <= w[1].0 - w[0].0 + 1e-9 && chord > (w[1].0 - w[0].0) * 0.999,
+            "gap at {}",
+            w[0].0
+        );
+        assert!(w[1].0 > w[0].0);
+    }
+    let (d_end, end) = frames.last().unwrap();
+    assert!((d_end - 210.0).abs() < 1e-9);
+    let (h, phi, rad) = (0.15f64, 50.0 / 200.0, 200.0);
+    let p2 = Vec3 {
+        x: 159.8651405519832,
+        y: 2.9951820231331165,
+        z: 0.0,
+    };
+    let centre = p2
+        + Vec3 {
+            x: -h.sin(),
+            y: h.cos(),
+            z: 0.0,
+        } * rad;
+    let expected = centre
+        + Vec3 {
+            x: (h + phi).sin(),
+            y: -(h + phi).cos(),
+            z: 0.0,
+        } * rad;
+    assert!(
+        (end.t - expected).length() < 1e-6,
+        "{:?} vs {expected:?}",
+        end.t
+    );
+    // Linear placement at 180 m, 2 m to the left: towards the centre.
+    let p = engine.product_placement(90).unwrap();
+    let a = h + 20.0 / rad;
+    let on_arc = centre
+        + Vec3 {
+            x: a.sin(),
+            y: -a.cos(),
+            z: 0.0,
+        } * rad;
+    let left = (centre - on_arc).normalized().unwrap();
+    // Elevation by horizontal distance.
+    let z = 10.0 + 180.0 * 0.02;
+    let want = on_arc + left * 2.0 + Vec3 { x: 0.0, y: 0.0, z };
+    assert!((p.t - want).length() < 1e-3, "{:?} vs {want:?}", p.t);
+    // The placement follows the tangent.
+    assert!(
+        (p.x.xy().normalized().unwrap().dot(Vec2 {
+            x: a.cos(),
+            y: a.sin()
+        }) - 1.0)
+            .abs()
+            < 1e-4
+    );
+    // A 2 × 1 section swept over 50 m.
+    let beam = engine.product_shape(88).unwrap().unwrap();
+    assert!(beam.errors.is_empty(), "{:?}", beam.errors);
+    let v: f64 = beam.pieces.iter().map(|p| p.mesh.volume()).sum();
+    assert!((v - 100.0).abs() < 0.05, "{v}");
+}
+
+/// tests/data/advanced-brep.ifc: a cylinder (r = 1 m, h = 2 m) bounded by
+/// a cylindrical face with a seam and two planar faces.
+#[test]
+fn advanced_brep_cylinder() {
+    let Some(mut lib) = library() else { return };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/advanced-brep.ifc");
+    let model = Model::open(&path, &mut lib, OpenOptions::default()).unwrap();
+    let engine = Engine::new(&model, Options::default());
+    let shape = engine.product_shape(83).unwrap().unwrap();
+    assert!(shape.errors.is_empty(), "{:?}", shape.errors);
+    let v: f64 = shape.pieces.iter().map(|p| p.mesh.volume()).sum();
+    let a: f64 = shape.pieces.iter().map(|p| p.mesh.area()).sum();
+    let pi = std::f64::consts::PI;
+    assert!((v - 2.0 * pi).abs() < 0.01, "volume {v}");
+    assert!((a - 6.0 * pi).abs() < 0.03, "area {a}");
+}
+
+/// Colours: an item's style first, then the product's material (the first
+/// coloured material of a layer set), then its type's material.
+#[test]
+fn colours_from_materials_and_types() {
+    let Some(mut lib) = library() else { return };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/material-colours.ifc");
+    let model = Model::open(&path, &mut lib, OpenOptions::default()).unwrap();
+    let engine = Engine::new(&model, Options::default());
+    let colour = |id| {
+        let shape = engine.product_shape(id).unwrap().unwrap();
+        assert!(shape.errors.is_empty(), "{:?}", shape.errors);
+        shape.pieces[0].color.map(|c| [c.r, c.g, c.b, c.a])
+    };
+    assert_eq!(
+        colour(100),
+        Some([1.0, 0.0, 0.0, 1.0]),
+        "layer set: the brick layer"
+    );
+    assert_eq!(colour(200), Some([0.0, 0.0, 1.0, 0.5]), "the type's glass");
+    assert_eq!(
+        colour(300),
+        Some([0.0, 1.0, 0.0, 1.0]),
+        "the item's own style"
+    );
+    assert_eq!(colour(400), None, "no colour anywhere");
+}
+
+/// A sectioned spine (two 1 x 1 sections 2 m apart), a sectioned surface
+/// (a 2 m line swept 10 m) and a polygonal swept disk whose corner is
+/// rounded with a 1 m fillet.
+#[test]
+fn sections_and_fillets() {
+    let Some(mut lib) = library() else { return };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/sections.ifc");
+    let model = Model::open(&path, &mut lib, OpenOptions::default()).unwrap();
+    let engine = Engine::new(&model, Options::default());
+    let mesh = |id| {
+        let shape = engine.product_shape(id).unwrap().unwrap();
+        assert!(shape.errors.is_empty(), "{:?}", shape.errors);
+        let mut m = ifcforge_geometry::Mesh::default();
+        for p in &shape.pieces {
+            m.append(&p.mesh);
+        }
+        m
+    };
+    let spine = mesh(100).volume();
+    assert!((spine - 2.0).abs() < 1e-9, "spine volume {spine}");
+    let surface = mesh(200).area();
+    assert!((surface - 20.0).abs() < 1e-9, "surface area {surface}");
+    let disk = mesh(300);
+    let axis = 9.0 + 9.0 + std::f64::consts::FRAC_PI_2;
+    let expected = std::f64::consts::PI * 0.01 * axis;
+    let v = disk.volume();
+    assert!(
+        (v - expected).abs() < 0.02 * expected,
+        "disk volume {v}, expected {expected}"
+    );
+    // The corner is rounded: nothing comes within 0.2 m of (10, 0).
+    let corner = disk
+        .positions
+        .iter()
+        .map(|p| ((p.x - 10.0).powi(2) + p.y.powi(2)).sqrt())
+        .fold(f64::INFINITY, f64::min);
+    assert!(corner > 0.2, "corner distance {corner}");
+}
+
+/// GLB and OBJ of every sample: well-formed, and every index in range.
+#[test]
+fn exports_are_well_formed() {
+    let Some(mut lib) = library() else { return };
+    for (name, path) in samples() {
+        let model = Model::open(&path, &mut lib, OpenOptions::default()).unwrap();
+        let engine = Engine::new(&model, Options::default());
+        let mut glb = Vec::new();
+        let s = engine
+            .write_glb(&mut glb, std::io::Cursor::new(Vec::new()), None)
+            .unwrap();
+        assert_eq!(&glb[0..4], b"glTF", "{name}");
+        let total = u32::from_le_bytes(glb[8..12].try_into().unwrap()) as usize;
+        assert_eq!(total, glb.len(), "{name}");
+        let jlen = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+        assert_eq!(&glb[16..20], b"JSON");
+        let json: serde_json::Value = serde_json::from_slice(&glb[20..20 + jlen]).unwrap();
+        if s.triangles > 0 {
+            let bin = &glb[20 + jlen + 8..];
+            let views = json["bufferViews"].as_array().unwrap();
+            for a in json["accessors"].as_array().unwrap() {
+                let v = &views[a["bufferView"].as_u64().unwrap() as usize];
+                let (off, len) = (
+                    v["byteOffset"].as_u64().unwrap() as usize,
+                    v["byteLength"].as_u64().unwrap() as usize,
+                );
+                assert!(off + len <= bin.len());
+                if a["type"] == "SCALAR" {
+                    let count = json["accessors"].as_array().unwrap().len();
+                    assert!(count > 0);
+                    let idx: Vec<u32> = bin[off..off + len]
+                        .chunks(4)
+                        .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
+                        .collect();
+                    assert_eq!(idx.len(), a["count"].as_u64().unwrap() as usize);
+                }
+            }
+            assert!(
+                json["nodes"].as_array().unwrap().len() <= s.products + 1,
+                "{name}"
+            );
+        }
+        let mut obj = Vec::new();
+        let o = engine.write_obj(&mut obj, Some("model.mtl"), None).unwrap();
+        assert_eq!(o.triangles, s.triangles);
+        let text = String::from_utf8(obj).unwrap();
+        let v = text.lines().filter(|l| l.starts_with("v ")).count();
+        for l in text.lines().filter(|l| l.starts_with("f ")) {
+            assert!(
+                l.split(' ')
+                    .skip(1)
+                    .all(|i| i.parse::<usize>().is_ok_and(|i| i >= 1 && i <= v))
+            );
+        }
+        if print() {
+            println!(
+                "{name}: GLB {} bytes, OBJ {} bytes, {} triangles",
+                glb.len(),
+                text.len(),
+                s.triangles
+            );
+        }
+    }
+}

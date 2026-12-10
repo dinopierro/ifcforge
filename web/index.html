@@ -5,19 +5,20 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ifcforge - check and convert IFC files</title>
+<title>ifcforge - check, convert and view IFC files</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <main>
   <header>
     <h1>ifcforge</h1>
-    <p class="sub">Check and convert IFC files (STEP, ifcXML, ifcZIP) in your browser, between formats and between schema versions. The file never leaves your device: it is read here, a slice at a time, by a WebAssembly module.</p>
+    <p class="sub">Check and convert IFC files (STEP, ifcXML, ifcZIP) in your browser, between formats and between schema versions, and view them in 3D. The file never leaves your device: it is read here, a slice at a time, by a WebAssembly module.</p>
   </header>
 
   <nav class="modes" role="tablist" aria-label="What to do">
     <button id="mode-check" class="on" role="tab" aria-selected="true" aria-controls="opt-check">Check</button>
     <button id="mode-convert" role="tab" aria-selected="false" aria-controls="opt-convert">Convert</button>
+    <a class="mode-link" href="view.html">View in 3D</a>
   </nav>
 
   <section class="panel" aria-labelledby="pick-title">

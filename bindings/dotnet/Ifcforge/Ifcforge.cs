@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Dino Pierro and ifcforge contributors
 
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
@@ -23,6 +24,160 @@ public enum IfcFormat
     IfcZip = 2,
     /// <summary>ifcZIP holding ifcXML.</summary>
     IfcZipXml = 3,
+}
+
+/// <summary>Geometry formats of <see cref="Model.GeometryBytes"/>.</summary>
+public enum GeometryFormat
+{
+    /// <summary>glTF 2.0 binary: a node per product, y up.</summary>
+    Glb = 0,
+    /// <summary>Wavefront OBJ: z up, double precision.</summary>
+    Obj = 1,
+}
+
+/// <summary>Options of the geometry functions; null fields keep the defaults.</summary>
+public sealed record GeometryOptions
+{
+    /// <summary>"map" (when georeferenced, the default) or "project".</summary>
+    public string? Coordinates { get; init; }
+    /// <summary>Chord tolerance of curved geometry, metres (default 0.001).</summary>
+    public double? Tolerance { get; init; }
+    /// <summary>Angle tolerance of curved geometry, radians (default 0.2).</summary>
+    public double? Angle { get; init; }
+    /// <summary>Whether openings are cut (default true).</summary>
+    public bool? Openings { get; init; }
+    /// <summary>Whether spaces and spatial zones are included (default false).</summary>
+    public bool? Spaces { get; init; }
+
+    internal static string? Json(GeometryOptions? o)
+    {
+        if (o is null) return null;
+        var j = new JsonObject();
+        if (o.Coordinates is not null) j["coordinates"] = o.Coordinates;
+        if (o.Tolerance is not null) j["tolerance"] = o.Tolerance;
+        if (o.Angle is not null) j["angle"] = o.Angle;
+        if (o.Openings is not null) j["openings"] = o.Openings;
+        if (o.Spaces is not null) j["spaces"] = o.Spaces;
+        return j.ToJsonString();
+    }
+}
+
+/// <summary>A piece of a streamed shape: positions in product coordinates (metres), three indices per triangle.</summary>
+public sealed record GeometryPiece(ulong Item, float[]? Color, float[] Positions, uint[] Indices);
+
+/// <summary>An error met meshing a product: the instance (if known) and the message.</summary>
+public sealed record GeometryError(ulong? Instance, string Message);
+
+/// <summary>A product's shape from <see cref="Model.StreamGeometry"/>: the placement (16 numbers by column, product to output coordinates) and the pieces.</summary>
+public sealed record GeometryShape(ulong Product, double[] Placement, IReadOnlyList<GeometryPiece> Pieces, IReadOnlyList<GeometryError> Errors);
+
+/// <summary>
+/// A parser of the binary geometry stream (ifcforge.h,
+/// ifc_model_geometry_stream): <see cref="Push"/> takes the bytes as they
+/// come and calls the handler with each complete product.
+/// </summary>
+public sealed class GeometryParser(Action<GeometryShape> onShape)
+{
+    readonly List<byte> buf = [];
+    bool header;
+    int need = 16;
+
+    /// <summary>Takes the next bytes of the stream.</summary>
+    public void Push(ReadOnlySpan<byte> chunk)
+    {
+        buf.AddRange(chunk);
+        if (buf.Count < need) return;
+        var b = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(buf);
+        int at = 0;
+        if (!header)
+        {
+            if (!b[..8].SequenceEqual("IFCGEOM\0"u8) || BinaryPrimitives.ReadUInt32LittleEndian(b[8..]) != 1)
+                throw new InvalidDataException("not an ifcforge geometry stream of version 1");
+            header = true;
+            at = 16;
+        }
+        var shapes = new List<GeometryShape>();
+        for (;;)
+        {
+            int? n = Measure(b, at);
+            if (n is null || at + n > b.Length)
+            {
+                need = n is null ? b.Length - at + 1 : n.Value;
+                break;
+            }
+            shapes.Add(Parse(b, at));
+            at += n.Value;
+        }
+        buf.RemoveRange(0, at);
+        foreach (var s in shapes) onShape(s);
+    }
+
+    /// <summary>Checks that the stream ended at a record boundary.</summary>
+    public void End()
+    {
+        if (!header || buf.Count != 0) throw new InvalidDataException("the geometry stream ended in the middle of a record");
+    }
+
+    static uint U32(ReadOnlySpan<byte> b, int at) => BinaryPrimitives.ReadUInt32LittleEndian(b[at..]);
+
+    static int? Measure(ReadOnlySpan<byte> b, int at)
+    {
+        long p = at + 136;
+        if (p + 4 > b.Length) return null;
+        uint pieces = U32(b, (int)p);
+        p += 4;
+        for (uint i = 0; i < pieces; i++)
+        {
+            if (p + 32 > b.Length) return null;
+            p += 32 + (long)U32(b, (int)p + 24) * 12 + (long)U32(b, (int)p + 28) * 12;
+        }
+        if (p + 4 > b.Length) return null;
+        uint errors = U32(b, (int)p);
+        p += 4;
+        for (uint i = 0; i < errors; i++)
+        {
+            if (p + 12 > b.Length) return null;
+            p += 12 + ((U32(b, (int)p + 8) + 3) & ~3u);
+        }
+        return checked((int)(p - at));
+    }
+
+    static GeometryShape Parse(ReadOnlySpan<byte> b, int at)
+    {
+        ulong product = BinaryPrimitives.ReadUInt64LittleEndian(b[at..]);
+        var placement = new double[16];
+        for (int i = 0; i < 16; i++) placement[i] = BinaryPrimitives.ReadDoubleLittleEndian(b[(at + 8 + i * 8)..]);
+        int p = at + 136;
+        var pieces = new List<GeometryPiece>();
+        uint count = U32(b, p);
+        p += 4;
+        for (uint i = 0; i < count; i++)
+        {
+            ulong item = BinaryPrimitives.ReadUInt64LittleEndian(b[p..]);
+            var color = new float[4];
+            for (int k = 0; k < 4; k++) color[k] = BinaryPrimitives.ReadSingleLittleEndian(b[(p + 8 + k * 4)..]);
+            int v = (int)U32(b, p + 24), t = (int)U32(b, p + 28);
+            p += 32;
+            var positions = new float[v * 3];
+            for (int k = 0; k < positions.Length; k++) positions[k] = BinaryPrimitives.ReadSingleLittleEndian(b[(p + k * 4)..]);
+            p += v * 12;
+            var indices = new uint[t * 3];
+            for (int k = 0; k < indices.Length; k++) indices[k] = U32(b, p + k * 4);
+            p += t * 12;
+            pieces.Add(new GeometryPiece(item, color[3] < 0 ? null : color, positions, indices));
+        }
+        var errors = new List<GeometryError>();
+        count = U32(b, p);
+        p += 4;
+        for (uint i = 0; i < count; i++)
+        {
+            ulong instance = BinaryPrimitives.ReadUInt64LittleEndian(b[p..]);
+            int n = (int)U32(b, p + 8);
+            errors.Add(new GeometryError(instance == ulong.MaxValue ? null : instance, Encoding.UTF8.GetString(b.Slice(p + 12, n))));
+            p += 12 + ((n + 3) & ~3);
+        }
+        return new GeometryShape(product, placement, pieces, errors);
+    }
 }
 
 /// <summary>An error of the library; <see cref="Code"/> is one of the IFC_ERR_* codes.</summary>
@@ -136,6 +291,11 @@ internal static class Native
     [DllImport(Lib)] internal static extern IntPtr ifc_model_schema_json(IntPtr m);
     [DllImport(Lib)] internal static extern IntPtr ifc_model_entity_info_json(IntPtr m, [MarshalAs(UnmanagedType.LPUTF8Str)] string entity);
     [DllImport(Lib)] internal static extern IntPtr ifc_model_type_info_json(IntPtr m, [MarshalAs(UnmanagedType.LPUTF8Str)] string name);
+    [DllImport(Lib)] internal static extern int ifc_model_geometry_write(IntPtr m, int format, [MarshalAs(UnmanagedType.LPUTF8Str)] string? options, out IntPtr data, out nuint len, Progress? progress, IntPtr user);
+    [DllImport(Lib)] internal static extern int ifc_model_geometry_write_to(IntPtr m, int format, [MarshalAs(UnmanagedType.LPUTF8Str)] string? options, Write write, IntPtr user, Progress? progress, IntPtr progressUser);
+    [DllImport(Lib)] internal static extern IntPtr ifc_model_geometry_json(IntPtr m, ulong[]? ids, nuint count, [MarshalAs(UnmanagedType.LPUTF8Str)] string? options);
+    [DllImport(Lib)] internal static extern int ifc_model_geometry_stream(IntPtr m, [MarshalAs(UnmanagedType.LPUTF8Str)] string? options, Write write, IntPtr user, Progress? progress, IntPtr progressUser);
+    [DllImport(Lib)] internal static extern IntPtr ifc_model_location_json(IntPtr m, [MarshalAs(UnmanagedType.LPUTF8Str)] string? options);
 
     internal static IfcException Error() =>
         new(ifc_last_error_code(), Marshal.PtrToStringUTF8(ifc_last_error()) ?? "");
@@ -590,6 +750,101 @@ public sealed class Model : IDisposable
         var p = Native.ifc_model_validate_json(H, rules ? 1 : 0, maxItems, cb, IntPtr.Zero);
         GC.KeepAlive(cb);
         return (JsonObject)Native.Json(p)!;
+    }
+
+    /// <summary>
+    /// The shapes of products (<paramref name="ids"/>, or every product):
+    /// per product the placement (16 numbers by column) and the pieces,
+    /// each with item, color [r, g, b, a] or null, positions [x, y, z, ...]
+    /// in product coordinates (metres) and indices [i, j, k, ...], and errors.
+    /// </summary>
+    public JsonArray Geometry(IEnumerable<ulong>? ids = null, GeometryOptions? options = null)
+    {
+        var list = ids is null ? [] : System.Linq.Enumerable.ToArray(ids);
+        return (JsonArray)Native.Json(Native.ifc_model_geometry_json(H, list.Length == 0 ? null : list, (nuint)list.Length, GeometryOptions.Json(options)))!;
+    }
+
+    /// <summary>Units, georeferencing (map conversion, CRS, offsets, rotation, scale), site and the frame of the results.</summary>
+    public JsonObject Location(GeometryOptions? options = null) =>
+        (JsonObject)Native.Json(Native.ifc_model_location_json(H, GeometryOptions.Json(options)))!;
+
+    /// <summary>Every product's geometry as GLB or OBJ; progress stage "geometry" counts the products.</summary>
+    public byte[] GeometryBytes(GeometryFormat format = GeometryFormat.Glb, GeometryOptions? options = null, IfcProgress? progress = null)
+    {
+        var cb = Native.Wrap(progress);
+        int status = Native.ifc_model_geometry_write(H, (int)format, GeometryOptions.Json(options), out var data, out var len, cb, IntPtr.Zero);
+        GC.KeepAlive(cb);
+        Native.Check(status);
+        try
+        {
+            var bytes = new byte[(int)len];
+            Marshal.Copy(data, bytes, 0, (int)len);
+            return bytes;
+        }
+        finally
+        {
+            Native.ifc_bytes_free(data, len);
+        }
+    }
+
+    /// <summary>
+    /// Calls <paramref name="onShape"/> with each product's shape as it is
+    /// meshed, one product at a time: one engine serves the whole model and
+    /// only one product is held at a time.
+    /// </summary>
+    public void StreamGeometry(Action<GeometryShape> onShape, GeometryOptions? options = null, IfcProgress? progress = null)
+    {
+        var parser = new GeometryParser(onShape);
+        var cb = Native.Wrap(progress);
+        Exception? failure = null;
+        Native.Write write = (_, data, len) =>
+        {
+            try
+            {
+                var chunk = new byte[(int)len];
+                Marshal.Copy(data, chunk, 0, chunk.Length);
+                parser.Push(chunk);
+                return 0;
+            }
+            catch (Exception e)
+            {
+                failure = e;
+                return -1;
+            }
+        };
+        int status = Native.ifc_model_geometry_stream(H, GeometryOptions.Json(options), write, IntPtr.Zero, cb, IntPtr.Zero);
+        GC.KeepAlive(write);
+        GC.KeepAlive(cb);
+        if (failure is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
+        Native.Check(status);
+        parser.End();
+    }
+
+    /// <summary>Streams every product's geometry to <paramref name="output"/>.</summary>
+    public void WriteGeometryTo(Stream output, GeometryFormat format = GeometryFormat.Glb, GeometryOptions? options = null, IfcProgress? progress = null)
+    {
+        var cb = Native.Wrap(progress);
+        Exception? failure = null;
+        Native.Write write = (_, data, len) =>
+        {
+            try
+            {
+                var buf = new byte[(int)len];
+                Marshal.Copy(data, buf, 0, buf.Length);
+                output.Write(buf, 0, buf.Length);
+                return 0;
+            }
+            catch (Exception e)
+            {
+                failure = e;
+                return -1;
+            }
+        };
+        int status = Native.ifc_model_geometry_write_to(H, (int)format, GeometryOptions.Json(options), write, IntPtr.Zero, cb, IntPtr.Zero);
+        GC.KeepAlive(write);
+        GC.KeepAlive(cb);
+        if (failure is not null) throw new IOException("writing the geometry failed", failure);
+        Native.Check(status);
     }
 
     /// <summary>The model in <paramref name="format"/>.</summary>

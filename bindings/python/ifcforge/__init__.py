@@ -22,10 +22,12 @@ The native library is looked for in ``IFCFORGE_LIBRARY`` (a path), next
 to this package, then in the usual library paths.
 """
 
+import array
 import ctypes
 import ctypes.util
 import json
 import os
+import struct
 import sys
 
 __all__ = [
@@ -36,6 +38,9 @@ __all__ = [
     "IFCXML",
     "IFCZIP",
     "IFCZIP_XML",
+    "GEOMETRY_GLB",
+    "GEOMETRY_OBJ",
+    "GeometryParser",
     "detect_schema",
     "enum",
     "ref",
@@ -45,6 +50,7 @@ __all__ = [
 ]
 
 STEP, IFCXML, IFCZIP, IFCZIP_XML = 0, 1, 2, 3
+GEOMETRY_GLB, GEOMETRY_OBJ = 0, 1
 
 _ERRORS = {
     1: "io",
@@ -183,6 +189,21 @@ _sig("ifc_model_validate_instance_json", _vp, _vp, _u64, ctypes.c_uint32)
 _sig("ifc_model_schema_json", _vp, _vp)
 _sig("ifc_model_entity_info_json", _vp, _vp, _c)
 _sig("ifc_model_type_info_json", _vp, _vp, _c)
+_sig(
+    "ifc_model_geometry_write",
+    _i32,
+    _vp,
+    _i32,
+    _c,
+    ctypes.POINTER(_vp),
+    ctypes.POINTER(_size),
+    _PROGRESS,
+    _vp,
+)
+_sig("ifc_model_geometry_write_to", _i32, _vp, _i32, _c, _WRITE, _vp, _PROGRESS, _vp)
+_sig("ifc_model_geometry_json", _vp, _vp, ctypes.POINTER(_u64), _size, _c)
+_sig("ifc_model_location_json", _vp, _vp, _c)
+_sig("ifc_model_geometry_stream", _i32, _vp, _c, _WRITE, _vp, _PROGRESS, _vp)
 
 _NO_PROGRESS = _PROGRESS()
 _NO_SPILL_WRITE = _SPILL_WRITE()
@@ -211,6 +232,11 @@ def _text(ptr):
 
 def _json(ptr):
     return json.loads(_text(ptr))
+
+
+def _options(options):
+    """Geometry options as the JSON the library takes (None: defaults)."""
+    return _b(json.dumps(options)) if options else None
 
 
 def _b(s):
@@ -656,6 +682,199 @@ class Model:
         """Writes the model; the extension gives the format (.ifc, .ifcXML,
         .ifcZIP). ``progress`` counts the instances written."""
         _check(_lib.ifc_model_save(self._h, _b(os.fspath(path)), _progress(progress), None))
+
+    # --- Geometry ---------------------------------------------------------
+
+    def geometry(self, ids=None, **options):
+        """The shapes of products (``ids``, or every product): a list of
+        dicts with ``product``, ``placement`` (16 numbers by column, to the
+        coordinates of the results), and ``pieces`` (``item``, ``color``
+        [r, g, b, a] or None, ``positions`` [x, y, z, ...] in product
+        coordinates, metres, ``indices`` [i, j, k, ...]) and ``errors``.
+        Options: ``coordinates`` ("map" or "project"), ``tolerance``
+        (metres), ``angle`` (radians), ``openings``, ``spaces``."""
+        ids = [] if ids is None else [int(i) for i in ids]
+        buf = (_u64 * len(ids))(*ids) if ids else None
+        return _json(
+            _lib.ifc_model_geometry_json(self._h, buf, len(ids), _options(options))
+        )
+
+    def location(self, **options):
+        """Units, georeferencing (map conversion, CRS, offsets, rotation,
+        scale), site and the frame of the results."""
+        return _json(_lib.ifc_model_location_json(self._h, _options(options)))
+
+    def geometry_bytes(self, format=GEOMETRY_GLB, progress=None, **options):
+        """Every product's geometry as GLB (``GEOMETRY_GLB``) or OBJ
+        (``GEOMETRY_OBJ``) bytes. ``progress("geometry", done, total,
+        detail)`` counts the products."""
+        data = _vp()
+        size = _size()
+        _check(
+            _lib.ifc_model_geometry_write(
+                self._h,
+                format,
+                _options(options),
+                ctypes.byref(data),
+                ctypes.byref(size),
+                _progress(progress),
+                None,
+            )
+        )
+        try:
+            return ctypes.string_at(data, size.value)
+        finally:
+            _lib.ifc_bytes_free(data, size)
+
+    def stream_geometry(self, on_shape, progress=None, **options):
+        """Calls ``on_shape`` with each product's shape as it is meshed, one
+        product at a time (see ``GeometryParser``): one engine serves the
+        whole model and only one product is held at a time."""
+        parser = GeometryParser(on_shape)
+        failure = []
+
+        def write(_user, data, n):
+            try:
+                parser.push(ctypes.string_at(data, n))
+                return 0
+            except Exception as e:  # noqa: BLE001 - never raise into C
+                failure.append(e)
+                return -1
+
+        cb = _WRITE(write)
+        status = _lib.ifc_model_geometry_stream(
+            self._h, _options(options), cb, None, _progress(progress), None
+        )
+        if failure:
+            raise failure[0]
+        _check(status)
+        parser.end()
+
+    def write_geometry_to(self, out, format=GEOMETRY_GLB, progress=None, **options):
+        """Streams the geometry to ``out``: a binary file object or a
+        function taking each chunk."""
+        sink = out if callable(out) else out.write
+        failure = []
+
+        def write(_user, data, n):
+            try:
+                sink(ctypes.string_at(data, n))
+                return 0
+            except Exception as e:  # noqa: BLE001 - never raise into C
+                failure.append(e)
+                return -1
+
+        cb = _WRITE(write)
+        status = _lib.ifc_model_geometry_write_to(
+            self._h, format, _options(options), cb, None, _progress(progress), None
+        )
+        if failure:
+            raise failure[0]
+        _check(status)
+
+
+class GeometryParser:
+    """A parser of the binary geometry stream (ifcforge.h,
+    ifc_model_geometry_stream): ``push(chunk)`` takes the bytes as they come
+    and calls ``on_shape`` with each complete product, a dict with
+    ``product``, ``placement`` (16 floats by column), ``pieces`` (``item``,
+    ``color`` or None, ``positions`` as ``array('f')`` in product
+    coordinates, ``indices`` as ``array('I')``) and ``errors``."""
+
+    def __init__(self, on_shape):
+        self._on_shape = on_shape
+        self._buf = bytearray()
+        self._header = False
+        self._need = 16
+
+    def _measure(self, b, at):
+        """The length of the record at ``at``, or None if incomplete."""
+        end = len(b)
+        p = at + 136
+        if p + 4 > end:
+            return None
+        pieces = struct.unpack_from("<I", b, p)[0]
+        p += 4
+        for _ in range(pieces):
+            if p + 32 > end:
+                return None
+            v, t = struct.unpack_from("<II", b, p + 24)
+            p += 32 + v * 12 + t * 12
+        if p + 4 > end:
+            return None
+        errors = struct.unpack_from("<I", b, p)[0]
+        p += 4
+        for _ in range(errors):
+            if p + 12 > end:
+                return None
+            n = struct.unpack_from("<I", b, p + 8)[0]
+            p += 12 + ((n + 3) & ~3)
+        return p - at
+
+    def _parse(self, b, at):
+        product = struct.unpack_from("<Q", b, at)[0]
+        placement = list(struct.unpack_from("<16d", b, at + 8))
+        p = at + 136
+        pieces = []
+        count = struct.unpack_from("<I", b, p)[0]
+        p += 4
+        for _ in range(count):
+            item = struct.unpack_from("<Q", b, p)[0]
+            color = list(struct.unpack_from("<4f", b, p + 8))
+            v, t = struct.unpack_from("<II", b, p + 24)
+            p += 32
+            positions = array.array("f")
+            positions.frombytes(bytes(b[p : p + v * 12]))
+            p += v * 12
+            indices = array.array("I")
+            indices.frombytes(bytes(b[p : p + t * 12]))
+            p += t * 12
+            if sys.byteorder == "big":
+                positions.byteswap()
+                indices.byteswap()
+            pieces.append(
+                {
+                    "item": item,
+                    "color": None if color[3] < 0 else color,
+                    "positions": positions,
+                    "indices": indices,
+                }
+            )
+        errors = []
+        count = struct.unpack_from("<I", b, p)[0]
+        p += 4
+        for _ in range(count):
+            instance, n = struct.unpack_from("<QI", b, p)
+            message = bytes(b[p + 12 : p + 12 + n]).decode("utf-8", "replace")
+            errors.append({"instance": None if instance == 2**64 - 1 else instance, "message": message})
+            p += 12 + ((n + 3) & ~3)
+        return {"product": product, "placement": placement, "pieces": pieces, "errors": errors}
+
+    def push(self, chunk):
+        self._buf += chunk
+        if len(self._buf) < self._need:
+            return
+        b = self._buf
+        at = 0
+        if not self._header:
+            if bytes(b[:8]) != b"IFCGEOM\0" or struct.unpack_from("<I", b, 8)[0] != 1:
+                raise ValueError("not an ifcforge geometry stream of version 1")
+            self._header = True
+            at = 16
+        while True:
+            n = self._measure(b, at)
+            if n is None or at + n > len(b):
+                # Bytes the next record needs before it is tried again.
+                self._need = len(b) - at + 1 if n is None else n
+                break
+            self._on_shape(self._parse(b, at))
+            at += n
+        del self._buf[:at]
+
+    def end(self):
+        """Checks that the stream ended at a record boundary."""
+        if not self._header or self._buf:
+            raise ValueError("the geometry stream ended in the middle of a record")
 
 
 class _Transaction:

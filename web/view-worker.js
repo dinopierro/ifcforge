@@ -1,0 +1,198 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 Dino Pierro and ifcforge contributors
+
+// The viewer's module Web Worker: opens the file a slice at a time (within
+// the memory budget, spilling to OPFS), then streams the geometry a
+// product at a time. Each product is placed in the scene's coordinates
+// (map coordinates when the file is georeferenced, minus a rounded origin
+// so 32-bit positions keep their precision) and packed into large batches
+// that are handed to the page, which uploads them to the GPU and forgets
+// them. The model stays open to answer questions about picked products.
+
+import { openSpill } from "./ifcforge.mjs?v=__BUILD__";
+import { engine, reset, schemasFor, start, step } from "./engine.js?v=__BUILD__";
+
+// Vertices per batch: large enough for few draw calls, small enough to
+// keep the memory of a batch modest (about 20 MB).
+const BATCH = 1 << 20;
+
+let model = null;
+let spill = null;
+
+/// A batch being filled: positions, colours (RGBA8), product slot per
+/// vertex, and indices.
+class Batch {
+  constructor(transparent) {
+    this.transparent = transparent;
+    this.positions = new Float32Array(BATCH * 3);
+    this.colors = new Uint8Array(BATCH * 4);
+    this.slots = new Uint32Array(BATCH);
+    this.indices = new Uint32Array(BATCH * 3);
+    this.vertices = 0;
+    this.triangles = 0;
+  }
+  fits(v, t) {
+    return this.vertices + v <= BATCH && (this.triangles + t) * 3 <= this.indices.length;
+  }
+  /// Hands the batch to the page (its buffers are transferred).
+  send() {
+    if (this.vertices === 0) return;
+    const p = this.positions.slice(0, this.vertices * 3);
+    const c = this.colors.slice(0, this.vertices * 4);
+    const s = this.slots.slice(0, this.vertices);
+    const i = this.indices.slice(0, this.triangles * 3);
+    postMessage(
+      { type: "batch", transparent: this.transparent, positions: p, colors: c, slots: s, indices: i },
+      [p.buffer, c.buffer, s.buffer, i.buffer],
+    );
+    this.vertices = 0;
+    this.triangles = 0;
+  }
+}
+
+async function release() {
+  try { model?.free(); } catch (e) {}
+  model = null;
+  if (spill) {
+    const s = spill;
+    spill = null;
+    await s.close().catch(() => {});
+  }
+}
+
+async function open(file, options) {
+  await release();
+  const ifc = await start();
+  step("identify", 0, 0, `${file.name}: detecting the schema`);
+  const declared = ifc.detectSchema(file);
+  step("identify", 1, 1, `schema ${declared}`);
+  const schemas = await schemasFor([declared]);
+  step("storage", 0, 0, "opening a private file (OPFS) for data beyond the memory budget");
+  try {
+    spill = await openSpill();
+    schemas.setSpill(spill);
+    step("storage", 1, 1, "");
+  } catch (e) {
+    spill = null;
+    step("storage", 1, 1, "not available: everything stays in memory");
+  }
+  const memoryBudget = options.memory_mib ? options.memory_mib * 1024 * 1024 : 0;
+  model = ifc.open(file, schemas, { memoryBudget, progress: engine });
+  const geometry = { coordinates: options.coordinates || "map", openings: options.openings !== false, spaces: !!options.spaces };
+  const location = model.location(geometry);
+  postMessage({ type: "model", name: file.name, schema: model.schema, instances: model.count, location, version: ifc.version });
+
+  const opaque = new Batch(false);
+  const clear = new Batch(true);
+  // Products by slot (the per-vertex number the page uses for picking,
+  // hiding and highlighting), with their entity, sent in groups.
+  let slots = [];
+  let entities = [];
+  let next = 0;
+  let origin = null;
+  const lo = [Infinity, Infinity, Infinity];
+  const hi = [-Infinity, -Infinity, -Infinity];
+  let triangles = 0;
+  const errors = [];
+  const flushSlots = () => {
+    if (slots.length) postMessage({ type: "products", first: next - slots.length, ids: slots, entities });
+    slots = [];
+    entities = [];
+  };
+  model.streamGeometry((shape) => {
+    for (const e of shape.errors) if (errors.length < 1000) errors.push({ product: shape.product, ...e });
+    if (shape.pieces.length === 0) return;
+    const m = shape.placement;
+    // The origin: the first product's position, rounded to 100 m, so every
+    // coordinate the GPU sees is small.
+    if (origin === null) origin = [12, 13, 14].map((k) => Math.round(m[k] / 100) * 100);
+    const slot = next++;
+    slots.push(shape.product);
+    entities.push(model.entityName(shape.product));
+    const tx = m[12] - origin[0];
+    const ty = m[13] - origin[1];
+    const tz = m[14] - origin[2];
+    for (const piece of shape.pieces) {
+      const c = piece.color ?? [0.8, 0.8, 0.8, 1];
+      const target = c[3] < 0.999 ? clear : opaque;
+      const v = piece.positions.length / 3;
+      const t = piece.indices.length / 3;
+      if (v === 0 || t === 0) continue;
+      if (v > BATCH || t * 3 > BATCH * 3) {
+        errors.push({ product: shape.product, instance: piece.item, message: "too large to draw" });
+        continue;
+      }
+      if (!target.fits(v, t)) target.send();
+      const base = target.vertices;
+      const P = target.positions;
+      const src = piece.positions;
+      for (let k = 0; k < v; k++) {
+        const x = src[3 * k], y = src[3 * k + 1], z = src[3 * k + 2];
+        const wx = m[0] * x + m[4] * y + m[8] * z + tx;
+        const wy = m[1] * x + m[5] * y + m[9] * z + ty;
+        const wz = m[2] * x + m[6] * y + m[10] * z + tz;
+        const o = 3 * (base + k);
+        P[o] = wx; P[o + 1] = wy; P[o + 2] = wz;
+        if (wx < lo[0]) lo[0] = wx; if (wx > hi[0]) hi[0] = wx;
+        if (wy < lo[1]) lo[1] = wy; if (wy > hi[1]) hi[1] = wy;
+        if (wz < lo[2]) lo[2] = wz; if (wz > hi[2]) hi[2] = wz;
+      }
+      const r = Math.round(c[0] * 255), g = Math.round(c[1] * 255), b = Math.round(c[2] * 255), a = Math.round(c[3] * 255);
+      for (let k = 0; k < v; k++) {
+        const o = 4 * (base + k);
+        target.colors[o] = r; target.colors[o + 1] = g; target.colors[o + 2] = b; target.colors[o + 3] = a;
+        target.slots[base + k] = slot;
+      }
+      // Mirrored placements turn the triangles inside out: flip them.
+      const det = m[0] * (m[5] * m[10] - m[9] * m[6]) - m[4] * (m[1] * m[10] - m[9] * m[2]) + m[8] * (m[1] * m[6] - m[5] * m[2]);
+      const I = target.indices;
+      const at = target.triangles * 3;
+      const src2 = piece.indices;
+      for (let k = 0; k < t; k++) {
+        const a0 = src2[3 * k] + base, a1 = src2[3 * k + 1] + base, a2 = src2[3 * k + 2] + base;
+        I[at + 3 * k] = a0;
+        I[at + 3 * k + 1] = det < 0 ? a2 : a1;
+        I[at + 3 * k + 2] = det < 0 ? a1 : a2;
+      }
+      target.vertices += v;
+      target.triangles += t;
+      triangles += t;
+    }
+    if (slots.length >= 4096) flushSlots();
+  }, { ...geometry, progress: engine });
+  flushSlots();
+  opaque.send();
+  clear.send();
+  postMessage({
+    type: "done",
+    products: next,
+    triangles,
+    origin: origin ?? [0, 0, 0],
+    bounds: next ? { lo, hi } : null,
+    errors,
+  });
+}
+
+/// What the page shows about a picked product.
+function describe(id) {
+  const info = { id, entity: model.entityName(id), attributes: model.instance(id) };
+  return info;
+}
+
+onmessage = async (event) => {
+  const msg = event.data;
+  try {
+    if (msg.type === "open") {
+      await open(msg.file, msg.options);
+    } else if (msg.type === "describe") {
+      postMessage({ type: "described", info: describe(msg.id) });
+    } else if (msg.type === "close") {
+      await release();
+    }
+  } catch (e) {
+    try { await release(); } catch (x) {}
+    // A trap leaves the module unusable: load a fresh one next time.
+    reset();
+    postMessage({ type: "error", message: String(e && e.message ? e.message : e) });
+  }
+};

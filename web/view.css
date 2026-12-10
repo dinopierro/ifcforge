@@ -1,0 +1,30 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* Copyright (C) 2026 Dino Pierro and ifcforge contributors */
+body.viewer{overflow:hidden;height:100vh;height:100dvh}
+#scene{position:fixed;top:0;left:0;width:100vw;height:100vh;height:100dvh;display:block;touch-action:none;outline:none;background:var(--bg)}
+body.panel-open #scene{width:calc(100vw - 340px)}
+.empty{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:20px}
+.empty-card{max-width:560px;width:100%;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:24px}
+.empty-card h1{margin-bottom:8px}
+.options{margin-top:16px}
+.options summary{cursor:pointer;color:var(--mute)}
+.options .grid{margin-top:12px}
+.small{font-size:13px;margin-top:16px}
+.small a{color:var(--accent)}
+.bar{position:fixed;top:0;left:0;right:0;display:flex;align-items:center;gap:8px;padding:8px 12px;padding-top:max(8px,env(safe-area-inset-top));background:color-mix(in srgb,var(--card) 92%,transparent);border-bottom:1px solid var(--line);z-index:2}
+.bar .title{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:30vw}
+.bar #status{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.bar .spacer{flex:1}
+.bar button{padding:6px 10px;font-size:14px;white-space:nowrap}
+.side{position:fixed;top:52px;right:0;bottom:0;width:340px;max-width:90vw;overflow:auto;background:var(--card);border-left:1px solid var(--line);padding:12px 16px;z-index:1;font-size:13.5px}
+.side h2{font-size:14px;margin:12px 0 6px}
+.side dl{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;margin:0}
+.side dt{color:var(--mute)}
+.side dd{margin:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.side pre{white-space:pre-wrap;font-size:12px;max-height:40vh;overflow:auto;background:var(--bg);padding:8px;border-radius:6px}
+.entities,.errors{list-style:none;margin:0;padding:0}
+.entities li{display:flex;gap:8px;align-items:center;padding:2px 0}
+.entities li span.n{margin-left:auto;color:var(--mute);font-variant-numeric:tabular-nums}
+.errors li{padding:3px 0;border-bottom:1px solid var(--line);color:var(--mute)}
+.point{position:fixed;left:12px;bottom:12px;padding:6px 10px;border-radius:6px;background:var(--card);border:1px solid var(--line);font-size:12.5px;font-variant-numeric:tabular-nums;z-index:1}
+@media (max-width:700px){.bar{gap:6px;padding-left:8px;padding-right:8px}.bar button{padding:6px 8px}.bar .title{max-width:22vw}.bar #status{display:none}#top,#isolate{display:none}.side{top:auto;left:0;width:auto;max-width:none;height:40vh;border-left:0;border-top:1px solid var(--line)}body.panel-open #scene{width:100vw;height:60vh;height:60dvh}}

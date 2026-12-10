@@ -1,0 +1,864 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 Dino Pierro and ifcforge contributors
+
+//! Surfaces (planes, cylinders, cones, spheres, tori, B-spline surfaces,
+//! surfaces of linear extrusion and of revolution) and the advanced
+//! boundary representations whose faces lie on them.
+//!
+//! A curved face is meshed in the parameter space of its surface: its
+//! bounds are mapped to (u, v), cut by a grid fine enough for the chord
+//! tolerance, every cell triangulated, then lifted back onto the surface.
+
+use std::f64::consts::{PI, TAU};
+
+use crate::access::{Inst, boolean, list, number};
+use crate::curve::{BSpline, Curve, uniform_knots};
+use crate::math::{Transform, Vec2, Vec3, v2, v3};
+use crate::mesh::Mesh;
+use crate::triangulate::triangulate;
+use crate::{Engine, GeomError};
+
+/// A rational B-spline surface (control points by u, then v).
+#[derive(Debug, Clone)]
+pub struct BSplineSurface {
+    pub u_degree: usize,
+    pub v_degree: usize,
+    pub points: Vec<Vec<Vec3>>,
+    pub weights: Option<Vec<Vec<f64>>>,
+    pub u_knots: Vec<f64>,
+    pub v_knots: Vec<f64>,
+}
+
+impl BSplineSurface {
+    pub fn eval(&self, u: f64, v: f64) -> Vec3 {
+        // Each row (fixed u index) along v, then the column along u.
+        let col: Vec<(Vec3, f64)> = self
+            .points
+            .iter()
+            .enumerate()
+            .map(|(i, row)| {
+                let w = self.weights.as_ref().map(|w| w[i].clone());
+                let b = BSpline {
+                    degree: self.v_degree,
+                    points: row
+                        .iter()
+                        .enumerate()
+                        .map(|(j, p)| *p * w.as_ref().map_or(1.0, |w| w[j]))
+                        .collect(),
+                    weights: None,
+                    knots: self.v_knots.clone(),
+                };
+                let wsum = w.map_or(1.0, |w| {
+                    BSpline {
+                        degree: self.v_degree,
+                        points: w.iter().map(|x| v3(*x, 0.0, 0.0)).collect(),
+                        weights: None,
+                        knots: self.v_knots.clone(),
+                    }
+                    .eval(v)
+                    .x
+                });
+                (b.eval(v), wsum)
+            })
+            .collect();
+        let b = BSpline {
+            degree: self.u_degree,
+            points: col.iter().map(|c| c.0).collect(),
+            weights: None,
+            knots: self.u_knots.clone(),
+        };
+        let p = b.eval(u);
+        if self.weights.is_some() {
+            let w = BSpline {
+                degree: self.u_degree,
+                points: col.iter().map(|c| v3(c.1, 0.0, 0.0)).collect(),
+                weights: None,
+                knots: self.u_knots.clone(),
+            }
+            .eval(u)
+            .x;
+            if w.abs() > 1e-300 { p / w } else { p }
+        } else {
+            p
+        }
+    }
+
+    fn range(&self) -> ((f64, f64), (f64, f64)) {
+        let (nu, nv) = (
+            self.points.len(),
+            self.points.first().map_or(0, |r| r.len()),
+        );
+        (
+            (self.u_knots[self.u_degree], self.u_knots[nu]),
+            (self.v_knots[self.v_degree], self.v_knots[nv]),
+        )
+    }
+}
+
+/// A surface with its parameterisation.
+#[derive(Debug, Clone)]
+pub enum Surface {
+    Plane(Transform),
+    /// u = angle, v = height.
+    Cylinder {
+        place: Transform,
+        r: f64,
+    },
+    /// u = angle, v = height; the radius grows by tan(semi_angle).
+    Cone {
+        place: Transform,
+        r: f64,
+        tan: f64,
+    },
+    /// u = longitude, v = latitude.
+    Sphere {
+        place: Transform,
+        r: f64,
+    },
+    /// u = angle about the axis, v = angle about the tube.
+    Torus {
+        place: Transform,
+        major: f64,
+        minor: f64,
+    },
+    BSpline(Box<BSplineSurface>),
+    /// u = curve parameter, v = distance along `dir`.
+    Extrusion {
+        curve: Box<Curve>,
+        dir: Vec3,
+    },
+    /// u = curve parameter, v = angle about the axis.
+    Revolution {
+        curve: Box<Curve>,
+        axis: Transform,
+    },
+}
+
+impl Surface {
+    pub fn eval(&self, u: f64, v: f64) -> Vec3 {
+        match self {
+            Surface::Plane(p) => p.point(v3(u, v, 0.0)),
+            Surface::Cylinder { place, r } => place.point(v3(r * u.cos(), r * u.sin(), v)),
+            Surface::Cone { place, r, tan } => {
+                let rv = r + v * tan;
+                place.point(v3(rv * u.cos(), rv * u.sin(), v))
+            }
+            Surface::Sphere { place, r } => place.point(v3(
+                r * v.cos() * u.cos(),
+                r * v.cos() * u.sin(),
+                r * v.sin(),
+            )),
+            Surface::Torus {
+                place,
+                major,
+                minor,
+            } => {
+                let d = major + minor * v.cos();
+                place.point(v3(d * u.cos(), d * u.sin(), minor * v.sin()))
+            }
+            Surface::BSpline(b) => b.eval(u, v),
+            Surface::Extrusion { curve, dir } => curve.eval(u) + *dir * v,
+            Surface::Revolution { curve, axis } => {
+                let p = curve.eval(u);
+                Transform::translation(axis.t)
+                    .then_after(&Transform::rotation(axis.z, v))
+                    .then_after(&Transform::translation(-axis.t))
+                    .point(p)
+            }
+        }
+    }
+
+    /// The period of u and of v, if periodic.
+    fn periods(&self) -> (Option<f64>, Option<f64>) {
+        match self {
+            Surface::Cylinder { .. } | Surface::Cone { .. } | Surface::Sphere { .. } => {
+                (Some(TAU), None)
+            }
+            Surface::Torus { .. } => (Some(TAU), Some(TAU)),
+            Surface::Revolution { .. } => (None, Some(TAU)),
+            _ => (None, None),
+        }
+    }
+
+    /// Parameters of the point of the surface nearest to `p`.
+    pub fn invert(&self, p: Vec3) -> Vec2 {
+        let local = |t: &Transform| t.inverse().unwrap_or(Transform::IDENTITY).point(p);
+        match self {
+            Surface::Plane(t) => {
+                let q = local(t);
+                v2(q.x, q.y)
+            }
+            Surface::Cylinder { place, .. } | Surface::Cone { place, .. } => {
+                let q = local(place);
+                v2(q.y.atan2(q.x), q.z)
+            }
+            Surface::Sphere { place, .. } => {
+                let q = local(place);
+                v2(q.y.atan2(q.x), q.z.atan2((q.x * q.x + q.y * q.y).sqrt()))
+            }
+            Surface::Torus { place, major, .. } => {
+                let q = local(place);
+                let u = q.y.atan2(q.x);
+                let d = (q.x * q.x + q.y * q.y).sqrt() - major;
+                v2(u, q.z.atan2(d))
+            }
+            Surface::Revolution { axis, curve } => {
+                // The angle about the axis, then the nearest profile point.
+                let inv = axis.inverse().unwrap_or(Transform::IDENTITY);
+                let q = inv.point(p);
+                let c0 = inv.point(curve.eval(curve.range().0));
+                let v = q.y.atan2(q.x) - c0.y.atan2(c0.x);
+                let back = Transform::translation(axis.t)
+                    .then_after(&Transform::rotation(axis.z, -v))
+                    .then_after(&Transform::translation(-axis.t))
+                    .point(p);
+                v2(curve.parameter_of(back), v)
+            }
+            Surface::Extrusion { curve, dir } => {
+                let l2 = dir.length_squared().max(1e-300);
+                let v = (p - curve.eval(curve.range().0)).dot(*dir) / l2;
+                let u = curve.parameter_of(p - *dir * v);
+                let v = (p - curve.eval(u)).dot(*dir) / l2;
+                v2(u, v)
+            }
+            Surface::BSpline(b) => newton(|u, v| b.eval(u, v), b.range(), p),
+        }
+    }
+}
+
+/// The parameters of the point of `f` nearest to `p`: a grid search,
+/// then Gauss-Newton steps within the domain.
+fn newton(
+    f: impl Fn(f64, f64) -> Vec3,
+    ((u0, u1), (v0, v1)): ((f64, f64), (f64, f64)),
+    p: Vec3,
+) -> Vec2 {
+    let n = 16;
+    let mut best = (f64::INFINITY, u0, v0);
+    for i in 0..=n {
+        for j in 0..=n {
+            let u = u0 + (u1 - u0) * i as f64 / n as f64;
+            let v = v0 + (v1 - v0) * j as f64 / n as f64;
+            let d = (f(u, v) - p).length_squared();
+            if d < best.0 {
+                best = (d, u, v);
+            }
+        }
+    }
+    let (mut u, mut v) = (best.1, best.2);
+    let (hu, hv) = (((u1 - u0) * 1e-6).max(1e-12), ((v1 - v0) * 1e-6).max(1e-12));
+    for _ in 0..20 {
+        let s = f(u, v);
+        let su = (f(u + hu, v) - f(u - hu, v)) / (2.0 * hu);
+        let sv = (f(u, v + hv) - f(u, v - hv)) / (2.0 * hv);
+        let r = p - s;
+        let (a, b, c) = (su.dot(su), su.dot(sv), sv.dot(sv));
+        let det = a * c - b * b;
+        if det.abs() < 1e-300 {
+            break;
+        }
+        let (gu, gv) = (su.dot(r), sv.dot(r));
+        let du = (c * gu - b * gv) / det;
+        let dv = (a * gv - b * gu) / det;
+        u = (u + du).clamp(u0.min(u1), u0.max(u1));
+        v = (v + dv).clamp(v0.min(v1), v0.max(v1));
+        if du.abs() < 1e-12 * (1.0 + u.abs()) && dv.abs() < 1e-12 * (1.0 + v.abs()) {
+            break;
+        }
+    }
+    v2(u, v)
+}
+
+/// Unwraps periodic parameters along a loop so that it is continuous.
+fn unwrap(lp: &mut [Vec2], periods: (Option<f64>, Option<f64>)) {
+    for i in 1..lp.len() {
+        if let Some(t) = periods.0 {
+            while lp[i].x - lp[i - 1].x > t / 2.0 {
+                lp[i].x -= t;
+            }
+            while lp[i].x - lp[i - 1].x < -t / 2.0 {
+                lp[i].x += t;
+            }
+        }
+        if let Some(t) = periods.1 {
+            while lp[i].y - lp[i - 1].y > t / 2.0 {
+                lp[i].y -= t;
+            }
+            while lp[i].y - lp[i - 1].y < -t / 2.0 {
+                lp[i].y += t;
+            }
+        }
+    }
+}
+
+/// Sutherland-Hodgman clipping of a ring to a rectangle.
+fn clip_rect(ring: &[Vec2], lo: Vec2, hi: Vec2) -> Vec<Vec2> {
+    let mut out = ring.to_vec();
+    let edges: [(usize, f64, bool); 4] = [
+        (0, lo.x, true),
+        (0, hi.x, false),
+        (1, lo.y, true),
+        (1, hi.y, false),
+    ];
+    for (axis, k, keep_above) in edges {
+        if out.is_empty() {
+            break;
+        }
+        let inside = |p: &Vec2| {
+            let c = if axis == 0 { p.x } else { p.y };
+            if keep_above { c >= k } else { c <= k }
+        };
+        let input = std::mem::take(&mut out);
+        let n = input.len();
+        for i in 0..n {
+            let (a, b) = (input[(i + n - 1) % n], input[i]);
+            let (ia, ib) = (inside(&a), inside(&b));
+            let cut = || {
+                let (ca, cb) = if axis == 0 { (a.x, b.x) } else { (a.y, b.y) };
+                let t = if (cb - ca).abs() < 1e-300 {
+                    0.0
+                } else {
+                    (k - ca) / (cb - ca)
+                };
+                a.lerp(b, t)
+            };
+            if ib {
+                if !ia {
+                    out.push(cut());
+                }
+                out.push(b);
+            } else if ia {
+                out.push(cut());
+            }
+        }
+    }
+    out
+}
+
+/// Meshes a region of a surface given by loops in parameter space.
+fn mesh_uv(
+    surface: &Surface,
+    outer: &[Vec2],
+    holes: &[Vec<Vec2>],
+    steps: (usize, usize),
+    m: &mut Mesh,
+) {
+    let mut lo = v2(f64::INFINITY, f64::INFINITY);
+    let mut hi = v2(f64::NEG_INFINITY, f64::NEG_INFINITY);
+    for p in outer {
+        lo = v2(lo.x.min(p.x), lo.y.min(p.y));
+        hi = v2(hi.x.max(p.x), hi.y.max(p.y));
+    }
+    if !(lo.x.is_finite() && hi.x.is_finite() && lo.y.is_finite() && hi.y.is_finite()) {
+        return;
+    }
+    let (nu, nv) = (steps.0.clamp(1, 256), steps.1.clamp(1, 256));
+    for i in 0..nu {
+        for j in 0..nv {
+            let c0 = v2(
+                lo.x + (hi.x - lo.x) * i as f64 / nu as f64,
+                lo.y + (hi.y - lo.y) * j as f64 / nv as f64,
+            );
+            let c1 = v2(
+                lo.x + (hi.x - lo.x) * (i + 1) as f64 / nu as f64,
+                lo.y + (hi.y - lo.y) * (j + 1) as f64 / nv as f64,
+            );
+            let o = clip_rect(outer, c0, c1);
+            if o.len() < 3 {
+                continue;
+            }
+            let hs: Vec<Vec<Vec2>> = holes
+                .iter()
+                .map(|h| clip_rect(h, c0, c1))
+                .filter(|h| h.len() >= 3)
+                .collect();
+            let hr: Vec<&[Vec2]> = hs.iter().map(|h| h.as_slice()).collect();
+            let tris = triangulate(&o, &hr);
+            let base = m.positions.len() as u32;
+            m.positions.extend(o.iter().map(|p| surface.eval(p.x, p.y)));
+            for h in &hs {
+                m.positions.extend(h.iter().map(|p| surface.eval(p.x, p.y)));
+            }
+            m.triangles
+                .extend(tris.iter().map(|t| [t[0] + base, t[1] + base, t[2] + base]));
+        }
+    }
+}
+
+impl Engine<'_> {
+    /// A surface from its instance.
+    pub fn surface(&self, inst: &Inst) -> Result<Surface, GeomError> {
+        let r = &self.r;
+        let k = self.units.length;
+        let place = || self.opt_placement(inst, "Position");
+        if r.is(inst, "IfcPlane") {
+            return Ok(Surface::Plane(place()?));
+        }
+        if r.is(inst, "IfcCylindricalSurface") {
+            return Ok(Surface::Cylinder {
+                place: place()?,
+                r: r.need_f64(inst, "Radius")? * k,
+            });
+        }
+        if r.is(inst, "IfcConicalSurface") {
+            return Ok(Surface::Cone {
+                place: place()?,
+                r: r.need_f64(inst, "Radius")? * k,
+                tan: (r.need_f64(inst, "SemiAngle")? * self.units.angle).tan(),
+            });
+        }
+        if r.is(inst, "IfcSphericalSurface") {
+            return Ok(Surface::Sphere {
+                place: place()?,
+                r: r.need_f64(inst, "Radius")? * k,
+            });
+        }
+        if r.is(inst, "IfcToroidalSurface") {
+            return Ok(Surface::Torus {
+                place: place()?,
+                major: r.need_f64(inst, "MajorRadius")? * k,
+                minor: r.need_f64(inst, "MinorRadius")? * k,
+            });
+        }
+        if r.is(inst, "IfcBSplineSurface") {
+            return self.bspline_surface(inst);
+        }
+        if r.is(inst, "IfcSurfaceOfLinearExtrusion") {
+            let pos = place()?;
+            let curve = self.profile_curve(&*r.need_inst(inst, "SweptCurve")?, &pos)?;
+            let dir = self.direction(&*r.need_inst(inst, "ExtrudedDirection")?)?;
+            let depth = r.need_f64(inst, "Depth")? * k;
+            return Ok(Surface::Extrusion {
+                curve: Box::new(curve),
+                dir: pos.vector(dir) * depth,
+            });
+        }
+        if r.is(inst, "IfcSurfaceOfRevolution") {
+            let pos = place()?;
+            let curve = self.profile_curve(&*r.need_inst(inst, "SweptCurve")?, &pos)?;
+            let a = self.axis_placement(&*r.need_inst(inst, "AxisPosition")?)?;
+            return Ok(Surface::Revolution {
+                curve: Box::new(curve),
+                axis: pos.then_after(&a),
+            });
+        }
+        Err(GeomError::at(
+            inst.id,
+            format!("{} is not a supported surface", r.name_of(inst)),
+        ))
+    }
+
+    /// The curve of a profile used by a swept surface, placed.
+    fn profile_curve(&self, profile: &Inst, pos: &Transform) -> Result<Curve, GeomError> {
+        let p = self.profile(profile)?;
+        let line = p
+            .open
+            .first()
+            .cloned()
+            .or_else(|| {
+                p.regions.first().map(|r| {
+                    let mut o = r.outer.clone();
+                    if let Some(f) = o.first().copied() {
+                        o.push(f);
+                    }
+                    o
+                })
+            })
+            .ok_or_else(|| GeomError::at(profile.id, "the profile has no curve"))?;
+        Ok(Curve::Polyline(
+            line.iter().map(|q| pos.point(q.to3(0.0))).collect(),
+        ))
+    }
+
+    fn bspline_surface(&self, inst: &Inst) -> Result<Surface, GeomError> {
+        let r = &self.r;
+        let ud = r.need_f64(inst, "UDegree")? as usize;
+        let vd = r.need_f64(inst, "VDegree")? as usize;
+        let mut points = Vec::new();
+        for row in list(r.attr(inst, "ControlPointsList")) {
+            let mut pr = Vec::new();
+            for p in list(row) {
+                let id = crate::access::reference(p)
+                    .ok_or_else(|| GeomError::at(inst.id, "a control point is not an instance"))?;
+                pr.push(self.point_id(id)?);
+            }
+            points.push(pr);
+        }
+        let nu = points.len();
+        let nv = points.first().map_or(0, |r| r.len());
+        if ud == 0 || vd == 0 || nu <= ud || nv <= vd || points.iter().any(|r| r.len() != nv) {
+            return Err(GeomError::at(
+                inst.id,
+                "the control points do not fit the degrees",
+            ));
+        }
+        let knots = |mult: &str, ks: &str, n: usize, d: usize| -> Vec<f64> {
+            if r.has_attr(inst, ks) {
+                let m: Vec<usize> = list(r.attr(inst, mult))
+                    .iter()
+                    .filter_map(number)
+                    .map(|x| x as usize)
+                    .collect();
+                let k: Vec<f64> = list(r.attr(inst, ks)).iter().filter_map(number).collect();
+                k.iter()
+                    .zip(&m)
+                    .flat_map(|(k, m)| std::iter::repeat_n(*k, *m))
+                    .collect()
+            } else {
+                uniform_knots(n, d)
+            }
+        };
+        let u_knots = knots("UMultiplicities", "UKnots", nu, ud);
+        let v_knots = knots("VMultiplicities", "VKnots", nv, vd);
+        if u_knots.len() != nu + ud + 1 || v_knots.len() != nv + vd + 1 {
+            return Err(GeomError::at(
+                inst.id,
+                "the knots do not match the control points",
+            ));
+        }
+        let weights = if r.has_attr(inst, "WeightsData") {
+            let w: Vec<Vec<f64>> = list(r.attr(inst, "WeightsData"))
+                .iter()
+                .map(|row| list(row).iter().filter_map(number).collect())
+                .collect();
+            (w.len() == nu && w.iter().all(|r| r.len() == nv)).then_some(w)
+        } else {
+            None
+        };
+        Ok(Surface::BSpline(Box::new(BSplineSurface {
+            u_degree: ud,
+            v_degree: vd,
+            points,
+            weights,
+            u_knots,
+            v_knots,
+        })))
+    }
+
+    /// Grid steps over a parameter box for the tolerances.
+    fn steps(&self, s: &Surface, lo: Vec2, hi: Vec2) -> (usize, usize) {
+        let tol = self.tol();
+        let (du, dv) = ((hi.x - lo.x).abs(), (hi.y - lo.y).abs());
+        match s {
+            Surface::Plane(_) => (1, 1),
+            Surface::Cylinder { r, .. } => (tol.arc_segments(*r, du), 1),
+            Surface::Cone { r, tan, .. } => {
+                let rmax = (r + lo.y * tan).abs().max((r + hi.y * tan).abs());
+                (tol.arc_segments(rmax, du), 1)
+            }
+            Surface::Sphere { r, .. } => (tol.arc_segments(*r, du), tol.arc_segments(*r, dv)),
+            Surface::Torus { major, minor, .. } => (
+                tol.arc_segments(major + minor, du),
+                tol.arc_segments(*minor, dv),
+            ),
+            Surface::Revolution { curve, axis } => {
+                let rmax = curve
+                    .points(&tol)
+                    .iter()
+                    .map(|p| {
+                        let d = *p - axis.t;
+                        (d - axis.z * d.dot(axis.z)).length()
+                    })
+                    .fold(0.0, f64::max);
+                (
+                    curve.points(&tol).len().saturating_sub(1).max(1),
+                    tol.arc_segments(rmax, dv),
+                )
+            }
+            Surface::Extrusion { curve, .. } => {
+                (curve.points(&tol).len().saturating_sub(1).max(1), 1)
+            }
+            Surface::BSpline(b) => {
+                // Spans times a factor for the curvature of the net.
+                let spans = |k: &[f64]| {
+                    let mut d: Vec<f64> = k.to_vec();
+                    d.dedup();
+                    d.len().saturating_sub(1).max(1)
+                };
+                let f = |deg: usize| if deg == 1 { 1 } else { 4 };
+                (
+                    spans(&b.u_knots) * f(b.u_degree),
+                    spans(&b.v_knots) * f(b.v_degree),
+                )
+            }
+        }
+    }
+
+    /// A surface used as a representation item: its natural extent.
+    pub(crate) fn surface_mesh(&self, inst: &Inst) -> Result<Mesh, GeomError> {
+        let r = &self.r;
+        if r.is(inst, "IfcRectangularTrimmedSurface") {
+            let s = self.surface(&*r.need_inst(inst, "BasisSurface")?)?;
+            let k = |n: &str| r.need_f64(inst, n);
+            let (mut u1, mut u2, mut v1, mut v2) = (k("U1")?, k("U2")?, k("V1")?, k("V2")?);
+            let ang = self.units.angle;
+            let len = self.units.length;
+            match s {
+                Surface::Plane(_) | Surface::Extrusion { .. } => {
+                    u1 *= len;
+                    u2 *= len;
+                    v1 *= len;
+                    v2 *= len;
+                }
+                Surface::Cylinder { .. } | Surface::Cone { .. } => {
+                    u1 *= ang;
+                    u2 *= ang;
+                    v1 *= len;
+                    v2 *= len;
+                }
+                Surface::Sphere { .. } | Surface::Torus { .. } => {
+                    u1 *= ang;
+                    u2 *= ang;
+                    v1 *= ang;
+                    v2 *= ang;
+                }
+                _ => {}
+            }
+            return Ok(self.surface_box(&s, v2_(u1, v1), v2_(u2, v2)));
+        }
+        let s = self.surface(inst)?;
+        let (lo, hi) = match &s {
+            Surface::BSpline(b) => {
+                let ((u0, u1), (v0, v1)) = b.range();
+                (v2(u0, v0), v2(u1, v1))
+            }
+            Surface::Extrusion { curve, .. } => {
+                let (a, b) = curve.range();
+                (v2(a, 0.0), v2(b, 1.0))
+            }
+            Surface::Revolution { curve, .. } => {
+                let (a, b) = curve.range();
+                (v2(a, 0.0), v2(b, TAU))
+            }
+            Surface::Sphere { .. } => (v2(0.0, -PI / 2.0), v2(TAU, PI / 2.0)),
+            Surface::Torus { .. } => (v2(0.0, 0.0), v2(TAU, TAU)),
+            _ => {
+                return Err(GeomError::at(
+                    inst.id,
+                    "an unbounded surface cannot be meshed",
+                ));
+            }
+        };
+        Ok(self.surface_box(&s, lo, hi))
+    }
+
+    fn surface_box(&self, s: &Surface, lo: Vec2, hi: Vec2) -> Mesh {
+        let outer = vec![lo, v2(hi.x, lo.y), hi, v2(lo.x, hi.y)];
+        let mut m = Mesh::default();
+        mesh_uv(s, &outer, &[], self.steps(s, lo, hi), &mut m);
+        m
+    }
+
+    pub(crate) fn advanced_brep(&self, inst: &Inst) -> Result<Mesh, GeomError> {
+        let r = &self.r;
+        let mut m = self.shell(&*r.need_inst(inst, "Outer")?)?;
+        m.orient_outward();
+        if r.is(inst, "IfcAdvancedBrepWithVoids") {
+            for v in r.insts(inst, "Voids")? {
+                let mut h = self.shell(&v)?;
+                h.orient_outward();
+                h.flip();
+                m.append(&h);
+            }
+        }
+        Ok(m)
+    }
+
+    /// A face on a surface (`IfcAdvancedFace`, and `IfcFaceSurface`).
+    pub(crate) fn advanced_face(&self, face: &Inst, m: &mut Mesh) -> Result<(), GeomError> {
+        let r = &self.r;
+        let surface_inst = r.need_inst(face, "FaceSurface")?;
+        let same_sense = boolean(r.attr(face, "SameSense")).unwrap_or(true);
+        let mut loops3 = Vec::new();
+        for b in r.insts(face, "Bounds")? {
+            let pts = self.bound_loop(&b)?;
+            if pts.len() >= 2 {
+                loops3.push((r.is(&b, "IfcFaceOuterBound"), pts));
+            }
+        }
+        if loops3.is_empty() {
+            return Ok(());
+        }
+        let surface = self.surface(&surface_inst)?;
+        if let Surface::Plane(_) = surface {
+            // Planar: the loops themselves, in the face's orientation.
+            let mut outer = None;
+            let mut holes = Vec::new();
+            for (is_outer, pts) in loops3 {
+                if is_outer && outer.is_none() {
+                    outer = Some(pts);
+                } else {
+                    holes.push(pts);
+                }
+            }
+            let outer = outer.unwrap_or_else(|| {
+                let k = (0..holes.len())
+                    .max_by(|&a, &b| {
+                        crate::mesh::newell(&holes[a])
+                            .length()
+                            .total_cmp(&crate::mesh::newell(&holes[b]).length())
+                    })
+                    .unwrap_or(0);
+                holes.remove(k)
+            });
+            m.add_polygon(&outer, &holes);
+            return Ok(());
+        }
+        // Map to parameter space.
+        let periods = surface.periods();
+        let mut closed = Vec::new();
+        let mut open = Vec::new();
+        for (is_outer, pts) in loops3 {
+            let mut uv: Vec<Vec2> = pts.iter().map(|p| surface.invert(*p)).collect();
+            unwrap(&mut uv, periods);
+            let (a, b) = (uv[0], uv[uv.len() - 1]);
+            // Close the loop through the last edge back to the first point.
+            let mut back = a;
+            if let Some(t) = periods.0 {
+                while back.x - b.x > t / 2.0 {
+                    back.x -= t;
+                }
+                while back.x - b.x < -t / 2.0 {
+                    back.x += t;
+                }
+            }
+            if let Some(t) = periods.1 {
+                while back.y - b.y > t / 2.0 {
+                    back.y -= t;
+                }
+                while back.y - b.y < -t / 2.0 {
+                    back.y += t;
+                }
+            }
+            if (back - a).length() > 1e-6 {
+                // Goes round the surface: a band boundary.
+                uv.push(back);
+                open.push(uv);
+            } else {
+                closed.push((is_outer, uv));
+            }
+        }
+        // Two loops round a periodic surface bound a band between them.
+        if open.len() == 2 {
+            let b = open.pop().unwrap_or_default();
+            let mut a = open.pop().unwrap_or_default();
+            let shift = |l: &[Vec2], to: Vec2| -> Vec<Vec2> {
+                let d = l[0] - to;
+                let mut out = l.to_vec();
+                if let Some(t) = periods.0 {
+                    let k = (d.x / t).round();
+                    out.iter_mut().for_each(|p| p.x -= k * t);
+                }
+                out
+            };
+            let b = shift(&b, a[a.len() - 1]);
+            a.extend(b);
+            closed.push((true, a));
+        } else if !open.is_empty() {
+            // A loop round a sphere pole or a single seam loop: close it
+            // through the parameter box.
+            for mut l in open {
+                if let (Some(f), Some(e)) = (l.first().copied(), l.last().copied()) {
+                    let pole = if surface_is_sphere(&surface) {
+                        if f.y + e.y > 0.0 { PI / 2.0 } else { -PI / 2.0 }
+                    } else {
+                        f.y
+                    };
+                    l.push(v2(e.x, pole));
+                    l.push(v2(f.x, pole));
+                }
+                closed.push((true, l));
+            }
+        }
+        if closed.is_empty() {
+            return Ok(());
+        }
+        let k = closed.iter().position(|(o, _)| *o).unwrap_or_else(|| {
+            (0..closed.len())
+                .max_by(|&a, &b| {
+                    area(&closed[a].1)
+                        .abs()
+                        .total_cmp(&area(&closed[b].1).abs())
+                })
+                .unwrap_or(0)
+        });
+        let (_, outer) = closed.remove(k);
+        let holes: Vec<Vec<Vec2>> = closed.into_iter().map(|c| c.1).collect();
+        let mut lo = v2(f64::INFINITY, f64::INFINITY);
+        let mut hi = v2(f64::NEG_INFINITY, f64::NEG_INFINITY);
+        for p in &outer {
+            lo = v2(lo.x.min(p.x), lo.y.min(p.y));
+            hi = v2(hi.x.max(p.x), hi.y.max(p.y));
+        }
+        let mut fm = Mesh::default();
+        mesh_uv(
+            &surface,
+            &outer,
+            &holes,
+            self.steps(&surface, lo, hi),
+            &mut fm,
+        );
+        // Triangles follow su × sv; the face may disagree with the surface,
+        // and its outer bound may run clockwise in (u, v).
+        let flip_uv = area(&outer) < 0.0;
+        if flip_uv != !same_sense {
+            fm.flip();
+        }
+        m.append(&fm);
+        Ok(())
+    }
+}
+
+fn surface_is_sphere(s: &Surface) -> bool {
+    matches!(s, Surface::Sphere { .. })
+}
+
+fn area(p: &[Vec2]) -> f64 {
+    crate::profile::signed_area(p)
+}
+
+fn v2_(x: f64, y: f64) -> Vec2 {
+    v2(x, y)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bilinear_bspline_surface() {
+        let s = BSplineSurface {
+            u_degree: 1,
+            v_degree: 1,
+            points: vec![
+                vec![v3(0.0, 0.0, 0.0), v3(0.0, 1.0, 0.0)],
+                vec![v3(2.0, 0.0, 0.0), v3(2.0, 1.0, 1.0)],
+            ],
+            weights: None,
+            u_knots: vec![0.0, 0.0, 1.0, 1.0],
+            v_knots: vec![0.0, 0.0, 1.0, 1.0],
+        };
+        assert!((s.eval(0.5, 0.5) - v3(1.0, 0.5, 0.25)).length() < 1e-12);
+        let uv = newton(|u, v| s.eval(u, v), s.range(), v3(1.0, 0.5, 0.25));
+        assert!((uv - v2(0.5, 0.5)).length() < 1e-9);
+    }
+
+    #[test]
+    fn cylinder_band_area() {
+        // A full cylinder band of radius 1 and height 2, meshed by cells.
+        let s = Surface::Cylinder {
+            place: Transform::IDENTITY,
+            r: 1.0,
+        };
+        let outer = vec![v2(0.0, 0.0), v2(TAU, 0.0), v2(TAU, 2.0), v2(0.0, 2.0)];
+        let mut m = Mesh::default();
+        mesh_uv(&s, &outer, &[], (256, 1), &mut m);
+        assert!((m.area() - TAU * 2.0).abs() < 1e-3, "{}", m.area());
+        // Normals point outward (su × sv).
+        let t = m.triangles[0];
+        let [a, b, c] = t.map(|i| m.positions[i as usize]);
+        let n = (b - a).cross(c - a);
+        let mid = (a + b + c) / 3.0;
+        assert!(n.dot(v3(mid.x, mid.y, 0.0)) > 0.0);
+    }
+}

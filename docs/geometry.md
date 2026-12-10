@@ -1,0 +1,151 @@
+# Geometry
+
+The geometry engine (`ifcforge-geometry`) turns every product of an IFC model into triangles. It cuts openings and places the result in the real-world coordinates of the project when the file is georeferenced. It is written from scratch in Rust, needs no other library, and runs anywhere the rest of ifcforge runs, including WebAssembly. You can use it from the console (`ifcforge geometry`), the C API, Python, .NET and JavaScript.
+
+## Coordinates and georeferencing
+
+All results are in metres and radians, in double precision, whatever units the file uses.
+
+When the file is georeferenced (`IfcMapConversion`, `IfcMapConversionScaled` and `IfcRigidOperation` of IFC4.3, or the property sets `ePset_MapConversion` and `ePset_ProjectedCRS` that IFC2x3 files use), results are in **map coordinates** of the projected CRS (eastings, northings, orthogonal height). This is the default, `coordinates = "map"`. Every product is moved through:
+
+1. its local placement, to the world coordinate system of the project;
+2. the inverse of the world coordinate system of the geometric context;
+3. the conversion to the map: scale (`Scale`, and `FactorX`/`FactorY`/`FactorZ` when scaled), rotation anticlockwise by `atan2(XAxisOrdinate, XAxisAbscissa)`, translation by `Eastings`, `Northings` and `OrthogonalHeight`.
+
+For files without a map conversion, or with `coordinates = "project"`, results are in project coordinates.
+
+`location()` (`--info` in the console) tells you what was found:
+
+- the units;
+- the method and its source instance;
+- the CRS: name, description, geodetic and vertical datum, map projection, zone, map unit, and WKT when given;
+- the offsets, rotation and scale, and the full transformation;
+- the site's reference latitude, longitude and elevation;
+- the true north;
+- notes on anything unusual, for example a map unit other than the length unit, or a missing CRS.
+
+Map coordinates are large numbers (UTM eastings reach 800,000 m). The GLB output therefore subtracts a rounded origin, kept in the root node, so 32-bit positions lose no precision. See [Outputs](#outputs).
+
+## What is read
+
+The engine reads the body of each product. It prefers the representation with identifier `Body`, then `Facetation` and `Body-FallBack`, then any solid representation. Mapped items (`IfcMappedItem`, used for types) are expanded.
+
+| Kind | Entities |
+|---|---|
+| Swept solids | `IfcExtrudedAreaSolid` (also tapered), `IfcRevolvedAreaSolid` (also tapered), `IfcSurfaceCurveSweptAreaSolid`, `IfcFixedReferenceSweptAreaSolid`, `IfcDirectrixCurveSweptAreaSolid`, `IfcDirectrixDerivedReferenceSweptAreaSolid`, `IfcSweptDiskSolid`, `IfcSweptDiskSolidPolygonal` (corners rounded with the fillet radius) |
+| Sections | `IfcSectionedSolidHorizontal` and `IfcSectionedSurface` (sections interpolated along the directrix), `IfcSectionedSpine` (sections joined by straight lofts) |
+| Boundary representations | `IfcFacetedBrep` (also with voids), `IfcAdvancedBrep` (also with voids): planes, cylinders, cones, spheres, tori, B-spline surfaces (also rational), surfaces of extrusion and revolution, trimmed surfaces |
+| Tessellations | `IfcTriangulatedFaceSet`, `IfcTriangulatedIrregularNetwork`, `IfcPolygonalFaceSet` (with voids) |
+| Surface models | `IfcShellBasedSurfaceModel`, `IfcFaceBasedSurfaceModel`, `IfcConnectedFaceSet`, `IfcFace` |
+| Constructive solid geometry | `IfcBooleanResult` and `IfcBooleanClippingResult` (union, difference, intersection), `IfcHalfSpaceSolid` (also boxed), `IfcPolygonalBoundedHalfSpace`, `IfcCsgSolid`, `IfcBlock`, `IfcRectangularPyramid`, `IfcRightCircularCylinder`, `IfcRightCircularCone`, `IfcSphere` |
+| Profiles | arbitrary closed (with voids), open and centre line profiles, `IfcOpenCrossProfileDef`, derived (also mirrored), composite, rectangle (hollow, rounded), circle (hollow), ellipse, trapezium, I (also asymmetric), L, T, U, C, Z, with fillets and their IFC2x3 names |
+| Curves | lines, polylines, indexed poly curves (with arcs), circles, ellipses, trimmed curves (by parameter or point), composite curves, B-spline curves (also rational), offset curves (2D and 3D) |
+| Alignments (IFC4.3) | `IfcCompositeCurve` of `IfcCurveSegment` on `IfcLine`, `IfcCircle`, `IfcClothoid`, `IfcSecondOrderPolynomialSpiral`, `IfcThirdOrderPolynomialSpiral`, `IfcSeventhOrderPolynomialSpiral`, `IfcSineSpiral`, `IfcCosineSpiral` and `IfcPolynomialCurve` (the curves behind lines, arcs, clothoids, cubic, Bloss, Helmert and Viennese bends, sine and cosine curves, and parabolic arcs); `IfcGradientCurve` (elevation by horizontal distance); `IfcSegmentedReferenceCurve` (cant); `IfcOffsetCurveByDistances`; `IfcLinearPlacement` and `IfcPointByDistanceExpression` |
+| Placements | `IfcLocalPlacement` (chains of any depth), `IfcGridPlacement`, `IfcLinearPlacement`, every `IfcAxis2Placement` and `IfcCartesianTransformationOperator` (also non-uniform) |
+
+Openings (`IfcRelVoidsElement`) are cut from their element with exact Boolean operations. Each cutter is first moved into the element's own coordinates.
+
+Colours come, in this order, from:
+
+1. the style of the representation item (`IfcStyledItem` with `IfcSurfaceStyleShading` or `IfcSurfaceStyleRendering`: surface colour and transparency), including the items of a type's mapped representation;
+2. the product's material (`IfcRelAssociatesMaterial`), through the styled representation of an `IfcMaterial` (`IfcMaterialDefinitionRepresentation`). For a layer, profile or constituent set, a list or a usage, the first material with a colour is used;
+3. the material of the product's type (`IfcRelDefinesByType`).
+
+Pieces without any colour have none (`null`), and the exports draw them light grey.
+
+These products are left out:
+
+- openings and other subtractions;
+- spaces, spatial zones and external spatial elements, unless `spaces` is on;
+- annotations, curves and points (they have no surface).
+
+Item and nesting depth are limited, so a malformed or cyclic file is reported, never followed forever. A product that cannot be meshed yields an error naming the instance, and its other items are still meshed.
+
+## Options
+
+| Option | Default | Meaning |
+|---|---|---|
+| `coordinates` | `"map"` | `"map"`: map coordinates when the file is georeferenced, else project coordinates. `"project"`: always project coordinates. |
+| `tolerance` | `0.001` | Largest distance in metres between a curve or curved surface and its chords. |
+| `angle` | `0.2` | Largest angle in radians between two consecutive chords of a curve. |
+| `openings` | `true` | Cut openings from their elements. |
+| `spaces` | `false` | Include spaces, spatial zones and external spatial elements. |
+
+Circles and arcs get at most 128 segments. Alignments are always sampled at 0.1 mm, so placements along them stay exact.
+
+## Outputs
+
+**GLB** (glTF 2.0 binary):
+
+- one node per product, named with its GlobalId;
+- the node's `extras` hold the instance id, the entity and the GlobalId;
+- the node matrix is the product's placement;
+- the root node turns z up (IFC) into y up (glTF) and holds the subtracted origin;
+- the root node's `extras.coordinates` is `"map"` or `"project"`, and `extras.origin` is in metres;
+- positions are 32-bit floats relative to the product, indices are 32-bit;
+- one material per colour (double sided, blended when transparent).
+
+**OBJ** (Wavefront):
+
+- positions in full precision, z up, in the output coordinates;
+- one object per product (`o <entity>_<id> <GlobalId>`);
+- `usemtl` names point to a `.mtl` file written next to the OBJ.
+
+**Binary stream** (`ifc_model_geometry_stream`; `stream_geometry`, `StreamGeometry` and `streamGeometry` in the bindings): every product with a body, a product at a time, as it is meshed. One engine serves the whole model, so styles, materials and openings are read once. Positions are 32-bit floats in product coordinates and placements are doubles, so map coordinates keep full precision. The format is in `ifcforge.h`. This is what the [web viewer](web.md#view-a-file-in-3d) uses.
+
+**Shapes as JSON** (`geometry()` in the bindings), per product:
+
+- `product`;
+- `placement`: 16 numbers by column, from product to output coordinates;
+- `pieces`, one per representation item, each with:
+  - `item`;
+  - `color` ([r, g, b, a], or null when the file gives none);
+  - `positions` (x, y, z, ... in product coordinates, metres);
+  - `indices` (three per triangle, counter-clockwise seen from outside);
+- `errors`.
+
+Ask for products in batches to bound memory: each call meshes only the products named. Every call builds its own engine, so for the whole model the binary stream is faster.
+
+## Console
+
+```bash
+ifcforge geometry house.ifc house.glb
+ifcforge geometry bridge.ifc bridge.obj --coordinates project --tolerance 5
+ifcforge geometry site.ifc --info
+```
+
+See [the console application](console.md#geometry).
+
+## Bindings
+
+```python
+with ifcforge.Model.open("house.ifc", schemas) as model:
+    print(model.location()["georeference"])
+    for shape in model.geometry(model.instances_of("IfcWall")):
+        ...
+    with open("house.glb", "wb") as f:
+        model.write_geometry_to(f, ifcforge.GEOMETRY_GLB)
+```
+
+The guides have the full examples: [Python](python.md#geometry), [.NET](dotnet.md#geometry), [JavaScript](javascript.md#geometry). The C functions are `ifc_model_geometry_write`, `ifc_model_geometry_write_to`, `ifc_model_geometry_stream`, `ifc_model_geometry_json` and `ifc_model_location_json` ([C API](c-api.md#geometry)).
+
+## Memory
+
+Products are meshed one at a time. Repeated items (types, curves) are cached, and the model is read lazily within its memory budget. A GLB keeps only its binary chunk until the end: the console writes it to a temporary file next to the output, and the C API keeps it in memory. An OBJ and the binary stream are written directly, a product at a time.
+
+## Verification
+
+The tests (`crates/ifcforge-geometry/tests`) cover the following:
+
+- every buildingSMART sample is meshed without errors, and its GLB and OBJ are checked;
+- map coordinates are checked exactly against the map conversion of the samples (UTM zone 60S, 60° rotation, millimetre units);
+- a wall with an opening has exactly 1.8 − 0.3 = 1.5 m³;
+- a clothoid matches its series expansion to 1e-8 m;
+- an alignment of a line, a clothoid and an arc ends within 1e-6 m of the analytic point, and a linear placement on it is within 1 mm;
+- a sectioned solid along it has the volume of its profile times its length;
+- an advanced brep cylinder has volume 2π and area 6π;
+- a sectioned spine, a sectioned surface and a filleted polygonal swept disk have their exact volume or area;
+- colours follow the order above (`tests/data/material-colours.ifc`);
+- Boolean union, difference and intersection have exact volumes.
+
+On an Apple silicon laptop, each buildingSMART sample (up to 2.3 MB) is meshed and written as GLB in under 0.4 s, with a peak of about 27 MB at `--memory 64`. All 35 samples together (1084 products, 164,000 triangles) take 0.32 s.

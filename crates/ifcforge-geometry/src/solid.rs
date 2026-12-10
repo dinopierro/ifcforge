@@ -1,0 +1,980 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 Dino Pierro and ifcforge contributors
+
+//! Representation items to meshes: swept solids, primitives, boundary
+//! representations, tessellations and mapped items.
+
+use std::f64::consts::TAU;
+
+use crate::access::{Inst, boolean, list, number};
+use crate::math::{Transform, Vec3, v3};
+use crate::mesh::Mesh;
+use crate::profile::Profile;
+use crate::style::Color;
+use crate::{Engine, GeomError};
+
+/// A mesh of one representation item, with its colour if styled.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Piece {
+    pub mesh: Mesh,
+    pub color: Option<Color>,
+    /// The representation item it comes from.
+    pub item: u64,
+}
+
+/// A region in 3D: outer boundary and holes.
+#[derive(Debug, Clone)]
+pub(crate) struct Ring3 {
+    pub outer: Vec<Vec3>,
+    pub holes: Vec<Vec<Vec3>>,
+}
+
+/// The regions of a profile placed by `t`.
+pub(crate) fn place_profile(p: &Profile, t: &Transform) -> Vec<Ring3> {
+    let f = |l: &Vec<crate::math::Vec2>| l.iter().map(|q| t.point(q.to3(0.0))).collect::<Vec<_>>();
+    p.regions
+        .iter()
+        .map(|r| Ring3 {
+            outer: f(&r.outer),
+            holes: r.holes.iter().map(f).collect(),
+        })
+        .collect()
+}
+
+/// Joins consecutive sections with the same topology, with caps at the
+/// ends. Sections run along the sweep; profile loops are anticlockwise
+/// about the sweep direction (holes clockwise).
+pub(crate) fn loft(sections: &[Vec<Ring3>], caps: bool) -> Mesh {
+    let mut m = Mesh::default();
+    let quad = |m: &mut Mesh, a: Vec3, b: Vec3, c: Vec3, d: Vec3| {
+        let (ia, ib, ic, id) = (m.push(a), m.push(b), m.push(c), m.push(d));
+        if (b - a).cross(c - a).length_squared() > 0.0 {
+            m.triangles.push([ia, ib, ic]);
+        }
+        if (c - a).cross(d - a).length_squared() > 0.0 {
+            m.triangles.push([ia, ic, id]);
+        }
+    };
+    for w in sections.windows(2) {
+        for (r0, r1) in w[0].iter().zip(&w[1]) {
+            let loops0 = std::iter::once(&r0.outer).chain(&r0.holes);
+            let loops1 = std::iter::once(&r1.outer).chain(&r1.holes);
+            for (l0, l1) in loops0.zip(loops1) {
+                let n = l0.len().min(l1.len());
+                for j in 0..n {
+                    let k = (j + 1) % n;
+                    quad(&mut m, l0[j], l0[k], l1[k], l1[j]);
+                }
+            }
+        }
+    }
+    if caps {
+        if let Some(first) = sections.first() {
+            for r in first {
+                let outer: Vec<Vec3> = r.outer.iter().rev().copied().collect();
+                let holes: Vec<Vec<Vec3>> = r
+                    .holes
+                    .iter()
+                    .map(|h| h.iter().rev().copied().collect())
+                    .collect();
+                m.add_polygon(&outer, &holes);
+            }
+        }
+        if let Some(last) = sections.last() {
+            for r in last {
+                m.add_polygon(&r.outer, &r.holes);
+            }
+        }
+    }
+    m
+}
+
+/// Affine maps from a profile plane to each vertex of a directrix: the
+/// profile is perpendicular to the curve along each segment and mitred at
+/// the vertices. `frame` gives the profile x axis for a tangent and the
+/// previous x axis.
+/// A polyline with each corner replaced by a tangent arc of radius `f`
+/// (smaller where the segments are too short for it).
+pub(crate) fn fillet(pts: &[Vec3], f: f64, tol: &crate::curve::Tol) -> Vec<Vec3> {
+    if pts.len() < 3 {
+        return pts.to_vec();
+    }
+    let mut out = vec![pts[0]];
+    // How much of each segment the previous corner already used.
+    let mut used = 0.0;
+    for i in 1..pts.len() - 1 {
+        let (p0, p, p1) = (pts[i - 1], pts[i], pts[i + 1]);
+        let (la, lb) = ((p - p0).length(), (p1 - p).length());
+        let (Some(a), Some(b)) = ((p - p0).normalized(), (p1 - p).normalized()) else {
+            continue;
+        };
+        let turn = a.dot(b).clamp(-1.0, 1.0).acos();
+        if turn < 1e-6 || turn > std::f64::consts::PI - 1e-6 {
+            out.push(p);
+            used = 0.0;
+            continue;
+        }
+        let half = (turn / 2.0).tan();
+        let d = (f * half).min(la - used).min(lb / 2.0).max(0.0);
+        let rad = d / half;
+        let Some(n) = (b - a).normalized() else {
+            out.push(p);
+            used = 0.0;
+            continue;
+        };
+        let c = p + n * (rad / (turn / 2.0).cos());
+        let start = p - a * d;
+        let Some(axis) = a.cross(b).normalized() else {
+            out.push(p);
+            used = 0.0;
+            continue;
+        };
+        let k = tol.arc_segments(rad, turn).max(2);
+        for j in 0..=k {
+            let rot = Transform::rotation(axis, turn * j as f64 / k as f64);
+            out.push(c + rot.vector(start - c));
+        }
+        used = d;
+    }
+    out.push(pts[pts.len() - 1]);
+    out.dedup_by(|x, y| (*x - *y).length_squared() < 1e-18);
+    out
+}
+
+pub(crate) fn sweep_frames(
+    pts: &[Vec3],
+    mut frame: impl FnMut(Vec3, Option<Vec3>) -> Vec3,
+) -> Vec<Transform> {
+    let n = pts.len();
+    let mut out = Vec::with_capacity(n);
+    if n < 2 {
+        return out;
+    }
+    let tangents: Vec<Vec3> = pts
+        .windows(2)
+        .map(|w| (w[1] - w[0]).normalized().unwrap_or(Vec3::Z))
+        .collect();
+    let mut xs: Vec<Vec3> = Vec::with_capacity(tangents.len());
+    for (i, t) in tangents.iter().enumerate() {
+        let x = frame(*t, xs.get(i.wrapping_sub(1)).copied());
+        xs.push(x);
+    }
+    for k in 0..n {
+        let (t_in, x_in) = if k == 0 {
+            (tangents[0], xs[0])
+        } else {
+            (tangents[k - 1], xs[k - 1])
+        };
+        let t_out = tangents.get(k).copied().unwrap_or(t_in);
+        let m = (t_in + t_out).normalized().unwrap_or(t_in);
+        let y_in = t_in.cross(x_in);
+        // Project along the incoming tangent onto the mitre plane.
+        let den = t_in.dot(m);
+        let proj = |v: Vec3| {
+            if den.abs() < 0.05 {
+                v
+            } else {
+                v - t_in * (v.dot(m) / den)
+            }
+        };
+        out.push(Transform {
+            x: proj(x_in),
+            y: proj(y_in),
+            z: m,
+            t: pts[k],
+        });
+    }
+    out
+}
+
+/// The x axis for a tangent, transported from the previous one (or
+/// started from `start`).
+pub(crate) fn transported(start: Option<Vec3>) -> impl FnMut(Vec3, Option<Vec3>) -> Vec3 {
+    move |t, prev| {
+        let base = prev.or(start).unwrap_or_else(|| {
+            // Profile y up where possible.
+            let up = if t.z.abs() < 0.9 { Vec3::Z } else { Vec3::Y };
+            up.cross(t)
+        });
+        (base - t * base.dot(t))
+            .normalized()
+            .unwrap_or_else(|| t.any_perpendicular())
+    }
+}
+
+impl Engine<'_> {
+    /// The meshes of a representation item, in the coordinates of its
+    /// representation.
+    pub fn item(&self, inst: &Inst) -> Result<Vec<Piece>, GeomError> {
+        self.item_depth(inst, 0)
+    }
+
+    pub(crate) fn item_depth(&self, inst: &Inst, depth: u32) -> Result<Vec<Piece>, GeomError> {
+        if depth > 32 {
+            return Err(GeomError::at(
+                inst.id,
+                "representation items are nested too deeply",
+            ));
+        }
+        let r = &self.r;
+        let color = self.item_color(inst.id);
+        if r.is(inst, "IfcMappedItem") {
+            let source = r.need_inst(inst, "MappingSource")?;
+            let origin = self.axis_placement(&*r.need_inst(&source, "MappingOrigin")?)?;
+            let target = self.transformation_operator(&*r.need_inst(inst, "MappingTarget")?)?;
+            let t = target.then_after(&origin);
+            let rep = r.need_inst(&source, "MappedRepresentation")?;
+            let mut out = Vec::new();
+            for it in r.insts(&rep, "Items")? {
+                for mut p in self.item_depth(&it, depth + 1)? {
+                    p.mesh.transform(&t);
+                    p.color = p.color.or(color);
+                    out.push(p);
+                }
+            }
+            return Ok(out);
+        }
+        let mesh = self.solid_depth(inst, depth)?;
+        Ok(if mesh.is_empty() {
+            vec![]
+        } else {
+            vec![Piece {
+                mesh,
+                color,
+                item: inst.id,
+            }]
+        })
+    }
+
+    /// The mesh of a geometric item that is not a mapped item.
+    pub fn solid(&self, inst: &Inst) -> Result<Mesh, GeomError> {
+        self.solid_depth(inst, 0)
+    }
+
+    pub(crate) fn solid_depth(&self, inst: &Inst, depth: u32) -> Result<Mesh, GeomError> {
+        if depth > 32 {
+            return Err(GeomError::at(inst.id, "solids are nested too deeply"));
+        }
+        let r = &self.r;
+        if r.is(inst, "IfcSweptAreaSolid") {
+            let mut m = self.swept_area(inst)?;
+            if r.has_attr(inst, "Position") {
+                m.transform(&self.opt_placement(inst, "Position")?);
+            }
+            return Ok(m);
+        }
+        if r.is(inst, "IfcSweptDiskSolid") {
+            return self.swept_disk(inst);
+        }
+        if r.is(inst, "IfcTriangulatedFaceSet") || r.is(inst, "IfcTriangulatedIrregularNetwork") {
+            return self.triangulated_face_set(inst);
+        }
+        if r.is(inst, "IfcPolygonalFaceSet") {
+            return self.polygonal_face_set(inst);
+        }
+        if r.is(inst, "IfcManifoldSolidBrep") {
+            if r.is(inst, "IfcAdvancedBrep") {
+                return self.advanced_brep(inst);
+            }
+            let mut m = self.shell(&*r.need_inst(inst, "Outer")?)?;
+            m.orient_outward();
+            if r.has_attr(inst, "Voids") {
+                for v in r.insts(inst, "Voids")? {
+                    let mut h = self.shell(&v)?;
+                    h.orient_outward();
+                    h.flip();
+                    m.append(&h);
+                }
+            }
+            return Ok(m);
+        }
+        if r.is(inst, "IfcShellBasedSurfaceModel") {
+            let mut m = Mesh::default();
+            for s in r.insts(inst, "SbsmBoundary")? {
+                m.append(&self.shell(&s)?);
+            }
+            return Ok(m);
+        }
+        if r.is(inst, "IfcFaceBasedSurfaceModel") {
+            let mut m = Mesh::default();
+            for s in r.insts(inst, "FbsmFaces")? {
+                m.append(&self.shell(&s)?);
+            }
+            return Ok(m);
+        }
+        if r.is(inst, "IfcConnectedFaceSet") {
+            return self.shell(inst);
+        }
+        if r.is(inst, "IfcFace") {
+            let mut m = Mesh::default();
+            self.face(inst, &mut m)?;
+            return Ok(m);
+        }
+        if r.is(inst, "IfcCsgPrimitive3D") {
+            let mut m = self.primitive(inst)?;
+            m.transform(&self.opt_placement(inst, "Position")?);
+            return Ok(m);
+        }
+        if r.is(inst, "IfcCsgSolid") {
+            return self.solid_depth(&*r.need_inst(inst, "TreeRootExpression")?, depth + 1);
+        }
+        if r.is(inst, "IfcBooleanResult") {
+            return self.boolean_result(inst, depth);
+        }
+        if r.is(inst, "IfcHalfSpaceSolid") {
+            return Err(GeomError::at(
+                inst.id,
+                "a half space is unbounded: it is only an operand",
+            ));
+        }
+        if r.is(inst, "IfcSectionedSolid")
+            || r.is(inst, "IfcSectionedSpine")
+            || r.is(inst, "IfcSectionedSurface")
+        {
+            return self.sectioned_solid(inst);
+        }
+        if r.is(inst, "IfcSurface") {
+            return self.surface_mesh(inst);
+        }
+        if r.is(inst, "IfcCurve")
+            || r.is(inst, "IfcGeometricSet")
+            || r.is(inst, "IfcPoint")
+            || r.is(inst, "IfcAnnotationFillArea")
+            || r.is(inst, "IfcTextLiteral")
+            || r.is(inst, "IfcVector")
+            || r.is(inst, "IfcDirection")
+            || r.is(inst, "IfcPlacement")
+            || r.is(inst, "IfcBoundingBox")
+        {
+            // Not a surface or a solid: nothing to mesh.
+            return Ok(Mesh::default());
+        }
+        Err(GeomError::at(
+            inst.id,
+            format!("{} is not supported yet", r.name_of(inst)),
+        ))
+    }
+
+    fn swept_area(&self, inst: &Inst) -> Result<Mesh, GeomError> {
+        let r = &self.r;
+        let profile = self.profile(&*r.need_inst(inst, "SweptArea")?)?;
+        let closed = !profile.regions.is_empty();
+        if r.is(inst, "IfcExtrudedAreaSolid") {
+            let dir = self.direction(&*r.need_inst(inst, "ExtrudedDirection")?)?;
+            let depth = r.need_f64(inst, "Depth")? * self.units.length;
+            if depth <= 0.0 {
+                return Err(GeomError::at(inst.id, "the depth is not positive"));
+            }
+            let top = Transform::translation(dir * depth);
+            let end = if r.is(inst, "IfcExtrudedAreaSolidTapered") {
+                self.profile(&*r.need_inst(inst, "EndSweptArea")?)?
+            } else {
+                profile.clone()
+            };
+            let mut m = self.loft_profiles(inst, &profile, &end, &[Transform::IDENTITY, top])?;
+            if closed {
+                m.orient_outward();
+            }
+            return Ok(m);
+        }
+        if r.is(inst, "IfcRevolvedAreaSolid") {
+            let axis = self.axis_placement(&*r.need_inst(inst, "Axis")?)?;
+            let angle = r.need_f64(inst, "Angle")? * self.units.angle;
+            if angle.abs() < 1e-12 {
+                return Err(GeomError::at(inst.id, "the angle is zero"));
+            }
+            let angle = angle.clamp(-TAU, TAU);
+            let radius = profile
+                .regions
+                .iter()
+                .flat_map(|g| g.outer.iter())
+                .chain(profile.open.iter().flatten())
+                .map(|p| {
+                    let d = p.to3(0.0) - axis.t;
+                    (d - axis.z * d.dot(axis.z)).length()
+                })
+                .fold(0.0, f64::max);
+            let n = self.tol().arc_segments(radius, angle).max(3);
+            let full = (angle.abs() - TAU).abs() < 1e-9;
+            let frames: Vec<Transform> = (0..=n)
+                .map(|i| {
+                    let a = angle * i as f64 / n as f64;
+                    Transform::translation(axis.t)
+                        .then_after(&Transform::rotation(axis.z, a))
+                        .then_after(&Transform::translation(-axis.t))
+                })
+                .collect();
+            let end = if r.is(inst, "IfcRevolvedAreaSolidTapered") {
+                self.profile(&*r.need_inst(inst, "EndSweptArea")?)?
+            } else {
+                profile.clone()
+            };
+            let mut m = self.loft_profiles(inst, &profile, &end, &frames)?;
+            if full {
+                // No caps on a full turn: rebuild without them.
+                let sections: Vec<Vec<Ring3>> =
+                    frames.iter().map(|f| place_profile(&profile, f)).collect();
+                m = loft(&sections, false);
+            }
+            if closed {
+                m.orient_outward();
+            }
+            return Ok(m);
+        }
+        // Sweeps along a directrix.
+        let directrix = self.curve(&*r.need_inst(inst, "Directrix")?)?;
+        let (a, b) = directrix.range();
+        let start = r.opt_f64(inst, "StartParam").unwrap_or(a);
+        let end = r.opt_f64(inst, "EndParam").unwrap_or(b);
+        let pts = directrix.points_between(start, end, &self.tol());
+        if pts.len() < 2 {
+            return Err(GeomError::at(inst.id, "the directrix is too short"));
+        }
+        let frames = if r.is(inst, "IfcFixedReferenceSweptAreaSolid") {
+            let fixed = self.direction(&*r.need_inst(inst, "FixedReference")?)?;
+            sweep_frames(&pts, move |t, _| {
+                (fixed - t * fixed.dot(t))
+                    .normalized()
+                    .unwrap_or_else(|| t.any_perpendicular())
+            })
+        } else if r.is(inst, "IfcSurfaceCurveSweptAreaSolid") {
+            // The profile y axis follows the normal of the reference
+            // surface (a plane, by far the most common).
+            let surface = r.need_inst(inst, "ReferenceSurface")?;
+            let normal = if r.is(&surface, "IfcPlane") {
+                self.axis_placement(&*r.need_inst(&surface, "Position")?)?.z
+            } else {
+                Vec3::Z
+            };
+            sweep_frames(&pts, move |t, _| {
+                let y = (normal - t * normal.dot(t))
+                    .normalized()
+                    .unwrap_or_else(|| t.any_perpendicular());
+                y.cross(t)
+            })
+        } else if r.is(inst, "IfcDirectrixCurveSweptAreaSolid")
+            || r.is(inst, "IfcDirectrixDerivedReferenceSweptAreaSolid")
+        {
+            return self.directrix_sweep(inst, &profile, &directrix, start, end);
+        } else {
+            return Err(GeomError::at(
+                inst.id,
+                format!("{} is not supported yet", r.name_of(inst)),
+            ));
+        };
+        let sections: Vec<Vec<Ring3>> = frames.iter().map(|f| place_profile(&profile, f)).collect();
+        let mut m = loft(&sections, closed);
+        if closed {
+            m.orient_outward();
+        }
+        Ok(m)
+    }
+
+    /// A loft between two profiles with the same topology over frames
+    /// (interpolating between them); open profiles become surfaces.
+    fn loft_profiles(
+        &self,
+        inst: &Inst,
+        p0: &Profile,
+        p1: &Profile,
+        frames: &[Transform],
+    ) -> Result<Mesh, GeomError> {
+        let same = p0.regions.len() == p1.regions.len()
+            && p0.regions.iter().zip(&p1.regions).all(|(a, b)| {
+                a.outer.len() == b.outer.len()
+                    && a.holes.len() == b.holes.len()
+                    && a.holes
+                        .iter()
+                        .zip(&b.holes)
+                        .all(|(x, y)| x.len() == y.len())
+            });
+        if !same {
+            return Err(GeomError::at(
+                inst.id,
+                "the start and end profiles differ in shape",
+            ));
+        }
+        let n = frames.len().saturating_sub(1).max(1) as f64;
+        let mut sections = Vec::with_capacity(frames.len());
+        for (i, f) in frames.iter().enumerate() {
+            let s = i as f64 / n;
+            let mut p = p0.clone();
+            if p0 != p1 {
+                for (ra, rb) in p.regions.iter_mut().zip(&p1.regions) {
+                    for (a, b) in ra.outer.iter_mut().zip(&rb.outer) {
+                        *a = a.lerp(*b, s);
+                    }
+                    for (ha, hb) in ra.holes.iter_mut().zip(&rb.holes) {
+                        for (a, b) in ha.iter_mut().zip(hb) {
+                            *a = a.lerp(*b, s);
+                        }
+                    }
+                }
+            }
+            sections.push(place_profile(&p, f));
+        }
+        let mut m = loft(&sections, true);
+        // Open profiles: the swept curves as surfaces.
+        for line in &p0.open {
+            let rings: Vec<Vec<Vec3>> = frames
+                .iter()
+                .map(|f| line.iter().map(|q| f.point(q.to3(0.0))).collect())
+                .collect();
+            for w in rings.windows(2) {
+                for j in 0..w[0].len().saturating_sub(1) {
+                    m.add_polygon(&[w[0][j], w[0][j + 1], w[1][j + 1], w[1][j]], &[]);
+                }
+            }
+        }
+        Ok(m)
+    }
+
+    fn swept_disk(&self, inst: &Inst) -> Result<Mesh, GeomError> {
+        let r = &self.r;
+        let directrix = self.curve(&*r.need_inst(inst, "Directrix")?)?;
+        let radius = r.need_f64(inst, "Radius")? * self.units.length;
+        let inner = r
+            .opt_f64(inst, "InnerRadius")
+            .map(|v| v * self.units.length)
+            .filter(|v| *v > 0.0 && *v < radius);
+        if radius <= 0.0 {
+            return Err(GeomError::at(inst.id, "the radius is not positive"));
+        }
+        let (a, b) = directrix.range();
+        let start = r.opt_f64(inst, "StartParam").unwrap_or(a);
+        let end = r.opt_f64(inst, "EndParam").unwrap_or(b);
+        let mut pts = directrix.points_between(start, end, &self.tol());
+        if pts.len() < 2 {
+            return Err(GeomError::at(inst.id, "the directrix is too short"));
+        }
+        let tol = self.tol();
+        // IfcSweptDiskSolidPolygonal: corners rounded with FilletRadius.
+        if r.has_attr(inst, "FilletRadius")
+            && let Some(f) = r
+                .opt_f64(inst, "FilletRadius")
+                .map(|v| v * self.units.length)
+            && f > 0.0
+        {
+            pts = fillet(&pts, f, &tol);
+        }
+        let n = tol.arc_segments(radius, TAU).clamp(8, 64);
+        let circle = |rad: f64| -> Vec<crate::math::Vec2> {
+            (0..n)
+                .map(|i| {
+                    let t = TAU * i as f64 / n as f64;
+                    crate::math::v2(rad * t.cos(), rad * t.sin())
+                })
+                .collect()
+        };
+        let mut region = crate::profile::Region {
+            outer: circle(radius),
+            holes: inner.map(|i| vec![circle(i)]).unwrap_or_default(),
+        };
+        region.normalize();
+        let profile = Profile {
+            regions: vec![region],
+            open: vec![],
+        };
+        let frames = sweep_frames(&pts, transported(None));
+        let sections: Vec<Vec<Ring3>> = frames.iter().map(|f| place_profile(&profile, f)).collect();
+        let mut m = loft(&sections, true);
+        m.orient_outward();
+        Ok(m)
+    }
+
+    /// The faces of a shell (closed, open or a connected face set).
+    pub(crate) fn shell(&self, inst: &Inst) -> Result<Mesh, GeomError> {
+        let mut m = Mesh::default();
+        for f in self.r.insts(inst, "CfsFaces")? {
+            self.face(&f, &mut m)?;
+        }
+        Ok(m)
+    }
+
+    /// The loop of a face bound, in its orientation.
+    pub(crate) fn bound_loop(&self, bound: &Inst) -> Result<Vec<Vec3>, GeomError> {
+        let r = &self.r;
+        let lp = r.need_inst(bound, "Bound")?;
+        let mut pts = if r.is(&lp, "IfcPolyLoop") {
+            r.insts(&lp, "Polygon")?
+                .iter()
+                .map(|p| self.point(p))
+                .collect::<Result<Vec<_>, _>>()?
+        } else if r.is(&lp, "IfcEdgeLoop") {
+            self.edge_loop(&lp)?
+        } else if r.is(&lp, "IfcVertexLoop") {
+            vec![]
+        } else {
+            return Err(GeomError::at(
+                lp.id,
+                format!("{} is not a supported loop", r.name_of(&lp)),
+            ));
+        };
+        if boolean(r.attr(bound, "Orientation")) == Some(false) {
+            pts.reverse();
+        }
+        pts.dedup_by(|a, b| (*a - *b).length() < 1e-12);
+        while pts.len() > 1 && (pts[0] - pts[pts.len() - 1]).length() < 1e-12 {
+            pts.pop();
+        }
+        Ok(pts)
+    }
+
+    /// The points of an edge loop (edge curves sampled).
+    pub(crate) fn edge_loop(&self, lp: &Inst) -> Result<Vec<Vec3>, GeomError> {
+        let r = &self.r;
+        let mut out: Vec<Vec3> = Vec::new();
+        for oe in r.insts(lp, "EdgeList")? {
+            let forward = boolean(r.attr(&oe, "Orientation")).unwrap_or(true);
+            let edge = if r.is(&oe, "IfcOrientedEdge") {
+                r.need_inst(&oe, "EdgeElement")?
+            } else {
+                oe.clone()
+            };
+            let mut pts = self.edge_points(&edge)?;
+            if !forward {
+                pts.reverse();
+            }
+            for p in pts {
+                if out.last().is_none_or(|q| (*q - p).length() > 1e-12) {
+                    out.push(p);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// The points of an edge from its start to its end vertex.
+    pub(crate) fn edge_points(&self, edge: &Inst) -> Result<Vec<Vec3>, GeomError> {
+        let r = &self.r;
+        let vertex = |name: &str| -> Result<Vec3, GeomError> {
+            let v = r.need_inst(edge, name)?;
+            self.point(&*r.need_inst(&v, "VertexGeometry")?)
+        };
+        let (s, e) = (vertex("EdgeStart")?, vertex("EdgeEnd")?);
+        if r.is(edge, "IfcEdgeCurve") {
+            let geom = r.need_inst(edge, "EdgeGeometry")?;
+            let same = boolean(r.attr(edge, "SameSense")).unwrap_or(true);
+            if let Ok(c) = self.curve(&geom) {
+                let (mut a, mut b) = (c.parameter_of(s), c.parameter_of(e));
+                if matches!(
+                    c,
+                    crate::curve::Curve::Circle { .. } | crate::curve::Curve::Ellipse { .. }
+                ) {
+                    // Periodic: go round in the sense of the edge.
+                    if same {
+                        while b <= a + 1e-9 {
+                            b += TAU;
+                        }
+                    } else {
+                        while a <= b + 1e-9 {
+                            a += TAU;
+                        }
+                    }
+                }
+                let mut pts = c.points_between(a, b, &self.tol());
+                if pts.len() >= 2 {
+                    pts[0] = s;
+                    let last = pts.len() - 1;
+                    pts[last] = e;
+                    return Ok(pts);
+                }
+            }
+        }
+        Ok(vec![s, e])
+    }
+
+    /// Appends a planar (or nearly planar) face.
+    pub(crate) fn face(&self, face: &Inst, m: &mut Mesh) -> Result<(), GeomError> {
+        let r = &self.r;
+        if r.is(face, "IfcFaceSurface") {
+            return self.advanced_face(face, m);
+        }
+        let bounds = r.insts(face, "Bounds")?;
+        let mut outer = None;
+        let mut holes = Vec::new();
+        for b in &bounds {
+            let pts = self.bound_loop(b)?;
+            if pts.len() < 3 {
+                continue;
+            }
+            if r.is(b, "IfcFaceOuterBound") && outer.is_none() {
+                outer = Some(pts);
+            } else {
+                holes.push(pts);
+            }
+        }
+        let outer = match outer {
+            Some(o) => o,
+            None => {
+                // No outer bound marked: the largest loop.
+                if holes.is_empty() {
+                    return Ok(());
+                }
+                let k = (0..holes.len())
+                    .max_by(|&a, &b| {
+                        crate::mesh::newell(&holes[a])
+                            .length()
+                            .total_cmp(&crate::mesh::newell(&holes[b]).length())
+                    })
+                    .unwrap_or(0);
+                holes.remove(k)
+            }
+        };
+        m.add_polygon(&outer, &holes);
+        Ok(())
+    }
+
+    fn face_set_points(&self, inst: &Inst) -> Result<Vec<Vec3>, GeomError> {
+        let r = &self.r;
+        let coords = self.point_list(&*r.need_inst(inst, "Coordinates")?)?;
+        // IFC4X1+: PnIndex maps indices to coordinates.
+        if r.has_attr(inst, "PnIndex") {
+            let pn: Vec<usize> = list(r.attr(inst, "PnIndex"))
+                .iter()
+                .filter_map(number)
+                .map(|v| v as usize)
+                .collect();
+            if !pn.is_empty() {
+                return pn
+                    .iter()
+                    .map(|&i| {
+                        coords.get(i.wrapping_sub(1)).copied().ok_or_else(|| {
+                            GeomError::at(
+                                inst.id,
+                                format!("PnIndex {i} is outside the coordinates"),
+                            )
+                        })
+                    })
+                    .collect();
+            }
+        }
+        Ok(coords)
+    }
+
+    fn triangulated_face_set(&self, inst: &Inst) -> Result<Mesh, GeomError> {
+        let r = &self.r;
+        let positions = self.face_set_points(inst)?;
+        let n = positions.len();
+        let mut m = Mesh {
+            positions,
+            triangles: Vec::new(),
+        };
+        for t in list(r.attr(inst, "CoordIndex")) {
+            let idx: Vec<usize> = list(t)
+                .iter()
+                .filter_map(number)
+                .map(|v| v as usize)
+                .collect();
+            if idx.len() != 3 || idx.iter().any(|&i| i == 0 || i > n) {
+                return Err(GeomError::at(
+                    inst.id,
+                    "a triangle index is outside the coordinates",
+                ));
+            }
+            m.triangles
+                .push([idx[0] as u32 - 1, idx[1] as u32 - 1, idx[2] as u32 - 1]);
+        }
+        Ok(m)
+    }
+
+    fn polygonal_face_set(&self, inst: &Inst) -> Result<Mesh, GeomError> {
+        let r = &self.r;
+        let positions = self.face_set_points(inst)?;
+        let pick = |v: &ifcforge_model::Value| -> Result<Vec<Vec3>, GeomError> {
+            list(v)
+                .iter()
+                .filter_map(number)
+                .map(|i| {
+                    positions
+                        .get((i as usize).wrapping_sub(1))
+                        .copied()
+                        .ok_or_else(|| {
+                            GeomError::at(inst.id, "a face index is outside the coordinates")
+                        })
+                })
+                .collect()
+        };
+        let mut m = Mesh::default();
+        for f in r.insts(inst, "Faces")? {
+            let outer = pick(r.attr(&f, "CoordIndex"))?;
+            let mut holes = Vec::new();
+            if r.has_attr(&f, "InnerCoordIndices") {
+                for h in list(r.attr(&f, "InnerCoordIndices")) {
+                    holes.push(pick(h)?);
+                }
+            }
+            m.add_polygon(&outer, &holes);
+        }
+        Ok(m)
+    }
+
+    fn primitive(&self, inst: &Inst) -> Result<Mesh, GeomError> {
+        let r = &self.r;
+        let s = self.units.length;
+        let len = |name: &str| -> Result<f64, GeomError> {
+            let v = r.need_f64(inst, name)? * s;
+            if v > 0.0 {
+                Ok(v)
+            } else {
+                Err(GeomError::at(inst.id, format!("{name} is not positive")))
+            }
+        };
+        let tol = self.tol();
+        let mut m = Mesh::default();
+        if r.is(inst, "IfcBlock") {
+            let (x, y, z) = (len("XLength")?, len("YLength")?, len("ZLength")?);
+            let base = vec![
+                v3(0.0, 0.0, 0.0),
+                v3(x, 0.0, 0.0),
+                v3(x, y, 0.0),
+                v3(0.0, y, 0.0),
+            ];
+            let top: Vec<Vec3> = base.iter().map(|p| *p + v3(0.0, 0.0, z)).collect();
+            m = loft(
+                &[
+                    vec![Ring3 {
+                        outer: base,
+                        holes: vec![],
+                    }],
+                    vec![Ring3 {
+                        outer: top,
+                        holes: vec![],
+                    }],
+                ],
+                true,
+            );
+        } else if r.is(inst, "IfcRectangularPyramid") {
+            let (x, y, h) = (len("XLength")?, len("YLength")?, len("Height")?);
+            let base = [
+                v3(0.0, 0.0, 0.0),
+                v3(x, 0.0, 0.0),
+                v3(x, y, 0.0),
+                v3(0.0, y, 0.0),
+            ];
+            let apex = v3(x / 2.0, y / 2.0, h);
+            m.add_polygon(&[base[3], base[2], base[1], base[0]], &[]);
+            for i in 0..4 {
+                m.add_polygon(&[base[i], base[(i + 1) % 4], apex], &[]);
+            }
+        } else if r.is(inst, "IfcRightCircularCylinder") {
+            let (h, rad) = (len("Height")?, len("Radius")?);
+            let n = tol.arc_segments(rad, TAU).max(8);
+            let ring = |z: f64| -> Vec<Vec3> {
+                (0..n)
+                    .map(|i| {
+                        let t = TAU * i as f64 / n as f64;
+                        v3(rad * t.cos(), rad * t.sin(), z)
+                    })
+                    .collect()
+            };
+            m = loft(
+                &[
+                    vec![Ring3 {
+                        outer: ring(0.0),
+                        holes: vec![],
+                    }],
+                    vec![Ring3 {
+                        outer: ring(h),
+                        holes: vec![],
+                    }],
+                ],
+                true,
+            );
+        } else if r.is(inst, "IfcRightCircularCone") {
+            let (h, rad) = (len("Height")?, len("BottomRadius")?);
+            let n = tol.arc_segments(rad, TAU).max(8);
+            let base: Vec<Vec3> = (0..n)
+                .map(|i| {
+                    let t = TAU * i as f64 / n as f64;
+                    v3(rad * t.cos(), rad * t.sin(), 0.0)
+                })
+                .collect();
+            let apex = v3(0.0, 0.0, h);
+            let rev: Vec<Vec3> = base.iter().rev().copied().collect();
+            m.add_polygon(&rev, &[]);
+            for i in 0..n {
+                m.add_polygon(&[base[i], base[(i + 1) % n], apex], &[]);
+            }
+        } else if r.is(inst, "IfcSphere") {
+            let rad = len("Radius")?;
+            let n = tol.arc_segments(rad, TAU).max(8);
+            let rings = (n / 2).max(4);
+            let at = |i: usize, j: usize| {
+                let phi =
+                    std::f64::consts::PI * i as f64 / rings as f64 - std::f64::consts::FRAC_PI_2;
+                let th = TAU * j as f64 / n as f64;
+                v3(
+                    rad * phi.cos() * th.cos(),
+                    rad * phi.cos() * th.sin(),
+                    rad * phi.sin(),
+                )
+            };
+            for i in 0..rings {
+                for j in 0..n {
+                    let (a, b, c, d) = (at(i, j), at(i, j + 1), at(i + 1, j + 1), at(i + 1, j));
+                    if i == 0 {
+                        m.add_polygon(&[a, c, d], &[]);
+                    } else if i == rings - 1 {
+                        m.add_polygon(&[a, b, d], &[]);
+                    } else {
+                        m.add_polygon(&[a, b, c, d], &[]);
+                    }
+                }
+            }
+        } else {
+            return Err(GeomError::at(
+                inst.id,
+                format!("{} is not supported yet", r.name_of(inst)),
+            ));
+        }
+        m.orient_outward();
+        Ok(m)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::v2;
+    use crate::profile::Region;
+
+    #[test]
+    fn extruded_square_is_a_closed_box() {
+        let mut region = Region {
+            outer: vec![v2(0.0, 0.0), v2(2.0, 0.0), v2(2.0, 1.0), v2(0.0, 1.0)],
+            holes: vec![vec![
+                v2(0.5, 0.25),
+                v2(1.0, 0.25),
+                v2(1.0, 0.75),
+                v2(0.5, 0.75),
+            ]],
+        };
+        region.normalize();
+        let p = Profile {
+            regions: vec![region],
+            open: vec![],
+        };
+        let s0 = place_profile(&p, &Transform::IDENTITY);
+        let s1 = place_profile(&p, &Transform::translation(v3(0.0, 0.0, 3.0)));
+        let mut m = loft(&[s0, s1], true);
+        m.orient_outward();
+        assert!(
+            (m.volume() - (2.0 - 0.25) * 3.0).abs() < 1e-9,
+            "{}",
+            m.volume()
+        );
+    }
+
+    #[test]
+    fn mitred_sweep_keeps_the_section() {
+        // An L-shaped directrix: the section at the corner is stretched by √2.
+        let pts = [v3(0.0, 0.0, 0.0), v3(10.0, 0.0, 0.0), v3(10.0, 10.0, 0.0)];
+        let f = sweep_frames(&pts, transported(Some(Vec3::Y)));
+        assert!(
+            (f[1].x.length() - 2f64.sqrt()).abs() < 1e-9
+                || (f[1].y.length() - 2f64.sqrt()).abs() < 1e-9
+        );
+        assert!((f[0].x.length() - 1.0).abs() < 1e-12);
+    }
+}

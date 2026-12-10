@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Copyright (C) 2026 Dino Pierro and ifcforge contributors -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>ifcforge - view IFC files</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="view.css">
+</head>
+<body class="viewer">
+<canvas id="scene" tabindex="0" aria-label="3D view of the model. Drag to orbit, right-drag or shift-drag to pan, scroll to zoom, click to select, double-click to centre on a point."></canvas>
+
+<div id="empty" class="empty">
+  <div class="empty-card">
+    <h1>ifcforge viewer</h1>
+    <p class="muted">Open an IFC file (STEP, ifcXML or ifcZIP) to see it in 3D, in its real-world position when it is georeferenced. The file never leaves your device: a WebAssembly module reads it here, a slice at a time.</p>
+    <label class="drop" id="drop">
+      <input id="file" type="file" accept=".ifc,.ifcxml,.ifczip,.xml,.zip,.stp,.step,.p21">
+      <span>Drop a file here, or choose one</span>
+    </label>
+    <details class="options">
+      <summary>Options</summary>
+      <div class="grid">
+        <label class="field"><span>Coordinates</span>
+          <select id="coordinates">
+            <option value="map">Map, when georeferenced</option>
+            <option value="project">Project</option>
+          </select>
+        </label>
+        <label class="field"><span>Memory budget (MiB)</span>
+          <input id="memory" type="number" min="0" step="1" placeholder="No limit">
+        </label>
+        <label class="check"><input id="openings" type="checkbox" checked> Cut openings</label>
+        <label class="check"><input id="spaces" type="checkbox"> Show spaces and zones</label>
+      </div>
+    </details>
+    <p class="muted small"><a href="index.html">Check or convert a file</a></p>
+  </div>
+</div>
+
+<header class="bar" id="bar" hidden>
+  <button id="open" title="Open another file (O)">Open</button>
+  <span id="title" class="title"></span>
+  <span id="status" class="muted" role="status" aria-live="polite"></span>
+  <span class="spacer"></span>
+  <button id="fit" title="Fit the selection, or what is shown, in view (F)">Fit</button>
+  <button id="top" title="View from above (T)">Top</button>
+  <button id="hide" title="Hide the selection (H)" disabled>Hide</button>
+  <button id="isolate" title="Show only the selection (I)" disabled>Isolate</button>
+  <button id="show" title="Show everything (A)">Show all</button>
+  <button id="panel-toggle" aria-expanded="true" aria-controls="panel">Details</button>
+</header>
+
+<aside id="panel" class="side" hidden>
+  <section>
+    <h2>Model</h2>
+    <dl id="model-info"></dl>
+  </section>
+  <section>
+    <h2>Location</h2>
+    <dl id="location"></dl>
+  </section>
+  <section id="selection-box" hidden>
+    <h2>Selection</h2>
+    <dl id="selection"></dl>
+    <details><summary>Attributes</summary><pre id="attributes"></pre></details>
+  </section>
+  <section>
+    <h2>Entities</h2>
+    <ul id="entities" class="entities"></ul>
+  </section>
+  <section id="errors-box" hidden>
+    <h2>Problems</h2>
+    <ul id="errors" class="errors"></ul>
+  </section>
+</aside>
+
+<div id="point" class="point" hidden></div>
+<script type="module" src="view.js"></script>
+</body>
+</html>

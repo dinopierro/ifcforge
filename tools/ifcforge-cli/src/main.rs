@@ -5,6 +5,7 @@
 
 mod check;
 mod convert;
+mod geometry;
 mod live;
 mod step;
 
@@ -78,9 +79,10 @@ USAGE:
 
 fn usage() -> String {
     let commands = format!(
-        "{}\n\n{}",
+        "{}\n\n{}\n\n{}",
         check::USAGE.trim_end_matches('\n'),
-        convert::USAGE.trim_end_matches('\n')
+        convert::USAGE.trim_end_matches('\n'),
+        geometry::USAGE.trim_end_matches('\n')
     );
     USAGE_REST.replace("{CHECK}", &commands)
 }
@@ -112,6 +114,19 @@ fn main() -> ExitCode {
         }
         ["convert", rest @ ..] => {
             return match convert::run(rest) {
+                Ok(code) => code,
+                Err(Failure::Usage) => {
+                    eprint!("invalid arguments\n\n{}", usage());
+                    ExitCode::from(3)
+                }
+                Err(Failure::Message(m)) => {
+                    eprintln!("error: {m}");
+                    ExitCode::from(2)
+                }
+            };
+        }
+        ["geometry", rest @ ..] => {
+            return match geometry::run(rest) {
                 Ok(code) => code,
                 Err(Failure::Usage) => {
                     eprint!("invalid arguments\n\n{}", usage());

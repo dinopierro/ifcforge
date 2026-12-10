@@ -1,4 +1,10 @@
-First release of the ifcforge reading and validation tools: a console application for macOS, Windows and Linux and a web application (WebAssembly), sharing one engine and producing the same report.
+Patch release of the ifcforge reading and validation tools: a console application for macOS, Windows and Linux and a web application (WebAssembly), sharing one engine and producing the same report.
+
+## Fixed in 0.1.1
+
+- Web application on iPhone and iPad: tapping the file area now opens the file picker, and `.ifc`, `.ifcXML`, `.ifcZIP` and `.exp` files can be selected (iOS greyed out the extensions it does not know). Touch screens show "Tap to choose a file".
+- Release packages: the GitHub Pages artifact (`artifact.tar`) is no longer attached to the release or listed in `SHA256SUMS.txt`.
+- Continuous integration: the console checks run again on macOS (`macos-latest`) and Windows (the sample lists keep LF line endings).
 
 ## What they do
 

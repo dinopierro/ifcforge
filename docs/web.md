@@ -8,7 +8,7 @@ The web application reads and validates IFC files (STEP `.ifc`, `.ifcXML`, `.ifc
 - **On your computer**: download `ifcforge-<version>-web.zip` from the [latest release](https://github.com/dinopierro/ifcforge/releases/latest), extract it, and serve the folder over HTTP (browsers do not run WebAssembly workers from `file://` pages). For example, with Python:
 
   ```bash
-  cd ifcforge-0.1.0-web
+  cd ifcforge-0.1.1-web
   python3 -m http.server 8000
   ```
 

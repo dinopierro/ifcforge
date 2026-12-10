@@ -19,7 +19,7 @@ Two numbers are independent of the product version:
 
 ## Publishing a release
 
-1. Raise `version` in the root `Cargo.toml` (and run `cargo build` so that `Cargo.lock` follows).
+1. Raise `version` in the root `Cargo.toml`, with the `version` of the internal crates in `[workspace.dependencies]`, and run `cargo build` so that `Cargo.lock` follows. Update the version in the file names of the examples in `docs/console.md` and `docs/web.md`.
 2. Rewrite [release-notes.md](release-notes.md) for the new version: it becomes the text of the GitHub release.
 3. Commit, push to `main` and wait for CI to pass on every job.
 4. Tag the commit and push the tag:

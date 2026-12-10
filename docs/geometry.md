@@ -34,16 +34,22 @@ The engine reads the body of each product. It prefers the representation with id
 |---|---|
 | Swept solids | `IfcExtrudedAreaSolid` (also tapered), `IfcRevolvedAreaSolid` (also tapered), `IfcSurfaceCurveSweptAreaSolid`, `IfcFixedReferenceSweptAreaSolid`, `IfcDirectrixCurveSweptAreaSolid`, `IfcDirectrixDerivedReferenceSweptAreaSolid`, `IfcSweptDiskSolid`, `IfcSweptDiskSolidPolygonal` (corners rounded with the fillet radius) |
 | Sections | `IfcSectionedSolidHorizontal` and `IfcSectionedSurface` (sections interpolated along the directrix), `IfcSectionedSpine` (sections joined by straight lofts) |
-| Boundary representations | `IfcFacetedBrep` (also with voids), `IfcAdvancedBrep` (also with voids): planes, cylinders, cones, spheres, tori, B-spline surfaces (also rational), surfaces of extrusion and revolution, trimmed surfaces |
-| Tessellations | `IfcTriangulatedFaceSet`, `IfcTriangulatedIrregularNetwork`, `IfcPolygonalFaceSet` (with voids) |
-| Surface models | `IfcShellBasedSurfaceModel`, `IfcFaceBasedSurfaceModel`, `IfcConnectedFaceSet`, `IfcFace` |
-| Constructive solid geometry | `IfcBooleanResult` and `IfcBooleanClippingResult` (union, difference, intersection), `IfcHalfSpaceSolid` (also boxed), `IfcPolygonalBoundedHalfSpace`, `IfcCsgSolid`, `IfcBlock`, `IfcRectangularPyramid`, `IfcRightCircularCylinder`, `IfcRightCircularCone`, `IfcSphere` |
-| Profiles | arbitrary closed (with voids), open and centre line profiles, `IfcOpenCrossProfileDef`, derived (also mirrored), composite, rectangle (hollow, rounded), circle (hollow), ellipse, trapezium, I (also asymmetric), L, T, U, C, Z, with fillets and their IFC2x3 names |
-| Curves | lines, polylines, indexed poly curves (with arcs), circles, ellipses, trimmed curves (by parameter or point), composite curves, B-spline curves (also rational), offset curves (2D and 3D) |
+| Boundary representations | `IfcFacetedBrep` (also with voids), `IfcAdvancedBrep` (also with voids): planes, cylinders, cones, spheres, tori, B-spline surfaces (also rational), surfaces of extrusion and revolution, trimmed surfaces; edges on any curve, on surface curves (`IfcSurfaceCurve`, `IfcIntersectionCurve`, `IfcSeamCurve`), on curves in the parameter space of a surface (`IfcPcurve`, `IfcCompositeCurveOnSurface`), and subedges; vertices on curves and surfaces (`IfcPointOnCurve`, `IfcPointOnSurface`) |
+| Tessellations | `IfcTriangulatedFaceSet`, `IfcTriangulatedIrregularNetwork`, `IfcPolygonalFaceSet` (with voids); colours by face (`IfcIndexedColourMap`) |
+| Surfaces | `IfcShellBasedSurfaceModel`, `IfcFaceBasedSurfaceModel`, `IfcConnectedFaceSet`, `IfcFace`, and surfaces as items: `IfcRectangularTrimmedSurface`, `IfcCurveBoundedPlane`, `IfcCurveBoundedSurface` (also with an implicit outer boundary), and every bounded surface above |
+| Constructive solid geometry | `IfcBooleanResult` and `IfcBooleanClippingResult` (union, difference, intersection), `IfcHalfSpaceSolid` (also boxed; bounded by a plane, a cylinder, a sphere or a torus), `IfcPolygonalBoundedHalfSpace`, `IfcCsgSolid`, `IfcBlock`, `IfcRectangularPyramid`, `IfcRightCircularCylinder`, `IfcRightCircularCone`, `IfcSphere` |
+| Profiles | arbitrary closed (with voids), open and centre line profiles, `IfcOpenCrossProfileDef`, derived (also mirrored), composite, rectangle (hollow, rounded), circle (hollow), ellipse, trapezium, I (also asymmetric), L, T, U, C, Z, with fillets and their IFC2x3 names, and the IFC2x3 crane rails (types A and F, as drawn in the standard) |
+| Curves | lines, polylines, indexed poly curves (with arcs), circles, ellipses, trimmed curves (by parameter or point), composite curves, B-spline curves (also rational) and IFC2x3 Bézier curves (pieces sharing their ends), offset curves (2D and 3D) |
 | Alignments (IFC4.3) | `IfcCompositeCurve` of `IfcCurveSegment` on `IfcLine`, `IfcCircle`, `IfcClothoid`, `IfcSecondOrderPolynomialSpiral`, `IfcThirdOrderPolynomialSpiral`, `IfcSeventhOrderPolynomialSpiral`, `IfcSineSpiral`, `IfcCosineSpiral` and `IfcPolynomialCurve` (the curves behind lines, arcs, clothoids, cubic, Bloss, Helmert and Viennese bends, sine and cosine curves, and parabolic arcs); `IfcGradientCurve` (elevation by horizontal distance); `IfcSegmentedReferenceCurve` (cant); `IfcOffsetCurveByDistances`; `IfcLinearPlacement` and `IfcPointByDistanceExpression` |
 | Placements | `IfcLocalPlacement` (chains of any depth), `IfcGridPlacement`, `IfcLinearPlacement`, every `IfcAxis2Placement` and `IfcCartesianTransformationOperator` (also non-uniform) |
 
 Openings (`IfcRelVoidsElement`) are cut from their element with exact Boolean operations. Each cutter is first moved into the element's own coordinates.
+
+A Boolean operand that is a surface (a surface model, a surface, or a face set declared open with `Closed` false) encloses no volume. A surface less a solid, or a surface within one, is clipped and stays open: no faces of the solid are added. A solid is left as it is by a surface, which has no inside to remove.
+
+Curved surfaces are tessellated within the chord tolerance (`tolerance` option, 1 mm by default). For B-spline surfaces the error is measured on the surface itself, and steps are added until it falls within the tolerance (at most 65,536 cells a face).
+
+Not meshed, because they hold no surface or volume: curves and curve sets, points, text and annotations, light sources, and the fill styles of annotations. Textures (`IfcIndexedTriangleTextureMap`, `IfcTextureMap`) are not read; their faces take the item's colour.
 
 Colours come, in this order, from:
 
@@ -147,6 +153,8 @@ The tests (`crates/ifcforge-geometry/tests`) cover the following:
 - a sectioned spine, a sectioned surface and a filleted polygonal swept disk have their exact volume or area;
 - colours follow the order above (`tests/data/material-colours.ifc`);
 - Boolean union, difference and intersection have exact volumes;
+- surfaces bounded by curves in their parameter space, by 2D curves (with a hole) and by an implicit outer boundary, a band bounded by surface curves, a face with a subedge and corners on a curve and on a surface, half spaces bounded by a cylinder and a sphere, an open surface less a block, and a cube coloured by face have their exact area or volume within the tolerance (`tests/data/coverage.ifc`); so do the IFC2x3 crane rails and a Bézier curve of two pieces (`tests/data/coverage-2x3.ifc`);
+- every concrete geometric entity of IFC2X3, IFC4 and IFC4X3 is either meshed, read as part of another (loops, edges, vertices, point lists), or has no surface to mesh;
 - cases found by the comparison below have their exact volume or area (`tests/data/regressions.ifc`): an elliptic sector whose straight side runs against its line, a bar on a composite curve whose segments repeat their joints, a twisted prism with B-spline sides whose surfaces face inwards, a door cut by two touching blocks, and a wall part cut by the opening of its wall.
 
 On an Apple silicon laptop, each buildingSMART sample (up to 2.3 MB) is meshed and written as GLB in under 0.4 s, with a peak of about 27 MB at `--memory 64`. All 35 samples together (1084 products, 164,000 triangles) take 0.32 s.

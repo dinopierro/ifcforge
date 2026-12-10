@@ -427,6 +427,23 @@ impl Engine<'_> {
     /// A surface from its instance.
     pub fn surface(&self, inst: &Inst) -> Result<Surface, GeomError> {
         let r = &self.r;
+        // A bounded surface as the surface of a face, whose own bounds
+        // trim it: its basis.
+        let is_bounded = |i: &Inst| {
+            r.is(i, "IfcRectangularTrimmedSurface")
+                || r.is(i, "IfcCurveBoundedPlane")
+                || r.is(i, "IfcCurveBoundedSurface")
+        };
+        if is_bounded(inst) {
+            let mut basis = r.need_inst(inst, "BasisSurface")?;
+            for _ in 0..64 {
+                if !is_bounded(&basis) {
+                    return self.surface(&basis);
+                }
+                basis = r.need_inst(&basis, "BasisSurface")?;
+            }
+            return Err(GeomError::at(inst.id, "surfaces are nested too deeply"));
+        }
         let k = self.units.length;
         let place = || self.opt_placement(inst, "Position");
         if r.is(inst, "IfcPlane") {
@@ -484,6 +501,51 @@ impl Engine<'_> {
             inst.id,
             format!("{} is not a supported surface", r.name_of(inst)),
         ))
+    }
+
+    /// Internal (u, v) for parameters given in the file: lengths and
+    /// angles in the file's units, B-spline knots as they are.
+    pub(crate) fn surface_param(&self, s: &Surface, u: f64, v: f64) -> Vec2 {
+        let (len, ang) = (self.units.length, self.units.angle);
+        match s {
+            Surface::Plane(_) => v2(u * len, v * len),
+            Surface::Cylinder { .. } | Surface::Cone { .. } => v2(u * ang, v * len),
+            Surface::Sphere { .. } | Surface::Torus { .. } => v2(u * ang, v * ang),
+            Surface::BSpline(_) => v2(u, v),
+            Surface::Extrusion { curve, dir } => v2(
+                curve.from_file_param(u, ang),
+                v * len / dir.length().max(1e-300),
+            ),
+            Surface::Revolution { curve, .. } => v2(curve.from_file_param(u, ang), v * ang),
+        }
+    }
+
+    /// A curve in the parameter space of a surface (`IfcPcurve`), lifted
+    /// onto it: each step between the reference curve's points is halved
+    /// until the surface strays less than the chord tolerance from it.
+    pub(crate) fn pcurve(&self, inst: &Inst, depth: u32) -> Result<Curve, GeomError> {
+        let r = &self.r;
+        let s = self.surface(&*r.need_inst(inst, "BasisSurface")?)?;
+        let c = self.curve_depth(&*r.need_inst(inst, "ReferenceCurve")?, depth + 1)?;
+        let tol = self.tol();
+        let k = self.units.length;
+        let uv: Vec<Vec2> = c
+            .points(&tol)
+            .iter()
+            .map(|p| self.surface_param(&s, p.x / k, p.y / k))
+            .collect();
+        if uv.len() < 2 {
+            return Err(GeomError::at(inst.id, "the reference curve has no extent"));
+        }
+        let mut out = Vec::new();
+        for w in uv.windows(2) {
+            lift(&s, w[0], w[1], tol.chord.max(1e-9), 0, &mut out);
+        }
+        out.push(s.eval(uv[uv.len() - 1].x, uv[uv.len() - 1].y));
+        if out.iter().any(|p| !p.is_finite()) {
+            return Err(GeomError::at(inst.id, "the curve leaves its surface"));
+        }
+        Ok(Curve::Polyline(out))
     }
 
     /// The curve of a profile used by a swept surface, placed.
@@ -652,9 +714,49 @@ impl Engine<'_> {
                 } else {
                     1
                 };
-                (
+                let (nu, nv) = (
                     (spans(&b.u_knots) * f(b.u_degree)).max(extra),
                     (spans(&b.v_knots) * f(b.v_degree)).max(extra),
+                );
+                // Measured on the surface: where a step strays more than
+                // the chord tolerance from its chord, steps are added (the
+                // error falls with the square of the step).
+                if tol.chord <= 0.0 || nu * nv > 40_000 {
+                    return (nu, nv);
+                }
+                let at = |i: usize, n: usize, a: f64, b: f64| a + (b - a) * i as f64 / n as f64;
+                let (mut du_err, mut dv_err): (f64, f64) = (0.0, 0.0);
+                for i in 0..=nu {
+                    for j in 0..=nv {
+                        let (u, v) = (at(i, nu, lo.x, hi.x), at(j, nv, lo.y, hi.y));
+                        let p = s.eval(u, v);
+                        if i < nu {
+                            let (u1, um) =
+                                (at(i + 1, nu, lo.x, hi.x), at(2 * i + 1, 2 * nu, lo.x, hi.x));
+                            let q = s.eval(u1, v);
+                            du_err = du_err.max((s.eval(um, v) - (p + q) * 0.5).length());
+                        }
+                        if j < nv {
+                            let (v1, vm) =
+                                (at(j + 1, nv, lo.y, hi.y), at(2 * j + 1, 2 * nv, lo.y, hi.y));
+                            let q = s.eval(u, v1);
+                            dv_err = dv_err.max((s.eval(u, vm) - (p + q) * 0.5).length());
+                        }
+                    }
+                }
+                let more = |e: f64| {
+                    if e > tol.chord && e.is_finite() {
+                        (e / tol.chord).sqrt().ceil() as usize
+                    } else {
+                        1
+                    }
+                };
+                let (mu, mv) = ((nu * more(du_err)).min(512), (nv * more(dv_err)).min(512));
+                // At most 2¹⁶ cells a face, in the same proportions.
+                let k = ((mu * mv) as f64 / 65_536.0).sqrt().max(1.0);
+                (
+                    ((mu as f64 / k) as usize).max(nu.min(mu)),
+                    ((mv as f64 / k) as usize).max(nv.min(mv)),
                 )
             }
         }
@@ -666,56 +768,111 @@ impl Engine<'_> {
         if r.is(inst, "IfcRectangularTrimmedSurface") {
             let s = self.surface(&*r.need_inst(inst, "BasisSurface")?)?;
             let k = |n: &str| r.need_f64(inst, n);
-            let (mut u1, mut u2, mut v1, mut v2) = (k("U1")?, k("U2")?, k("V1")?, k("V2")?);
-            let ang = self.units.angle;
-            let len = self.units.length;
-            match s {
-                Surface::Plane(_) | Surface::Extrusion { .. } => {
-                    u1 *= len;
-                    u2 *= len;
-                    v1 *= len;
-                    v2 *= len;
-                }
-                Surface::Cylinder { .. } | Surface::Cone { .. } => {
-                    u1 *= ang;
-                    u2 *= ang;
-                    v1 *= len;
-                    v2 *= len;
-                }
-                Surface::Sphere { .. } | Surface::Torus { .. } => {
-                    u1 *= ang;
-                    u2 *= ang;
-                    v1 *= ang;
-                    v2 *= ang;
-                }
-                _ => {}
-            }
-            return Ok(self.surface_box(&s, v2_(u1, v1), v2_(u2, v2)));
+            let lo = self.surface_param(&s, k("U1")?, k("V1")?);
+            let hi = self.surface_param(&s, k("U2")?, k("V2")?);
+            return Ok(self.surface_box(&s, lo, hi));
+        }
+        if r.is(inst, "IfcCurveBoundedPlane") {
+            return self.curve_bounded_plane(inst);
+        }
+        if r.is(inst, "IfcCurveBoundedSurface") {
+            return self.curve_bounded_surface(inst);
         }
         let s = self.surface(inst)?;
-        let (lo, hi) = match &s {
-            Surface::BSpline(b) => {
-                let ((u0, u1), (v0, v1)) = b.range();
-                (v2(u0, v0), v2(u1, v1))
-            }
-            Surface::Extrusion { curve, .. } => {
-                let (a, b) = curve.range();
-                (v2(a, 0.0), v2(b, 1.0))
-            }
-            Surface::Revolution { curve, .. } => {
-                let (a, b) = curve.range();
-                (v2(a, 0.0), v2(b, TAU))
-            }
-            Surface::Sphere { .. } => (v2(0.0, -PI / 2.0), v2(TAU, PI / 2.0)),
-            Surface::Torus { .. } => (v2(0.0, 0.0), v2(TAU, TAU)),
-            _ => {
-                return Err(GeomError::at(
-                    inst.id,
-                    "an unbounded surface cannot be meshed",
-                ));
-            }
+        let Some((lo, hi)) = natural_box(&s) else {
+            return Err(GeomError::at(
+                inst.id,
+                "an unbounded surface cannot be meshed",
+            ));
         };
         Ok(self.surface_box(&s, lo, hi))
+    }
+
+    /// A plane bounded by curves in its own coordinates (or in 3D, when
+    /// they leave its plane).
+    fn curve_bounded_plane(&self, inst: &Inst) -> Result<Mesh, GeomError> {
+        let r = &self.r;
+        let Surface::Plane(place) = self.surface(&*r.need_inst(inst, "BasisSurface")?)? else {
+            return Err(GeomError::at(inst.id, "the basis surface is not a plane"));
+        };
+        let tol = self.tol();
+        let ring = |c: &Inst| -> Result<Vec<Vec3>, GeomError> {
+            let mut pts = self.curve(c)?.points(&tol);
+            if pts.iter().all(|p| p.z.abs() < 1e-9) {
+                pts.iter_mut().for_each(|p| *p = place.point(*p));
+            }
+            while pts.len() > 1 && (pts[0] - pts[pts.len() - 1]).length() < 1e-9 {
+                pts.pop();
+            }
+            Ok(pts)
+        };
+        let outer = ring(&*r.need_inst(inst, "OuterBoundary")?)?;
+        let mut holes = Vec::new();
+        for c in r.insts(inst, "InnerBoundaries")? {
+            holes.push(ring(&c)?);
+        }
+        let mut m = Mesh::default();
+        if outer.len() >= 3 {
+            m.add_polygon(&outer, &holes);
+        }
+        Ok(m)
+    }
+
+    /// A surface bounded by curves on it (`IfcBoundaryCurve`); with an
+    /// implicit outer boundary, they are holes in its natural extent.
+    fn curve_bounded_surface(&self, inst: &Inst) -> Result<Mesh, GeomError> {
+        let r = &self.r;
+        let surface = self.surface(&*r.need_inst(inst, "BasisSurface")?)?;
+        let implicit = crate::access::boolean(r.attr(inst, "ImplicitOuter")) == Some(true);
+        let tol = self.tol();
+        let mut loops = Vec::new();
+        for c in r.insts(inst, "Boundaries")? {
+            let mut pts = self.curve(&c)?.points(&tol);
+            while pts.len() > 1 && (pts[0] - pts[pts.len() - 1]).length() < 1e-9 {
+                pts.pop();
+            }
+            if pts.len() >= 2 {
+                loops.push((!implicit && r.is(&c, "IfcOuterBoundaryCurve"), pts));
+            }
+        }
+        let mut m = Mesh::default();
+        if implicit {
+            let Some((lo, hi)) = natural_box(&surface) else {
+                return Err(GeomError::at(
+                    inst.id,
+                    "an unbounded surface has no implicit outer boundary",
+                ));
+            };
+            let outer = vec![lo, v2(hi.x, lo.y), hi, v2(lo.x, hi.y)];
+            let periods = surface.periods();
+            let holes: Vec<Vec<Vec2>> = loops
+                .iter()
+                .map(|(_, pts)| {
+                    let mut uv: Vec<Vec2> = pts.iter().map(|p| surface.invert(*p)).collect();
+                    unwrap(&mut uv, periods);
+                    // Into the box, where periodic.
+                    if let (Some(t), Some(f)) = (periods.0, uv.first().copied()) {
+                        let k = ((f.x - lo.x) / t).floor();
+                        uv.iter_mut().for_each(|p| p.x -= k * t);
+                    }
+                    if let (Some(t), Some(f)) = (periods.1, uv.first().copied()) {
+                        let k = ((f.y - lo.y) / t).floor();
+                        uv.iter_mut().for_each(|p| p.y -= k * t);
+                    }
+                    uv
+                })
+                .collect();
+            mesh_uv(
+                &surface,
+                &outer,
+                &holes,
+                self.steps(&surface, lo, hi),
+                &mut m,
+            );
+        } else {
+            self.face_on_surface(&surface, loops, &mut m);
+        }
+        Ok(m)
     }
 
     fn surface_box(&self, s: &Surface, lo: Vec2, hi: Vec2) -> Mesh {
@@ -755,6 +912,18 @@ impl Engine<'_> {
             return Ok(());
         }
         let surface = self.surface(&surface_inst)?;
+        self.face_on_surface(&surface, loops3, m);
+        Ok(())
+    }
+
+    /// A face of `surface` bounded by loops (`true`: an outer bound), in
+    /// the orientation of its outer bound.
+    pub(crate) fn face_on_surface(
+        &self,
+        surface: &Surface,
+        loops3: Vec<(bool, Vec<Vec3>)>,
+        m: &mut Mesh,
+    ) {
         if let Surface::Plane(_) = surface {
             // Planar: the loops themselves, in the face's orientation.
             let mut outer = None;
@@ -777,7 +946,7 @@ impl Engine<'_> {
                 holes.remove(k)
             });
             m.add_polygon(&outer, &holes);
-            return Ok(());
+            return;
         }
         // Map to parameter space.
         let periods = surface.periods();
@@ -834,7 +1003,7 @@ impl Engine<'_> {
             // through the parameter box.
             for mut l in open {
                 if let (Some(f), Some(e)) = (l.first().copied(), l.last().copied()) {
-                    let pole = if surface_is_sphere(&surface) {
+                    let pole = if surface_is_sphere(surface) {
                         if f.y + e.y > 0.0 { PI / 2.0 } else { -PI / 2.0 }
                     } else {
                         f.y
@@ -846,7 +1015,7 @@ impl Engine<'_> {
             }
         }
         if closed.is_empty() {
-            return Ok(());
+            return;
         }
         let k = closed.iter().position(|(o, _)| *o).unwrap_or_else(|| {
             (0..closed.len())
@@ -867,10 +1036,10 @@ impl Engine<'_> {
         }
         let mut fm = Mesh::default();
         mesh_uv(
-            &surface,
+            surface,
             &outer,
             &holes,
-            self.steps(&surface, lo, hi),
+            self.steps(surface, lo, hi),
             &mut fm,
         );
         // Triangles follow su × sv. The face faces the side its oriented
@@ -880,7 +1049,53 @@ impl Engine<'_> {
             fm.flip();
         }
         m.append(&fm);
-        Ok(())
+    }
+}
+
+/// The natural parameter box of a bounded surface.
+fn natural_box(s: &Surface) -> Option<(Vec2, Vec2)> {
+    Some(match s {
+        Surface::BSpline(b) => {
+            let ((u0, u1), (v0, v1)) = b.range();
+            (v2(u0, v0), v2(u1, v1))
+        }
+        Surface::Extrusion { curve, .. } => {
+            let (a, b) = curve.range();
+            (v2(a, 0.0), v2(b, 1.0))
+        }
+        Surface::Revolution { curve, .. } => {
+            let (a, b) = curve.range();
+            (v2(a, 0.0), v2(b, TAU))
+        }
+        Surface::Sphere { .. } => (v2(0.0, -PI / 2.0), v2(TAU, PI / 2.0)),
+        Surface::Torus { .. } => (v2(0.0, 0.0), v2(TAU, TAU)),
+        _ => return None,
+    })
+}
+
+/// Points of the surface from `a` towards `b` (without `b`): halves the
+/// step where the surface strays from the chord (checked at a quarter, a
+/// half and three quarters), at most 2¹⁰ times.
+fn lift(s: &Surface, a: Vec2, b: Vec2, chord: f64, depth: u32, out: &mut Vec<Vec3>) {
+    let (pa, pb) = (s.eval(a.x, a.y), s.eval(b.x, b.y));
+    let off = |t: f64| {
+        let q = a + (b - a) * t;
+        let p = s.eval(q.x, q.y);
+        let d = pb - pa;
+        let l2 = d.length_squared();
+        let f = if l2 > 0.0 {
+            ((p - pa).dot(d) / l2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        (p - (pa + d * f)).length()
+    };
+    if depth < 10 && (off(0.5) > chord || off(0.25) > chord || off(0.75) > chord) {
+        let m = (a + b) * 0.5;
+        lift(s, a, m, chord, depth + 1, out);
+        lift(s, m, b, chord, depth + 1, out);
+    } else {
+        out.push(pa);
     }
 }
 
@@ -890,10 +1105,6 @@ fn surface_is_sphere(s: &Surface) -> bool {
 
 fn area(p: &[Vec2]) -> f64 {
     crate::profile::signed_area(p)
-}
-
-fn v2_(x: f64, y: f64) -> Vec2 {
-    v2(x, y)
 }
 
 #[cfg(test)]

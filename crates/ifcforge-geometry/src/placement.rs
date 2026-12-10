@@ -29,6 +29,20 @@ impl Engine<'_> {
         if r.is(inst, "IfcPointByDistanceExpression") {
             return Ok(self.distance_expression(inst)?.t);
         }
+        if r.is(inst, "IfcPointOnCurve") {
+            let c = self.curve(&*r.need_inst(inst, "BasisCurve")?)?;
+            let t = c.from_file_param(r.need_f64(inst, "PointParameter")?, self.units.angle);
+            return Ok(c.eval(t));
+        }
+        if r.is(inst, "IfcPointOnSurface") {
+            let s = self.surface(&*r.need_inst(inst, "BasisSurface")?)?;
+            let q = self.surface_param(
+                &s,
+                r.need_f64(inst, "PointParameterU")?,
+                r.need_f64(inst, "PointParameterV")?,
+            );
+            return Ok(s.eval(q.x, q.y));
+        }
         Err(GeomError::at(
             inst.id,
             format!("{} is not a supported point", r.name_of(inst)),

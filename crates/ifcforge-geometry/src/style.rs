@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Dino Pierro and ifcforge contributors
 
-//! Surface colours of representation items (`IfcStyledItem`) and of
-//! materials (`IfcMaterialDefinitionRepresentation`).
+//! Surface colours of representation items (`IfcStyledItem`), of the faces
+//! of tessellated items (`IfcIndexedColourMap`) and of materials
+//! (`IfcMaterialDefinitionRepresentation`).
 
 use std::collections::HashMap;
 
@@ -172,6 +173,62 @@ impl Engine<'_> {
     }
 
     /// The surface colour of a styled item.
+    /// The colour of each face of a tessellated face set
+    /// (`IfcIndexedColourMap`): `None` for faces it leaves out.
+    pub(crate) fn face_colors(&self, set: u64) -> Option<Vec<Option<Color>>> {
+        if self.colour_maps.borrow().is_none() {
+            let mut map = HashMap::new();
+            for id in self
+                .r
+                .model
+                .instances_of("IfcIndexedColourMap", true)
+                .unwrap_or_default()
+            {
+                let Ok(m) = self.r.inst(id) else { continue };
+                if let Some(to) = reference(self.r.attr(&m, "MappedTo")) {
+                    map.entry(to).or_insert(id);
+                }
+            }
+            *self.colour_maps.borrow_mut() = Some(map);
+        }
+        let id = self.colour_maps.borrow().as_ref()?.get(&set).copied()?;
+        let r = &self.r;
+        let m = r.inst(id).ok()?;
+        // IFC4: Opacity; earlier drafts: Transparency.
+        let alpha = number(r.attr(&m, "Opacity"))
+            .map(|o| o.clamp(0.0, 1.0) as f32)
+            .or_else(|| number(r.attr(&m, "Transparency")).map(|t| 1.0 - t.clamp(0.0, 1.0) as f32))
+            .unwrap_or(1.0);
+        let palette: Vec<Color> = r
+            .attr_inst(&m, "Colours")
+            .ok()
+            .flatten()
+            .map(|c| {
+                list(r.attr(&c, "ColourList"))
+                    .iter()
+                    .map(|rgb| {
+                        let v = list(rgb);
+                        let ch = |i: usize| {
+                            v.get(i).and_then(number).unwrap_or(0.0).clamp(0.0, 1.0) as f32
+                        };
+                        Color {
+                            r: ch(0),
+                            g: ch(1),
+                            b: ch(2),
+                            a: alpha,
+                        }
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        Some(
+            list(r.attr(&m, "ColourIndex"))
+                .iter()
+                .map(|i| number(i).and_then(|i| palette.get((i as usize).wrapping_sub(1)).copied()))
+                .collect(),
+        )
+    }
+
     pub(crate) fn styled_item_color(&self, si: &Inst) -> Option<Color> {
         let r = &self.r;
         let mut todo: Vec<u64> = list(r.attr(si, "Styles"))

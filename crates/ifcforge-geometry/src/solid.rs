@@ -287,6 +287,11 @@ impl Engine<'_> {
             }
             return Ok(out);
         }
+        if r.is(inst, "IfcTessellatedFaceSet")
+            && let Some(faces) = self.face_colors(inst.id)
+        {
+            return self.coloured_face_set(inst, &faces, color);
+        }
         let mesh = self.solid_depth(inst, depth)?;
         Ok(if mesh.is_empty() {
             vec![]
@@ -800,6 +805,28 @@ impl Engine<'_> {
                     return Ok(pts);
                 }
             }
+        } else if r.is(edge, "IfcSubedge") {
+            // The part of its parent edge between its own vertices (the
+            // first parent that is not itself a subedge).
+            let mut parent = r.need_inst(edge, "ParentEdge")?;
+            for _ in 0..64 {
+                if !r.is(&parent, "IfcSubedge") {
+                    break;
+                }
+                parent = r.need_inst(&parent, "ParentEdge")?;
+            }
+            if r.is(&parent, "IfcSubedge") {
+                return Err(GeomError::at(edge.id, "subedges are nested too deeply"));
+            }
+            let line = crate::curve::Curve::Polyline(self.edge_points(&parent)?);
+            let (a, b) = (line.parameter_of(s), line.parameter_of(e));
+            let mut pts = line.points_between(a, b, &self.tol());
+            if pts.len() >= 2 {
+                pts[0] = s;
+                let last = pts.len() - 1;
+                pts[last] = e;
+                return Ok(pts);
+            }
         }
         Ok(vec![s, e])
     }
@@ -872,6 +899,59 @@ impl Engine<'_> {
         Ok(coords)
     }
 
+    /// A face set whose faces have their own colours: a piece per colour
+    /// (faces without one take the item's).
+    fn coloured_face_set(
+        &self,
+        inst: &Inst,
+        faces: &[Option<Color>],
+        item: Option<Color>,
+    ) -> Result<Vec<Piece>, GeomError> {
+        let r = &self.r;
+        let mut groups: Vec<(Option<Color>, Mesh)> = Vec::new();
+        let mut group = |c: Option<Color>| -> usize {
+            groups.iter().position(|(g, _)| *g == c).unwrap_or_else(|| {
+                groups.push((c, Mesh::default()));
+                groups.len() - 1
+            })
+        };
+        let mut at = Vec::new();
+        if r.is(inst, "IfcPolygonalFaceSet") {
+            let all = self.polygonal_face_set_faces(inst)?;
+            for (i, (outer, holes)) in all.iter().enumerate() {
+                let g = group(faces.get(i).copied().flatten().or(item));
+                at.push((g, outer.clone(), holes.clone()));
+            }
+            for (g, outer, holes) in at {
+                groups[g].1.add_polygon(&outer, &holes);
+            }
+        } else {
+            let all = self.triangulated_face_set(inst)?;
+            let mut idx = Vec::new();
+            for (i, t) in all.triangles.iter().enumerate() {
+                idx.push((group(faces.get(i).copied().flatten().or(item)), *t));
+            }
+            for (_, m) in &mut groups {
+                m.positions = all.positions.clone();
+            }
+            for (g, t) in idx {
+                groups[g].1.triangles.push(t);
+            }
+            for (_, m) in &mut groups {
+                m.compact();
+            }
+        }
+        Ok(groups
+            .into_iter()
+            .filter(|(_, m)| !m.is_empty())
+            .map(|(color, mesh)| Piece {
+                mesh,
+                color,
+                item: inst.id,
+            })
+            .collect())
+    }
+
     fn triangulated_face_set(&self, inst: &Inst) -> Result<Mesh, GeomError> {
         let r = &self.r;
         let positions = self.face_set_points(inst)?;
@@ -898,7 +978,12 @@ impl Engine<'_> {
         Ok(m)
     }
 
-    fn polygonal_face_set(&self, inst: &Inst) -> Result<Mesh, GeomError> {
+    /// The faces of a polygonal face set: outer bound and holes.
+    #[allow(clippy::type_complexity)]
+    fn polygonal_face_set_faces(
+        &self,
+        inst: &Inst,
+    ) -> Result<Vec<(Vec<Vec3>, Vec<Vec<Vec3>>)>, GeomError> {
         let r = &self.r;
         let positions = self.face_set_points(inst)?;
         let pick = |v: &ifcforge_model::Value| -> Result<Vec<Vec3>, GeomError> {
@@ -915,7 +1000,7 @@ impl Engine<'_> {
                 })
                 .collect()
         };
-        let mut m = Mesh::default();
+        let mut out = Vec::new();
         for f in r.insts(inst, "Faces")? {
             let outer = pick(r.attr(&f, "CoordIndex"))?;
             let mut holes = Vec::new();
@@ -924,6 +1009,14 @@ impl Engine<'_> {
                     holes.push(pick(h)?);
                 }
             }
+            out.push((outer, holes));
+        }
+        Ok(out)
+    }
+
+    fn polygonal_face_set(&self, inst: &Inst) -> Result<Mesh, GeomError> {
+        let mut m = Mesh::default();
+        for (outer, holes) in self.polygonal_face_set_faces(inst)? {
             m.add_polygon(&outer, &holes);
         }
         Ok(m)

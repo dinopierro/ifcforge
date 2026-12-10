@@ -410,6 +410,42 @@ impl Engine<'_> {
             ];
             return Ok(Profile::region(rounded(&v, &tol), vec![]));
         }
+        if r.is(inst, "IfcCraneRailAShapeProfileDef") || r.is(inst, "IfcCraneRailFShapeProfileDef")
+        {
+            // IFC2x3 crane rails (DIN 536 types A and F), as drawn in the
+            // standard: a head whose sides fall HeadDepth3 from the top,
+            // then narrow to the web at HeadDepth2; a base whose edges
+            // rise BaseDepth1 (type A: to BaseDepth3 at BaseWidth4), then
+            // widen from the web at BaseDepth2. Radius rounds the head.
+            let a = r.is(inst, "IfcCraneRailAShapeProfileDef");
+            let h = self.len(inst, "OverallHeight")?;
+            let head = self.len(inst, "HeadWidth")?;
+            let (h2, h3) = (self.len(inst, "HeadDepth2")?, self.len(inst, "HeadDepth3")?);
+            let web = self.len(inst, "WebThickness")?;
+            let (s1, s2) = (self.len(inst, "BaseDepth1")?, self.len(inst, "BaseDepth2")?);
+            let rad = self.opt_len(inst, "Radius");
+            let base = if a {
+                self.len(inst, "BaseWidth2")?
+            } else {
+                head
+            };
+            let y = h / 2.0;
+            let mut right = vec![(v2(base / 2.0, -y), 0.0), (v2(base / 2.0, -y + s1), 0.0)];
+            if a {
+                let b4 = self.len(inst, "BaseWidth4")?;
+                let s3 = self.len(inst, "BaseDepth3")?;
+                right.push((v2(b4 / 2.0, -y + s3), 0.0));
+            }
+            right.extend([
+                (v2(web / 2.0, -y + s2), 0.0),
+                (v2(web / 2.0, y - h2), 0.0),
+                (v2(head / 2.0, y - h3), 0.0),
+                (v2(head / 2.0, y), rad),
+            ]);
+            let mut v = right.clone();
+            v.extend(right.iter().rev().map(|(p, r)| (v2(-p.x, p.y), *r)));
+            return Ok(Profile::region(rounded(&v, &tol), vec![]));
+        }
         if r.is(inst, "IfcTShapeProfileDef") {
             let d = self.len(inst, "Depth")?;
             let w = self.len(inst, "FlangeWidth")?;

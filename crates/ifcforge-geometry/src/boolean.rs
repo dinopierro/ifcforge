@@ -336,6 +336,40 @@ fn boolean_disjoint(a: &Mesh, b: &Mesh, op: BoolOp) -> Mesh {
 
 /// `a op b` for closed meshes facing outward.
 pub fn boolean(a: &Mesh, b: &Mesh, op: BoolOp) -> Mesh {
+    boolean_with(a, b, op, true, true)
+}
+
+/// `a op b` where either operand may be open (a surface): only what can
+/// be classified is kept. Parts of `a` are classified against `b`, which
+/// must enclose a volume, and the other way round; an open `b` leaves `a`
+/// as it is, an open `a` gives no faces of `b` (a cut surface stays open).
+pub fn boolean_with(a: &Mesh, b: &Mesh, op: BoolOp, a_closed: bool, b_closed: bool) -> Mesh {
+    if a_closed && b_closed {
+        return boolean_closed(a, b, op);
+    }
+    if !b_closed {
+        return boolean_disjoint(a, b, op);
+    }
+    // `a` open, `b` closed: `a` clipped by `b`.
+    let (ba, bb) = (a.bounds(), b.bounds());
+    if a.is_empty() || b.is_empty() || !ba.overlaps(&bb, EPS * 10.0) {
+        return boolean_disjoint(a, b, op);
+    }
+    let tb = Bsp::new(polys_of(b, |_| true).0);
+    let (pa, _) = polys_of(a, |_| true);
+    let mut out = Mesh::default();
+    match op {
+        BoolOp::Difference => mesh_of(tb.classify(pa, false, true).0, &mut out),
+        BoolOp::Intersection => mesh_of(tb.classify(pa, false, true).1, &mut out),
+        BoolOp::Union => {
+            mesh_of(tb.classify(pa, true, false).0, &mut out);
+            out.append(b);
+        }
+    }
+    out
+}
+
+fn boolean_closed(a: &Mesh, b: &Mesh, op: BoolOp) -> Mesh {
     let (ba, bb) = (a.bounds(), b.bounds());
     if a.is_empty() || b.is_empty() || !ba.overlaps(&bb, EPS * 10.0) {
         return boolean_disjoint(a, b, op);
@@ -431,6 +465,9 @@ impl Engine<'_> {
             base = next;
         }
         let mut a = self.solid_depth(&base, depth + 1)?;
+        // Closed unless the item is a surface: Boolean results and cut
+        // solids meet at T-junctions, so their edges cannot tell.
+        let mut a_closed = !self.is_surface_item(&base);
         let nodes = chain
             .iter()
             .rev()
@@ -444,26 +481,61 @@ impl Engine<'_> {
                 _ => return Err(GeomError::at(node.id, "the boolean operator is unknown")),
             };
             let second = r.need_inst(node, "SecondOperand")?;
-            let b = if r.is(&second, "IfcHalfSpaceSolid") {
-                self.half_space(&second, &a.bounds())?
+            let (b, b_closed) = if r.is(&second, "IfcHalfSpaceSolid") {
+                (self.half_space(&second, &a.bounds())?, true)
             } else {
-                self.solid_depth(&second, depth + 1)?
+                let m = self.solid_depth(&second, depth + 1)?;
+                (m, !self.is_surface_item(&second))
             };
-            a = boolean(&a, &b, op);
+            a = boolean_with(&a, &b, op, a_closed, b_closed);
+            // A union with an open operand, or a cut of an open one, stays
+            // open.
+            a_closed = a_closed && (b_closed || op != BoolOp::Union);
         }
         Ok(a)
+    }
+
+    fn piece_is_surface(&self, item: u64) -> bool {
+        self.r.inst(item).is_ok_and(|i| self.is_surface_item(&i))
+    }
+
+    /// Whether an item describes a surface rather than a volume.
+    pub(crate) fn is_surface_item(&self, inst: &Inst) -> bool {
+        let r = &self.r;
+        // A Boolean result is what its first operand is.
+        let mut first = None;
+        let mut at = r.is(inst, "IfcBooleanResult").then_some(inst.id);
+        for _ in 0..100_000 {
+            let Some(id) = at else { break };
+            let Ok(Some(f)) = r.inst(id).and_then(|i| r.attr_inst(&i, "FirstOperand")) else {
+                break;
+            };
+            at = r.is(&f, "IfcBooleanResult").then_some(f.id);
+            first = Some(f);
+        }
+        let inst = first.as_deref().unwrap_or(inst);
+        if r.is(inst, "IfcTessellatedFaceSet") {
+            return crate::access::boolean(r.attr(inst, "Closed")) == Some(false);
+        }
+        r.is(inst, "IfcShellBasedSurfaceModel")
+            || r.is(inst, "IfcFaceBasedSurfaceModel")
+            || r.is(inst, "IfcSurface")
+            || r.is(inst, "IfcSectionedSurface")
+            || r.is(inst, "IfcOpenShell")
+            || r.is(inst, "IfcFace")
+            || (r.is(inst, "IfcConnectedFaceSet") && !r.is(inst, "IfcClosedShell"))
     }
 
     /// A half space bounded to a box enclosing `around`, as a closed mesh.
     fn half_space(&self, inst: &Inst, around: &Aabb) -> Result<Mesh, GeomError> {
         let r = &self.r;
         let surface = r.need_inst(inst, "BaseSurface")?;
-        if !r.is(&surface, "IfcPlane") {
-            return Err(GeomError::at(surface.id, "only planes bound half spaces"));
-        }
-        let plane = self.axis_placement(&*r.need_inst(&surface, "Position")?)?;
         // Material on the side opposite the normal when the flag is true.
         let agree = access::boolean(r.attr(inst, "AgreementFlag")).unwrap_or(true);
+        if !r.is(&surface, "IfcPlane") {
+            return self.curved_half_space(inst, &surface, agree, around);
+        }
+        let plane = self.axis_placement(&*r.need_inst(&surface, "Position")?)?;
         let size = if around.is_empty() {
             1.0
         } else {
@@ -548,6 +620,106 @@ impl Engine<'_> {
             m = boolean(&prism, &m, BoolOp::Intersection);
         }
         Ok(m)
+    }
+
+    /// A half space bounded by a closed or cylindrical surface: the solid
+    /// it encloses (its normals point outwards), or, with the flag false,
+    /// a box around `around` less that solid.
+    fn curved_half_space(
+        &self,
+        inst: &Inst,
+        surface: &Inst,
+        agree: bool,
+        around: &Aabb,
+    ) -> Result<Mesh, GeomError> {
+        use crate::surface::Surface;
+        let tol = self.tol();
+        let s = self.surface(surface)?;
+        let size = if around.is_empty() {
+            1.0
+        } else {
+            around.size().length()
+        };
+        let mut inside = match &s {
+            Surface::Cylinder { place, r } => {
+                // Long enough to cross the operand along its axis.
+                let (mut lo, mut hi) = (-size, size);
+                if let Some(i) = place.inverse()
+                    && !around.is_empty()
+                {
+                    let z: Vec<f64> = (0..8)
+                        .map(|k| {
+                            let p = v3(
+                                if k & 1 == 0 {
+                                    around.min.x
+                                } else {
+                                    around.max.x
+                                },
+                                if k & 2 == 0 {
+                                    around.min.y
+                                } else {
+                                    around.max.y
+                                },
+                                if k & 4 == 0 {
+                                    around.min.z
+                                } else {
+                                    around.max.z
+                                },
+                            );
+                            i.point(p).z
+                        })
+                        .collect();
+                    lo = z.iter().copied().fold(f64::INFINITY, f64::min) - 1.0;
+                    hi = z.iter().copied().fold(f64::NEG_INFINITY, f64::max) + 1.0;
+                }
+                let n = tol.arc_segments(*r, std::f64::consts::TAU).max(8);
+                let ring = |z: f64| -> Vec<Vec3> {
+                    (0..n)
+                        .map(|k| {
+                            let a = std::f64::consts::TAU * k as f64 / n as f64;
+                            place.point(v3(r * a.cos(), r * a.sin(), z))
+                        })
+                        .collect()
+                };
+                loft(
+                    &[
+                        vec![Ring3 {
+                            outer: ring(lo),
+                            holes: vec![],
+                        }],
+                        vec![Ring3 {
+                            outer: ring(hi),
+                            holes: vec![],
+                        }],
+                    ],
+                    true,
+                )
+            }
+            Surface::Sphere { .. } | Surface::Torus { .. } => self.surface_mesh(surface)?,
+            _ => {
+                return Err(GeomError::at(
+                    inst.id,
+                    format!(
+                        "a half space bounded by {} is not closed",
+                        self.r.name_of(surface)
+                    ),
+                ));
+            }
+        };
+        inside.orient_outward();
+        if agree {
+            return Ok(inside);
+        }
+        let b = inside.bounds();
+        let mut all = *around;
+        if all.is_empty() {
+            all = b;
+        }
+        all.add(b.min);
+        all.add(b.max);
+        let pad = v3(1.0, 1.0, 1.0);
+        let outer = box_mesh(&Transform::IDENTITY, all.min - pad, all.max + pad);
+        Ok(boolean(&outer, &inside, BoolOp::Difference))
     }
 
     /// Openings of every element (one pass over `IfcRelVoidsElement`).
@@ -645,8 +817,9 @@ impl Engine<'_> {
             }
         }
         for piece in &mut shape.pieces {
+            let closed = !self.piece_is_surface(piece.item);
             for c in &cutters {
-                piece.mesh = boolean(&piece.mesh, c, BoolOp::Difference);
+                piece.mesh = boolean_with(&piece.mesh, c, BoolOp::Difference, closed, true);
             }
             piece.mesh.compact();
         }

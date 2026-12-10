@@ -825,6 +825,14 @@ impl Engine<'_> {
                 ref_dir,
             });
         }
+        if r.is(inst, "IfcSurfaceCurve") {
+            // Intersection and seam curves too: their 3D curve (the
+            // curves on the surfaces only restate it).
+            return self.curve_depth(&*r.need_inst(inst, "Curve3D")?, depth + 1);
+        }
+        if r.is(inst, "IfcPcurve") {
+            return self.pcurve(inst, depth);
+        }
         if r.is(inst, "IfcOffsetCurveByDistances")
             || r.is(inst, "IfcPolynomialCurve")
             || r.is(inst, "IfcClothoid")
@@ -993,6 +1001,8 @@ impl Engine<'_> {
                 }
             }
             knots
+        } else if r.is(inst, "IfcBezierCurve") {
+            bezier_knots(points.len(), degree)
         } else {
             uniform_knots(points.len(), degree)
         };
@@ -1018,6 +1028,23 @@ impl Engine<'_> {
 }
 
 /// A clamped uniform knot vector.
+/// The knots of a Bézier curve (IFC2x3 `IfcBezierCurve`, ISO 10303-42):
+/// pieces of `degree + 1` control points sharing their ends, each over one
+/// unit of parameter. A count that makes no whole pieces is read as one
+/// clamped curve.
+pub fn bezier_knots(n: usize, degree: usize) -> Vec<f64> {
+    if degree == 0 || n <= degree || (n - 1) % degree != 0 {
+        return uniform_knots(n, degree);
+    }
+    let pieces = (n - 1) / degree;
+    let mut k = vec![0.0; degree + 1];
+    for i in 1..pieces {
+        k.extend(std::iter::repeat_n(i as f64, degree));
+    }
+    k.extend(std::iter::repeat_n(pieces as f64, degree + 1));
+    k
+}
+
 pub fn uniform_knots(n: usize, degree: usize) -> Vec<f64> {
     let mut k = vec![0.0; degree + 1];
     let inner = n - degree - 1;
@@ -1062,6 +1089,22 @@ mod tests {
             &mut pts,
         );
         assert!(pts.iter().all(|p| p.y <= 1e-12));
+    }
+
+    #[test]
+    fn bezier_pieces_share_their_ends() {
+        assert_eq!(
+            bezier_knots(7, 3),
+            vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 2.0, 2.0, 2.0, 2.0]
+        );
+        // Two cubic pieces: the curve passes through the shared point.
+        let b = BSpline {
+            degree: 3,
+            points: (0..7).map(|i| v3(i as f64, (i % 3) as f64, 0.0)).collect(),
+            weights: None,
+            knots: bezier_knots(7, 3),
+        };
+        assert!((b.eval(1.0) - v3(3.0, 0.0, 0.0)).length() < 1e-12);
     }
 
     #[test]

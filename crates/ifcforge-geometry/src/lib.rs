@@ -131,6 +131,8 @@ pub struct Engine<'m> {
     pub(crate) styles: RefCell<Option<HashMap<u64, Color>>>,
     pub(crate) materials: RefCell<Option<HashMap<u64, Color>>>,
     pub(crate) voids: RefCell<Option<HashMap<u64, Vec<u64>>>>,
+    /// `IfcIndexedColourMap` by the face set it colours.
+    pub(crate) colour_maps: RefCell<Option<HashMap<u64, u64>>>,
     pub(crate) curves: RefCell<HashMap<u64, std::rc::Rc<curve::Curve>>>,
 }
 
@@ -156,6 +158,7 @@ impl<'m> Engine<'m> {
             styles: RefCell::default(),
             materials: RefCell::default(),
             voids: RefCell::default(),
+            colour_maps: RefCell::default(),
             curves: RefCell::default(),
         };
         let units = e.units.clone();

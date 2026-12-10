@@ -409,6 +409,93 @@ fn regressions_found_by_comparison() {
     near("part area", part.area(), 21.62, 1e-9);
 }
 
+/// The shape of a product in a test file: its pieces, without errors.
+fn pieces_of(engine: &Engine, id: u64) -> Vec<ifcforge_geometry::Piece> {
+    let shape = engine.product_shape(id).unwrap().unwrap();
+    assert!(shape.errors.is_empty(), "#{id}: {:?}", shape.errors);
+    shape.pieces
+}
+
+fn joined(pieces: &[ifcforge_geometry::Piece]) -> ifcforge_geometry::Mesh {
+    let mut m = ifcforge_geometry::Mesh::default();
+    for p in pieces {
+        m.append(&p.mesh);
+    }
+    m
+}
+
+fn near(what: &str, got: f64, want: f64, rel: f64) {
+    assert!(
+        (got - want).abs() <= rel * want.abs(),
+        "{what}: {got}, expected {want}"
+    );
+}
+
+/// tests/data/coverage.ifc: curves in the parameter space of surfaces,
+/// surfaces bounded by curves, colours by face, and a surface cut by a
+/// solid.
+#[test]
+fn surfaces_bounded_by_curves_and_coloured_faces() {
+    let Some(mut lib) = library() else { return };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/coverage.ifc");
+    let model = Model::open(&path, &mut lib, OpenOptions::default()).unwrap();
+    let engine = Engine::new(&model, Options::default());
+    let pi = std::f64::consts::PI;
+    let area = |id| joined(&pieces_of(&engine, id)).area();
+    // A quarter cylinder bounded by a pcurve.
+    near("pcurve-bounded cylinder", area(100), pi, 0.002);
+    // A plane bounded by 2D curves, with a circular hole.
+    near("curve-bounded plane", area(200), 4.0 - pi / 4.0, 0.002);
+    // A sphere with an implicit outer boundary and a hole by a pcurve.
+    near("sphere with a hole", area(300), 4.0 * pi - pi / 4.0, 0.003);
+    // A cylindrical band bounded by surface curves.
+    near("band", area(600), 4.0 * pi, 0.002);
+    // Two colours over the faces of a cube, with the map's opacity.
+    let cube = pieces_of(&engine, 400);
+    assert_eq!(cube.len(), 2);
+    for p in &cube {
+        let c = p.color.expect("a colour");
+        assert_eq!(c.a, 0.5);
+        let want = if c.r == 1.0 { 2.0 } else { 4.0 };
+        near("coloured faces", p.mesh.area(), want, 1e-12);
+    }
+    near("coloured cube", joined(&cube).volume(), 1.0, 1e-12);
+    // An open surface less a block: the surface is trimmed, without caps.
+    near("cut surface", area(500), 3.0, 1e-9);
+    // A face with a subedge, and corners on a curve and on a surface.
+    let square = joined(&pieces_of(&engine, 700));
+    near("subedge square", square.area(), 1.0, 1e-12);
+    let b = square.bounds();
+    assert!((b.max.x - 1.0).abs() < 1e-12 && (b.max.y - 1.0).abs() < 1e-12);
+    // Half spaces bounded by a cylinder and by a sphere.
+    let vol = |id| joined(&pieces_of(&engine, id)).volume();
+    near("cube less cylinder", vol(800), 8.0 - pi / 2.0, 0.002);
+    near("ball", vol(900), pi / 6.0, 0.01);
+}
+
+/// tests/data/coverage-2x3.ifc: the IFC2x3 crane rail profiles and a
+/// Bézier curve of two pieces.
+#[test]
+fn crane_rails_and_bezier_curves() {
+    let Some(mut lib) = library() else { return };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/coverage-2x3.ifc");
+    let model = Model::open(&path, &mut lib, OpenOptions::default()).unwrap();
+    let engine = Engine::new(&model, Options::default());
+    let mesh = |id| joined(&pieces_of(&engine, id));
+    near("rail A", mesh(100).volume(), 0.0075, 1e-9);
+    near("rail F", mesh(200).volume(), 0.0065, 1e-9);
+    // The pieces meet at (3, 0, 0) and reach y = 0.75 between them.
+    let bar = mesh(300);
+    near(
+        "Bezier bar",
+        bar.volume(),
+        std::f64::consts::PI * 0.01 * 6.886_761,
+        0.01,
+    );
+    let b = bar.bounds();
+    near("Bezier top", b.max.y, 0.85, 0.002);
+}
+
 /// GLB and OBJ of every sample: well-formed, and every index in range.
 #[test]
 fn exports_are_well_formed() {

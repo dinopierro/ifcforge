@@ -23,7 +23,7 @@ openBIM SDK built from scratch in Rust on the buildingSMART standards (IFC, IDS,
 - `crates/ifcforge-check` — reading and validation of a file in any format with the report (`lib.rs`: pipeline and checks, `input.rs`: format detection and ZIP entries, `xml.rs`: streaming XML reader, `ifcxml.rs`: ifcXML to Part 21 transcoder, `report.rs`/`html.rs`: JSON and HTML report). ZIP and DEFLATE are in `ifcforge-step` (`zip.rs`, `inflate.rs`).
 - `tools/ifcforge-cli` — `ifcforge` binary (`check.rs`: the `check` command, schema download and cache).
 - `tools/ifcforge-web` + `web/` — WebAssembly module (raw FFI, no wasm-bindgen; `ffi.rs` is the only `unsafe` module, isolated) and the static page/worker; `scripts/build-web.sh` builds both into `target/web`.
-- `docs/` — user documentation (console, web, report, formats, testing, release notes used by `.github/workflows/release.yml`).
+- `docs/` — user documentation (console, web, report, formats, testing, versions and releases, release notes used by `.github/workflows/release.yml`).
 - `schemas/` — `<id>.exp` files, fetched by `scripts/fetch-schemas.sh` (copyrighted, never commit them or the generated IR).
 - `samples/` — sample IFC files listed in `crates/ifcforge-step/samples.tsv`, fetched by `scripts/fetch-samples.sh` (never commit them).
 
@@ -49,5 +49,6 @@ scripts/check-budgets.sh target/release/ifcforge samples/*.ifc   # same verdict 
 
 - Every source file starts with `// SPDX-License-Identifier: AGPL-3.0-only` and the copyright line.
 - `unsafe` is forbidden workspace-wide; if ever needed, it must be isolated, justified and reviewed.
+- Versions follow Semantic Versioning (`docs/releasing.md`): one workspace version in the root `Cargo.toml`, changed only when a release is published; below 1.0, patch for fixes only, minor for new features or incompatible changes. Tag `vX.Y.Z` (matching `Cargo.toml`) only after CI passes and the maintainer approves.
 - Bump `FORMAT_VERSION` in `crates/ifcforge-schema/src/ir.rs` on any incompatible IR change.
 - English only for everything in the repository and on GitHub: code, comments, identifiers, docs, commit messages, PR/issue text, release notes, CI output. Conversation with the maintainer may be in Italian; nothing Italian is ever committed or published.

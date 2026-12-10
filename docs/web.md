@@ -4,7 +4,7 @@ The web application reads and validates IFC files (STEP `.ifc`, `.ifcXML`, `.ifc
 
 ## Open it
 
-- **Online**: when published, at the project's GitHub Pages address (see the [latest release](https://github.com/dinopierro/ifcforge/releases/latest)).
+- **Online**: <https://dinopierro.github.io/ifcforge/>, always the latest release. It works on computers, tablets and phones (iPhone and iPad included).
 - **On your computer**: download `ifcforge-<version>-web.zip` from the [latest release](https://github.com/dinopierro/ifcforge/releases/latest), extract it, and serve the folder over HTTP (browsers do not run WebAssembly workers from `file://` pages). For example, with Python:
 
   ```bash

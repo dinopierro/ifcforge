@@ -55,9 +55,21 @@ function secs(s) {
 
 function pick(f) {
   file = f;
-  $("drop-text").textContent = f ? `${f.name} (${human(f.size)})` : "Drop a file here, or choose one";
+  $("drop-text").textContent = f ? `${f.name} (${human(f.size)})` : idleText;
   $("run").disabled = !f;
 }
+
+// iOS and iPadOS map `accept` to known file types: extensions they do not
+// know (.ifc, .ifcxml, .ifczip, .exp, .stp) are greyed out and cannot be
+// picked. There, accept any file: the format is detected from the content.
+const appleTouch = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+  (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+if (appleTouch) for (const id of ["file", "schema"]) $(id).removeAttribute("accept");
+const touch = window.matchMedia("(pointer: coarse)").matches;
+const idleText = touch
+  ? "Tap to choose a file (.ifc, .ifcXML, .ifcZIP, .stp)"
+  : "Drop a file here, or choose one (.ifc, .ifcXML, .ifcZIP, .stp)";
+$("drop-text").textContent = idleText;
 
 $("file").addEventListener("change", (e) => pick(e.target.files[0] || null));
 const drop = $("drop");

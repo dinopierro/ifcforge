@@ -58,6 +58,46 @@ pub fn namespace(schema: &str) -> String {
     }
 }
 
+/// The XML namespace for a model: the official one of its release, or
+/// `.../IFC/RELEASE/<FILE_SCHEMA name>` for releases that have none (so
+/// that the exact release is read back).
+fn namespace_of(ir: &SchemaIr, header: &ifcforge_step::Header) -> String {
+    let declared = header
+        .entities
+        .iter()
+        .find(|r| r.name.eq_ignore_ascii_case("FILE_SCHEMA"))
+        .and_then(|r| match r.params.first() {
+            Some(Value::List(items)) => items.iter().find_map(|x| match x {
+                Value::String(s) => Some(s.clone()),
+                _ => None,
+            }),
+            _ => None,
+        });
+    let entry = declared
+        .as_deref()
+        .and_then(ifcforge_schema::registry::resolve_file_schema)
+        .filter(|(e, m)| {
+            *m == ifcforge_schema::registry::Match::Exact
+                && e.express.eq_ignore_ascii_case(&ir.name)
+        })
+        .map(|(e, _)| e);
+    match entry {
+        Some(e)
+            if matches!(
+                e.id,
+                "IFC2X3_TC1" | "IFC4_ADD2_TC1" | "IFC4X3_ADD2" | "IFC2X2_ADD1"
+            ) =>
+        {
+            namespace(&ir.name)
+        }
+        Some(e) => format!(
+            "https://standards.buildingsmart.org/IFC/RELEASE/{}",
+            e.identifiers.first().copied().unwrap_or(e.id)
+        ),
+        None => namespace(&ir.name),
+    }
+}
+
 const XSI: &str = "http://www.w3.org/2001/XMLSchema-instance";
 
 /// Writes `model` as ifcXML in the usual encoding of its schema.
@@ -201,7 +241,8 @@ struct XmlWriter<'m, W: Write> {
 
 impl<W: Write> XmlWriter<'_, W> {
     fn document(&mut self) -> io::Result<()> {
-        let ns = namespace(&self.ir.name);
+        let ns = namespace_of(self.ir, &self.model.header);
+        let configuration = format!("i_{}", self.ir.name.to_ascii_lowercase());
         let mut head = String::new();
         head.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
         let fields = self.header_fields();
@@ -227,7 +268,7 @@ impl<W: Write> XmlWriter<'_, W> {
                     head.push_str(&format!("</ex:{k}>\n"));
                 }
                 head.push_str(&format!(
-                    "</ex:iso_10303_28_header>\n<uos id=\"uos_1\" description=\"\" configuration=\"i_ifc2x3\" edo=\"\" xmlns=\"{ns}\" xmlns:ifc=\"{ns}\">\n"
+                    "</ex:iso_10303_28_header>\n<uos id=\"uos_1\" description=\"\" configuration=\"{configuration}\" edo=\"\" xmlns=\"{ns}\" xmlns:ifc=\"{ns}\">\n"
                 ));
             }
         }
@@ -439,7 +480,7 @@ impl<W: Write> XmlWriter<'_, W> {
     }
 
     /// A SELECT value of a defined type, as a wrapper element.
-    fn typed(&self, name: &str, inner: &Value, out: &mut String) -> io::Result<()> {
+    fn typed(&mut self, name: &str, inner: &Value, out: &mut String) -> io::Result<()> {
         let t = self
             .ir
             .types
@@ -455,6 +496,21 @@ impl<W: Write> XmlWriter<'_, W> {
             name: t.name.clone(),
         };
         out.push_str(&format!("<{tag}>"));
+        // An aggregate of entities (IfcPropertySetDefinitionSet): one
+        // reference per item.
+        if let Kind::Agg(k, _) = kind(self.ir, &ty, 0) {
+            if matches!(*k, Kind::Entity | Kind::Select) {
+                let Value::List(items) = inner else {
+                    return Err(bad(format!("{inner:?} is not a list")));
+                };
+                let element = element_of(self.ir, &ty).unwrap_or(&ty).clone();
+                for x in items {
+                    self.item(x, &element, &k, out)?;
+                }
+                out.push_str(&format!("</{tag}>"));
+                return Ok(());
+            }
+        }
         let mut text = String::new();
         self.scalar(inner, &ty, &mut text)?;
         out.push_str(&text);

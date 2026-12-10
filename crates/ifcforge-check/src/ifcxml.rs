@@ -72,6 +72,23 @@ pub fn schema_of(_root: &str, namespace: &str, head: &[u8]) -> Option<String> {
         }
     }
     let candidates = [namespace.to_ascii_uppercase(), text];
+    // `.../IFC/RELEASE/<FILE_SCHEMA name>` naming a registered release
+    // exactly, as ifcforge writes for releases without a namespace.
+    for c in &candidates {
+        for (at, _) in c.match_indices("/RELEASE/") {
+            let name: String = c[at + 9..]
+                .chars()
+                .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
+                .collect();
+            // The last segment only (`.../RELEASE/IFC4/3/ADD2` is IFC4.3).
+            let last = !c[at + 9 + name.len()..].starts_with('/');
+            if let (true, Some((_, ifcforge_schema::registry::Match::Exact))) =
+                (last, ifcforge_schema::registry::resolve_file_schema(&name))
+            {
+                return Some(name);
+            }
+        }
+    }
     for c in &candidates {
         let found = if c.contains("IFC4/3/ADD2") || c.contains("IFC4X3_ADD2") {
             Some("IFC4X3_ADD2")
@@ -247,6 +264,8 @@ enum XVal {
     /// An element with text: its name (lower case, without `-wrapper` and
     /// prefix) and its text.
     Typed { name: String, text: String },
+    /// A typed value already encoded (`NAME((#1,#2))`), or why it is not.
+    Encoded(Result<String, String>),
 }
 
 #[derive(Debug, Clone)]
@@ -518,6 +537,7 @@ impl<'a> Lookup<'a> {
         match &i.val {
             XVal::Ref(Some(n)) => Ok(format!("#{n}")),
             XVal::Ref(None) => Ok("$".into()),
+            XVal::Encoded(v) => v.clone(),
             XVal::Typed { name, text } => {
                 let resolved = self.resolve(ty);
                 let is_select = matches!(resolved, TypeRef::Defined { id, .. }
@@ -639,6 +659,9 @@ struct AttrFrame {
     items: Vec<Item>,
     text: String,
     array_size: Option<String>,
+    /// A typed value of an aggregate of entities inside the attribute
+    /// (`<IfcPropertySetDefinitionSet-wrapper>`): its type name.
+    typed: Option<String>,
 }
 
 #[derive(Debug)]
@@ -1056,6 +1079,7 @@ impl<'a> Pass<'a, '_> {
                     items: Vec::new(),
                     text: String::new(),
                     array_size,
+                    typed: None,
                 }))
             }
             Some(Member::Inverse(x, k)) => {
@@ -1129,6 +1153,7 @@ impl<'a> Pass<'a, '_> {
             items: Vec::new(),
             text: String::new(),
             array_size: None,
+            typed: None,
         }))
     }
 
@@ -1218,6 +1243,32 @@ impl<'a> Pass<'a, '_> {
         if let Some(s) = n.strip_suffix("-wrapper") {
             n = s.to_string();
         }
+        if let Some(&t) = self.l.types.get(&n) {
+            let ty = TypeRef::Defined {
+                id: t,
+                name: self.l.ir.defined_type(t).name.clone(),
+            };
+            if let TypeRef::Aggregation(a) = self.l.resolve(&ty) {
+                if !scalar(&self.l, &a.element) {
+                    let owner = match &self.stack[at] {
+                        Frame::Attr(a) => a.owner,
+                        _ => 0,
+                    };
+                    return Frame::Attr(Box::new(AttrFrame {
+                        owner,
+                        slot: None,
+                        ty,
+                        inverse: None,
+                        undecided: None,
+                        attrs: Vec::new(),
+                        items: Vec::new(),
+                        text: String::new(),
+                        array_size: None,
+                        typed: Some(n),
+                    }));
+                }
+            }
+        }
         Frame::Value {
             name: n,
             text: String::new(),
@@ -1262,6 +1313,20 @@ impl<'a> Pass<'a, '_> {
 
     fn end_attr(&mut self, a: AttrFrame) {
         if !self.second {
+            return;
+        }
+        if let Some(name) = &a.typed {
+            let mut fixed = false;
+            let v = self
+                .l
+                .items(&a.ty, &a.items, &a.text, None, &mut fixed, 0)
+                .map(|v| format!("{}({v})", name.to_ascii_uppercase()));
+            if let Some(Frame::Attr(p)) = self.stack.last_mut() {
+                p.items.push(Item {
+                    val: XVal::Encoded(v),
+                    pos: None,
+                });
+            }
             return;
         }
         let Some(slot) = a.slot else {
@@ -1632,6 +1697,14 @@ mod tests {
         assert_eq!(
             s("https://standards.buildingsmart.org/IFC/RELEASE/IFC4/3/ADD2").as_deref(),
             Some("IFC4X3_ADD2")
+        );
+        assert_eq!(
+            s("https://standards.buildingsmart.org/IFC/RELEASE/IFC4_ADD1").as_deref(),
+            Some("IFC4_ADD1")
+        );
+        assert_eq!(
+            s("https://standards.buildingsmart.org/IFC/RELEASE/IFC4X3_RC2").as_deref(),
+            Some("IFC4X3_RC2")
         );
         assert_eq!(
             s("http://www.iai-tech.org/ifcXML/IFC2x3/FINAL").as_deref(),

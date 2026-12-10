@@ -41,3 +41,9 @@ IFC2x ifcXML 1 (2001) is not supported.
 ## ifcZIP
 
 An ifcZIP is a ZIP archive holding one IFC file, STEP or ifcXML. The central directory is read (ZIP64 included) and the entry read is the first whose name ends with `.ifc`, `.ifcxml`, `.xml`, `.stp`, `.step` or `.p21` (folders, `__MACOSX/` and `._` files are skipped). A stored entry is read in place; a DEFLATE-compressed one is decompressed, streaming, to the temporary spill file (OPFS in the browser). Either way its data is checked against the CRC-32 and size of the directory. Encrypted entries and other compression methods are reported as errors. Every entry of the archive is listed in the report.
+
+## Writing
+
+The model runtime writes every format it reads: STEP (edition 2 data, or edition 3 with its sections), ifcXML in either encoding (chosen by the schema, or given), and ifcZIP holding STEP or ifcXML, compressed with ifcforge's own DEFLATE. ifcXML gets the official namespace of IFC2x3, IFC4 and IFC4.3, and `https://standards.buildingsmart.org/IFC/RELEASE/<FILE_SCHEMA name>` for releases that have none, which the reader recognizes so that the exact release is read back. A typed SELECT value holding references (`IfcPropertySetDefinitionSet`) is written as its wrapper element holding one reference per item.
+
+What is covered, and how it is tested, is in [coverage](coverage.md).

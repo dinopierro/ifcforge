@@ -1,6 +1,6 @@
 # ifcforge console application
 
-`ifcforge` reads and validates IFC files on macOS, Windows and Linux, and writes a detailed report of everything it read and checked. It handles:
+`ifcforge` reads, validates and converts IFC files on macOS, Windows and Linux, and writes a detailed report of everything it read, checked or changed. It handles:
 
 | Format | Extensions | What is read |
 |---|---|---|
@@ -26,8 +26,8 @@ Download the archive for your system from the [latest release](https://github.co
 Extract the archive and run the program from a terminal (Terminal on macOS, PowerShell or Command Prompt on Windows):
 
 ```bash
-tar xzf ifcforge-0.1.1-macos-universal.tar.gz
-cd ifcforge-0.1.1-macos-universal
+tar xzf ifcforge-0.2.0-macos-universal.tar.gz
+cd ifcforge-0.2.0-macos-universal
 ./ifcforge --version
 ```
 

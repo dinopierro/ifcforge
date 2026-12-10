@@ -25,8 +25,8 @@ Two numbers are independent of the product version:
 4. Tag the commit and push the tag:
 
    ```bash
-   git tag -a v0.1.1 -m "ifcforge 0.1.1"
-   git push origin v0.1.1
+   git tag -a v0.2.0 -m "ifcforge 0.2.0"
+   git push origin v0.2.0
    ```
 
    The tag starts `.github/workflows/release.yml`, which builds the console application and the C library (with header and the Python and .NET bindings) for macOS, Linux and Windows, the JavaScript package and the web application, attaches them with `SHA256SUMS.txt` to the GitHub release and publishes the web application on GitHub Pages (when the repository variable `PAGES_ENABLED` is `true`).

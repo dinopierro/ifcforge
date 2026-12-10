@@ -2,9 +2,13 @@
 
 | Page | Contents |
 |---|---|
-| [Console application](console.md) | Install and use `ifcforge check` on macOS, Windows and Linux: options, memory budget, schemas, exit status. |
-| [Web application](web.md) | Check files in the browser (WebAssembly): open, use, host it yourself. |
+| [Console application](console.md) | Install and use `ifcforge check` and `ifcforge convert` on macOS, Windows and Linux: options, memory budget, schemas, conversion and migration, exit status. |
+| [Web application](web.md) | Check and convert files in the browser (WebAssembly): open, use, host it yourself. |
 | [The report](report.md) | What the HTML and JSON reports contain: verdict, checks, rules, what was read, problems. |
-| [Formats](formats.md) | How STEP (ISO 10303-21), ifcXML (ISO 10303-28) and ifcZIP files are read and which schema is used. |
+| [Coverage](coverage.md) | What is read, written, validated and migrated for IFC2x3, IFC4 and IFC4.3 (and the other releases), how it is verified, and the limits of the formats. |
+| [Model runtime](model.md) | Open, navigate, edit, validate, write and migrate models (Rust): API, migration between schema versions, measurements. |
+| [C API](c-api.md) | The `ifcforge.h` library for any language, and as WebAssembly. |
+| [Bindings](bindings.md) | Python, .NET and JavaScript packages. |
+| [Formats](formats.md) | How STEP (ISO 10303-21), ifcXML (ISO 10303-28) and ifcZIP files are read and written, and which schema is used. |
 | [Versions and releases](releasing.md) | How versions are numbered (Semantic Versioning) and how a release is published. |
 | [Testing files](testing.md) | Checking files on every platform and with different memory budgets, comparing reports, automated tests. |

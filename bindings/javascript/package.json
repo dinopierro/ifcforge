@@ -1,6 +1,6 @@
 {
   "name": "ifcforge",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Open, navigate, edit, validate and write IFC models (STEP, ifcXML, ifcZIP) in JavaScript, with the ifcforge WebAssembly module",
   "license": "AGPL-3.0-only",
   "type": "module",

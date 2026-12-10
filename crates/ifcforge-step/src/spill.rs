@@ -501,6 +501,254 @@ impl<T: Fixed> SpillVec<T> {
     }
 }
 
+/// A spill store in memory (for tests, and for hosts without storage when
+/// no budget is set).
+#[derive(Debug, Default)]
+pub struct MemoryStore(Vec<u8>);
+
+impl SpillStore for MemoryStore {
+    fn write_at(&mut self, offset: u64, data: &[u8]) -> io::Result<()> {
+        let start = usize::try_from(offset).map_err(|_| io::ErrorKind::OutOfMemory)?;
+        let end = start + data.len();
+        if self.0.len() < end {
+            self.0.resize(end, 0);
+        }
+        self.0[start..end].copy_from_slice(data);
+        Ok(())
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<()> {
+        let start = usize::try_from(offset).map_err(|_| io::ErrorKind::UnexpectedEof)?;
+        let src = self
+            .0
+            .get(start..start + buf.len())
+            .ok_or(io::ErrorKind::UnexpectedEof)?;
+        buf.copy_from_slice(src);
+        Ok(())
+    }
+}
+
+/// A file a host can read and write at offsets: the one file behind
+/// [`ChunkedStores`] (an OPFS file in a browser).
+pub trait BlockDevice {
+    fn write_at(&mut self, offset: u64, data: &[u8]) -> io::Result<()>;
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<()>;
+}
+
+impl BlockDevice for TempFileStore {
+    fn write_at(&mut self, offset: u64, data: &[u8]) -> io::Result<()> {
+        SpillStore::write_at(self, offset, data)
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<()> {
+        SpillStore::read_at(self, offset, buf)
+    }
+}
+
+const CHUNK_BITS: u32 = 20;
+const CHUNK: u64 = 1 << CHUNK_BITS;
+
+struct Device {
+    dev: Box<dyn BlockDevice>,
+    /// Chunks allocated so far, and those freed by dropped stores.
+    chunks: u32,
+    free: Vec<u32>,
+}
+
+/// Any number of spill stores in one device: each store maps its 1 MiB
+/// chunks to chunks of the device, given back when the store is dropped.
+#[derive(Clone)]
+pub struct ChunkedStores(Rc<std::cell::RefCell<Device>>);
+
+impl std::fmt::Debug for ChunkedStores {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ChunkedStores")
+    }
+}
+
+impl ChunkedStores {
+    pub fn new(dev: Box<dyn BlockDevice>) -> Self {
+        Self(Rc::new(std::cell::RefCell::new(Device {
+            dev,
+            chunks: 0,
+            free: Vec::new(),
+        })))
+    }
+
+    /// A factory of stores in this device.
+    pub fn factory(&self) -> SpillFactory {
+        let me = self.clone();
+        SpillFactory::new(move || {
+            Ok(Box::new(ChunkedStore {
+                device: me.clone(),
+                map: Vec::new(),
+            }))
+        })
+    }
+
+    /// Bytes of the device in use or reusable.
+    pub fn device_bytes(&self) -> u64 {
+        u64::from(self.0.borrow().chunks) * CHUNK
+    }
+}
+
+struct ChunkedStore {
+    device: ChunkedStores,
+    /// Device chunk of each chunk of the store (`u32::MAX`: never written).
+    map: Vec<u32>,
+}
+
+impl ChunkedStore {
+    fn each(
+        &self,
+        offset: u64,
+        len: usize,
+        mut f: impl FnMut(Option<u64>, usize, usize) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let mut done = 0usize;
+        while done < len {
+            let at = offset + done as u64;
+            let chunk = (at >> CHUNK_BITS) as usize;
+            let within = at & (CHUNK - 1);
+            let n = ((CHUNK - within) as usize).min(len - done);
+            let phys = self
+                .map
+                .get(chunk)
+                .filter(|&&c| c != u32::MAX)
+                .map(|&c| (u64::from(c) << CHUNK_BITS) + within);
+            f(phys, done, n)?;
+            done += n;
+        }
+        Ok(())
+    }
+}
+
+impl SpillStore for ChunkedStore {
+    fn write_at(&mut self, offset: u64, data: &[u8]) -> io::Result<()> {
+        // Allocate the chunks first.
+        let first = (offset >> CHUNK_BITS) as usize;
+        let last = ((offset + data.len().max(1) as u64 - 1) >> CHUNK_BITS) as usize;
+        if self.map.len() <= last {
+            self.map.resize(last + 1, u32::MAX);
+        }
+        {
+            let mut d = self.device.0.borrow_mut();
+            for c in &mut self.map[first..=last] {
+                if *c == u32::MAX {
+                    *c = match d.free.pop() {
+                        Some(f) => f,
+                        None => {
+                            d.chunks += 1;
+                            d.chunks - 1
+                        }
+                    };
+                }
+            }
+        }
+        let device = self.device.clone();
+        self.each(offset, data.len(), |phys, at, n| {
+            let phys = phys.ok_or(io::ErrorKind::Other)?;
+            device.0.borrow_mut().dev.write_at(phys, &data[at..at + n])
+        })
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<()> {
+        let device = self.device.clone();
+        let len = buf.len();
+        let mut parts: Vec<(Option<u64>, usize, usize)> = Vec::new();
+        self.each(offset, len, |phys, at, n| {
+            parts.push((phys, at, n));
+            Ok(())
+        })?;
+        for (phys, at, n) in parts {
+            match phys {
+                Some(p) => device.0.borrow().dev.read_at(p, &mut buf[at..at + n])?,
+                None => return Err(io::ErrorKind::UnexpectedEof.into()),
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Drop for ChunkedStore {
+    fn drop(&mut self) {
+        if let Ok(mut d) = self.device.0.try_borrow_mut() {
+            d.free
+                .extend(self.map.iter().copied().filter(|&c| c != u32::MAX));
+        }
+    }
+}
+
+/// Bytes written once to a spill store and then read at offsets: a
+/// decompressed or transcoded file.
+pub struct StoreSource {
+    store: Box<dyn SpillStore>,
+    len: u64,
+    /// Bytes not yet written.
+    pending: Vec<u8>,
+}
+
+impl std::fmt::Debug for StoreSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "StoreSource({} bytes)", self.len)
+    }
+}
+
+impl StoreSource {
+    pub fn new(store: Box<dyn SpillStore>) -> Self {
+        Self {
+            store,
+            len: 0,
+            pending: Vec::new(),
+        }
+    }
+
+    /// Appends bytes (buffered: call [`StoreSource::finish`] at the end).
+    pub fn append(&mut self, data: &[u8]) -> io::Result<()> {
+        self.pending.extend_from_slice(data);
+        if self.pending.len() >= 1 << 20 {
+            self.flush()?;
+        }
+        Ok(())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        if !self.pending.is_empty() {
+            self.store.write_at(self.len, &self.pending)?;
+            self.len += self.pending.len() as u64;
+            self.pending.clear();
+        }
+        Ok(())
+    }
+
+    /// Writes what is buffered; the source is then complete.
+    pub fn finish(&mut self) -> io::Result<()> {
+        self.flush()?;
+        self.pending = Vec::new();
+        Ok(())
+    }
+
+    /// Bytes appended so far.
+    pub fn written(&self) -> u64 {
+        self.len + self.pending.len() as u64
+    }
+}
+
+impl crate::source::ByteSource for StoreSource {
+    fn len(&self) -> u64 {
+        self.len
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
+        if offset >= self.len {
+            return Ok(0);
+        }
+        let n = buf.len().min((self.len - offset) as usize);
+        self.store.read_at(offset, &mut buf[..n])?;
+        Ok(n)
+    }
+}
+
 /// Items kept in memory without a budget, or in a [`SpillVec`] within one;
 /// sortable within the same budget.
 #[derive(Debug)]
@@ -731,6 +979,49 @@ mod tests {
             seen[x.1 as usize] = true;
         }
         assert!(seen.iter().all(|&b| b));
+    }
+
+    #[test]
+    fn many_stores_share_one_device() {
+        #[derive(Default)]
+        struct Dev(MemoryStore);
+        impl BlockDevice for Dev {
+            fn write_at(&mut self, offset: u64, data: &[u8]) -> io::Result<()> {
+                SpillStore::write_at(&mut self.0, offset, data)
+            }
+            fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<()> {
+                SpillStore::read_at(&self.0, offset, buf)
+            }
+        }
+        let stores = ChunkedStores::new(Box::new(Dev::default()));
+        let factory = stores.factory();
+        let mut vecs: Vec<SpillVec<u64>> = (0..3)
+            .map(|_| SpillVec::new(Some(0), Some(factory.clone())))
+            .collect();
+        for i in 0..(PAGE * 3) as u64 {
+            for (k, v) in vecs.iter_mut().enumerate() {
+                v.push(i * 3 + k as u64).unwrap();
+            }
+        }
+        for (k, v) in vecs.iter().enumerate() {
+            for i in (0..PAGE * 3).step_by(997) {
+                assert_eq!(v.get(i), i as u64 * 3 + k as u64);
+            }
+        }
+        let used = stores.device_bytes();
+        drop(vecs);
+        let mut again: SpillVec<u64> = SpillVec::new(Some(0), Some(factory));
+        for i in 0..(PAGE * 3) as u64 {
+            again.push(i).unwrap();
+        }
+        assert_eq!(stores.device_bytes(), used, "freed chunks are reused");
+        let mut src = StoreSource::new(Box::new(MemoryStore::default()));
+        src.append(b"hello ").unwrap();
+        src.append(b"world").unwrap();
+        src.finish().unwrap();
+        let mut buf = [0u8; 5];
+        crate::source::ByteSource::read_exact_at(&src, 6, &mut buf).unwrap();
+        assert_eq!(&buf, b"world");
     }
 
     #[test]

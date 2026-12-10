@@ -19,6 +19,7 @@ pub use interp::{DEFAULT_FUEL, DEFAULT_STACK, EvalError};
 pub use like::like;
 pub use model::Model;
 pub use rules::{
-    Outcome, RuleFailure, RuleKind, RuleOptions, RuleReport, check_instance, check_rules,
+    Outcome, RuleFailure, RuleKind, RuleOptions, RulePhase, RuleProgress, RuleReport,
+    check_instance, check_rules,
 };
 pub use val::{Agg, AggKind, Inst, LocalInst, Logical, Val};

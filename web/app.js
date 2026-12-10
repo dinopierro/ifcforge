@@ -1,0 +1,263 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 Dino Pierro and ifcforge contributors
+
+// The page: picks the file and the options, starts the worker, shows the
+// progress of every step and the report. Nothing is ever static while a
+// check runs: each step shows a bar with percentage, amounts, speed and
+// time left when its total is known, an animated bar when it is not, and
+// always its elapsed time and what it is doing; the clocks tick on their
+// own, even while the engine is busy inside a step.
+
+const $ = (id) => document.getElementById(id);
+
+// Steps, by the keys the worker sends (engine steps and its own).
+const STEPS = {
+  load: { label: "Loading the engine", unit: "bytes" },
+  start: { label: "Starting the engine" },
+  identify: { label: "Identifying the file" },
+  "schema-download": { label: "Downloading the schema", unit: "bytes" },
+  storage: { label: "Preparing browser storage" },
+  decompress: { label: "Decompressing", unit: "bytes" },
+  schema: { label: "Compiling the schema", unit: "steps" },
+  transcode: { label: "Transcoding ifcXML", unit: "bytes" },
+  scan: { label: "Reading", unit: "bytes" },
+  validate: { label: "Checking instances", unit: "instances" },
+  rules: { label: "Evaluating rules", unit: "instances" },
+  reverse: { label: "Indexing references", unit: "instances", nested: true },
+  unique: { label: "Comparing UNIQUE values", unit: "instances" },
+  global: { label: "Evaluating global rules", unit: "rules" },
+  lines: { label: "Locating lines", unit: "bytes" },
+  report: { label: "Building the report" },
+  cleanup: { label: "Freeing browser storage" },
+};
+
+let file = null;
+let worker = null;
+let result = null;
+let rows = new Map();
+let active = []; // keys of the steps in progress, innermost last
+let started = 0;
+let ticker = null;
+
+function human(n) {
+  if (n >= 1 << 30) return (n / (1 << 30)).toFixed(2) + " GiB";
+  if (n >= 1 << 20) return (n / (1 << 20)).toFixed(1) + " MiB";
+  if (n >= 1 << 10) return (n / (1 << 10)).toFixed(1) + " KiB";
+  return n + " B";
+}
+const amount = (unit, n) => (unit === "bytes" ? human(n) : Math.round(n).toLocaleString("en"));
+const unitText = (unit) => (unit && unit !== "bytes" && unit !== "steps" ? " " + unit : "");
+function secs(s) {
+  if (s >= 3600) return `${Math.floor(s / 3600)}h${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}m`;
+  if (s >= 60) return `${Math.floor(s / 60)}m${String(Math.floor(s % 60)).padStart(2, "0")}s`;
+  return s.toFixed(1) + " s";
+}
+
+function pick(f) {
+  file = f;
+  $("drop-text").textContent = f ? `${f.name} (${human(f.size)})` : "Drop a file here, or choose one";
+  $("run").disabled = !f;
+}
+
+$("file").addEventListener("change", (e) => pick(e.target.files[0] || null));
+const drop = $("drop");
+drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+drop.addEventListener("drop", (e) => {
+  e.preventDefault();
+  drop.classList.remove("over");
+  if (e.dataTransfer.files.length) pick(e.dataTransfer.files[0]);
+});
+
+function makeRow(key) {
+  const info = STEPS[key] || { label: key };
+  const el = document.createElement("li");
+  el.className = "stage running" + (info.nested ? " nested" : "");
+  el.innerHTML =
+    '<span class="icon" aria-hidden="true"></span><span class="label"></span>' +
+    '<span class="bar"><i></i></span><span class="num"></span>' +
+    '<span class="detail"></span><span class="meta"></span>';
+  el.querySelector(".label").textContent = info.label;
+  $("stages").appendChild(el);
+  const row = {
+    key, info, el,
+    bar: el.querySelector(".bar"),
+    fill: el.querySelector(".bar i"),
+    num: el.querySelector(".num"),
+    detail: el.querySelector(".detail"),
+    meta: el.querySelector(".meta"),
+    t0: performance.now(), done: 0, total: 0, finished: false,
+  };
+  rows.set(key, row);
+  return row;
+}
+
+function finish(row, failed) {
+  if (row.finished) return;
+  row.finished = true;
+  row.t1 = performance.now();
+  if (row.info.nested && active.length) {
+    // The step it was nested in did not advance meanwhile: its speed and
+    // time left leave this time out.
+    const outer = rows.get(active[active.length - 1]);
+    outer.paused = (outer.paused || 0) + (row.t1 - row.t0);
+  }
+  if (row.total > 0) row.done = Math.max(row.done, row.total);
+  row.el.classList.remove("running");
+  row.el.classList.add(failed ? "failed" : "done");
+  draw(row);
+}
+
+// A step reported by the worker: it becomes the current one; the steps in
+// progress end, except those it is nested in.
+function step(key, done, total, detail) {
+  let row = rows.get(key);
+  // The engine identifies the file again when it starts: already shown.
+  if (row && row.finished && key === "identify") return;
+  if (!row || row.finished) {
+    if (row) { row.el.remove(); rows.delete(key); }
+    const nested = (STEPS[key] || {}).nested;
+    while (active.length && !nested) finish(rows.get(active.pop()));
+    row = makeRow(key);
+    active.push(key);
+  } else {
+    const i = active.indexOf(key);
+    if (i >= 0) while (active.length > i + 1) finish(rows.get(active.pop()));
+  }
+  if (total > 0 && done < row.done && row.total === total && detail === row.lastDetail) {
+    // Never go backwards within one pass.
+    done = row.done;
+  }
+  if (detail !== row.lastDetail && total > 0 && done < row.done) {
+    // A new pass of the same step: its clock for speed restarts.
+    row.passT0 = performance.now();
+  }
+  row.done = done;
+  row.total = total;
+  row.lastDetail = detail;
+  if (detail) row.detailText = detail;
+  draw(row);
+}
+
+function draw(row) {
+  const now = row.finished ? row.t1 : performance.now();
+  const elapsed = (now - row.t0) / 1000;
+  const unit = row.info.unit || "";
+  const known = row.total > 0;
+  row.bar.classList.toggle("indet", !known && !row.finished);
+  if (known || row.finished) {
+    const pct = known ? Math.min(100, (row.done * 100) / row.total) : 100;
+    row.fill.style.width = pct.toFixed(1) + "%";
+  } else {
+    row.fill.style.width = "";
+  }
+  let num = "";
+  if (known && !row.finished) {
+    num = `${((Math.min(row.done, row.total) * 100) / row.total).toFixed(1)}%  ·  ${amount(unit, Math.min(row.done, row.total))} / ${amount(unit, row.total)}${unitText(unit)}`;
+  } else if (row.done > 0 && unit && unit !== "steps") {
+    num = `${amount(unit, Math.max(row.done, row.total))}${unitText(unit)}`;
+  } else if (!row.finished) {
+    num = "working…";
+  }
+  row.num.textContent = num;
+  row.detail.textContent = row.finished ? "" : row.detailText || "";
+  const meta = [row.finished ? `done in ${secs(elapsed)}` : `${secs(elapsed)} elapsed`];
+  const since = (now - (row.passT0 || row.t0) - (row.passT0 ? 0 : row.paused || 0)) / 1000;
+  if (row.done > 0 && since > 0.5 && unit && unit !== "steps" && unit !== "rules") {
+    const rate = row.done / since;
+    meta.push(unit === "bytes" ? `${human(rate)}/s` : `${Math.round(rate).toLocaleString("en")} ${unit}/s`);
+    if (!row.finished && known && row.done < row.total && since > 1) {
+      meta.push(`about ${secs((row.total - row.done) / rate)} left`);
+    }
+  }
+  row.meta.textContent = meta.join("  ·  ");
+}
+
+function tick() {
+  for (const key of active) draw(rows.get(key));
+  const cur = active.length ? rows.get(active[active.length - 1]) : null;
+  const total = (performance.now() - started) / 1000;
+  $("overall").textContent = `${secs(total)}${cur ? "  ·  " + cur.info.label.toLowerCase() : ""}`;
+  $("status").textContent = `Checking… ${secs(total)}`;
+}
+
+function stopTicker(ok) {
+  clearInterval(ticker);
+  ticker = null;
+  while (active.length) finish(rows.get(active.pop()), !ok);
+  $("overall-icon").className = ok ? "spinner ok" : "spinner failed";
+}
+
+function save(name, type, body) {
+  const url = URL.createObjectURL(new Blob([body], { type }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+$("open-html").addEventListener("click", () => {
+  const url = URL.createObjectURL(new Blob([result.html], { type: "text/html" }));
+  window.open(url, "_blank", "noopener");
+});
+$("save-html").addEventListener("click", () => save(`${file.name}.report.html`, "text/html", result.html));
+$("save-json").addEventListener("click", () => save(`${file.name}.report.json`, "application/json", result.json));
+
+$("run").addEventListener("click", () => {
+  if (!file) return;
+  if (worker) worker.terminate();
+  worker = new Worker("worker.js?v=__BUILD__");
+  rows = new Map();
+  active = [];
+  $("stages").innerHTML = "";
+  $("progress").hidden = false;
+  $("result").hidden = true;
+  $("run").disabled = true;
+  $("overall-icon").className = "spinner";
+  const mem = $("memory").value.trim();
+  const options = {
+    strict: $("strict").checked,
+    rules: $("rules").checked,
+    memory_mib: mem === "" ? null : Math.max(0, parseInt(mem, 10) || 0),
+  };
+  started = performance.now();
+  ticker = setInterval(tick, 100);
+  tick();
+  worker.onmessage = (e) => {
+    const m = e.data;
+    if (m.type === "step") step(m.key, m.done, m.total, m.detail || "");
+    else if (m.type === "note") {
+      const row = active.length ? rows.get(active[active.length - 1]) : null;
+      if (row) { row.detailText = m.text; draw(row); }
+    } else if (m.type === "done") {
+      stopTicker(true);
+      result = m;
+      const r = JSON.parse(m.json);
+      const words = { valid: "VALID", invalid: "INVALID", read_only: "READ, NOT VALIDATED", unreadable: "UNREADABLE" };
+      const v = $("verdict");
+      v.className = "verdict " + r.result.outcome;
+      v.innerHTML = "<b></b><div></div>";
+      v.firstChild.textContent = words[r.result.outcome] || r.result.outcome;
+      v.lastChild.textContent = r.result.summary;
+      $("report").srcdoc = m.html;
+      $("result").hidden = false;
+      const total = (performance.now() - started) / 1000;
+      $("overall").textContent = `done in ${secs(total)}`;
+      $("status").textContent = `Done in ${secs(total)}${m.spill ? "" : " (no browser storage for spilling)"}.`;
+      $("run").disabled = false;
+      $("version").textContent = r.tool.version;
+    } else if (m.type === "error") {
+      stopTicker(false);
+      $("overall").textContent = "stopped";
+      $("status").textContent = "Error: " + m.message;
+      $("run").disabled = false;
+    }
+  };
+  worker.onerror = (e) => {
+    stopTicker(false);
+    $("status").textContent = "Error: " + (e.message || "the worker stopped");
+    $("run").disabled = false;
+  };
+  worker.postMessage({ file, options, userSchema: $("schema").files[0] || null });
+});

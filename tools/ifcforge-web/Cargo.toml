@@ -1,0 +1,29 @@
+[package]
+name = "ifcforge-web"
+description = "WebAssembly module of the ifcforge web application"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+ifcforge-schema.workspace = true
+ifcforge-step.workspace = true
+ifcforge-check.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+# Not the workspace lints: the WebAssembly boundary (src/ffi.rs) needs
+# `unsafe` for exported and imported functions; everything else denies it.
+[lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

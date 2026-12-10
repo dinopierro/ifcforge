@@ -30,7 +30,7 @@ use crate::model::{Model, Resolved};
 use crate::val::{Agg, AggKind, Inst, Logical, Val, hash_val};
 
 /// What a failed rule is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum RuleKind {
     /// A WHERE rule of an entity, or of a defined type (then `attribute`
     /// names the attribute holding the value).
@@ -49,6 +49,36 @@ pub enum RuleKind {
     Bounds,
     /// A derived attribute that cannot be evaluated.
     Derived,
+}
+
+impl RuleKind {
+    pub const COUNT: usize = 7;
+    pub const ALL: [RuleKind; RuleKind::COUNT] = [
+        RuleKind::Where,
+        RuleKind::Unique,
+        RuleKind::Inverse,
+        RuleKind::AggregateUnique,
+        RuleKind::Global,
+        RuleKind::Bounds,
+        RuleKind::Derived,
+    ];
+
+    pub fn index(self) -> usize {
+        self as usize
+    }
+
+    /// A short English name.
+    pub fn name(self) -> &'static str {
+        match self {
+            RuleKind::Where => "WHERE rules",
+            RuleKind::Unique => "UNIQUE rules",
+            RuleKind::Inverse => "inverse attribute cardinalities",
+            RuleKind::AggregateUnique => "unique aggregate elements",
+            RuleKind::Global => "global rules",
+            RuleKind::Bounds => "bounds depending on values",
+            RuleKind::Derived => "derived attribute values",
+        }
+    }
 }
 
 /// How a rule failed.
@@ -126,6 +156,46 @@ pub struct RuleOptions {
     /// the budget), an eighth for the extents of global rules (a global rule
     /// whose extents do not fit is reported as not evaluable).
     pub memory_budget: Option<usize>,
+    /// Called as the work advances: the phase, done and total (0 when
+    /// unknown) and a detail (the global rule being evaluated, ...).
+    pub progress: Option<RuleProgress>,
+}
+
+/// A phase of [`check_rules`], for progress reports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RulePhase {
+    /// The rules of each instance, in file order (instances).
+    Instances,
+    /// Building the reverse reference index, on first use by an inverse
+    /// attribute, USEDIN or ROLESOF (instances scanned).
+    ReverseIndex,
+    /// Comparing the instances whose UNIQUE values have equal hashes
+    /// (instances).
+    Unique,
+    /// Global rules (rules).
+    Global,
+}
+
+/// Receives `(phase, done, total, detail)`; `total` is 0 when unknown.
+#[derive(Clone)]
+pub struct RuleProgress(std::rc::Rc<ProgressCallback>);
+
+type ProgressCallback = dyn Fn(RulePhase, u64, u64, &str);
+
+impl RuleProgress {
+    pub fn new(f: impl Fn(RulePhase, u64, u64, &str) + 'static) -> Self {
+        Self(std::rc::Rc::new(f))
+    }
+
+    pub fn call(&self, phase: RulePhase, done: u64, total: u64, detail: &str) {
+        (self.0)(phase, done, total, detail)
+    }
+}
+
+impl std::fmt::Debug for RuleProgress {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RuleProgress")
+    }
 }
 
 impl Default for RuleOptions {
@@ -135,6 +205,7 @@ impl Default for RuleOptions {
             stack: DEFAULT_STACK,
             max_failures: 1000,
             memory_budget: None,
+            progress: None,
         }
     }
 }
@@ -152,6 +223,20 @@ pub struct RuleReport {
     pub errors: u64,
     /// The first `max_failures` failures.
     pub failures: Vec<RuleFailure>,
+    /// Instances of each entity (by `EntityId`), subtypes included: each
+    /// WHERE, UNIQUE and INVERSE rule of the entity was checked on them.
+    pub entity_instances: Vec<u64>,
+    /// Values of each defined type (by `TypeId`) whose WHERE rules were
+    /// checked.
+    pub type_values: Vec<u64>,
+    /// Evaluations of each kind of rule (by `RuleKind::index`).
+    pub by_kind: [u64; RuleKind::COUNT],
+    /// Failures of each rule: kind, declaring entity, type or rule, rule
+    /// label (or attribute), violations and evaluation errors.
+    pub failures_by_rule: Vec<(RuleKind, String, String, u64, u64)>,
+    /// Global rules not evaluated because of a limit of the run (the
+    /// memory budget), with the reason; not failures of the file.
+    pub not_evaluated: Vec<(String, String)>,
 }
 
 impl RuleReport {
@@ -167,9 +252,18 @@ pub fn check_rules<S: ByteSource>(
     ir: &SchemaIr,
     options: &RuleOptions,
 ) -> io::Result<RuleReport> {
-    let model = Model::with_budget(file, ir, options.memory_budget.map(|b| b - b / 4));
+    let mut model = Model::with_budget(file, ir, options.memory_budget.map(|b| b - b / 4));
+    model.set_progress(options.progress.clone());
+    let total = file.len() as u64;
+    let report = |phase: RulePhase, done: u64, total: u64, detail: &str| {
+        if let Some(p) = &options.progress {
+            p.call(phase, done, total, detail);
+        }
+    };
+    report(RulePhase::Instances, 0, total, "");
     let mut checker = Checker::new(&model, options, true);
     let mut io_err = None;
+    let mut done = 0u64;
     file.for_each(|pos, inst| {
         if let Ok(inst) = inst {
             let id = inst.id;
@@ -177,13 +271,25 @@ pub fn check_rules<S: ByteSource>(
                 checker.instance(pos, id, &r);
             }
         }
+        done += 1;
+        if done & 0xfff == 0 {
+            report(RulePhase::Instances, done, total, "");
+        }
         true
     })
     .unwrap_or_else(|e| io_err = Some(e));
     if let Some(e) = io_err {
         return Err(e);
     }
+    report(RulePhase::Instances, done, total, "");
     checker.population_rules();
+    let mut by_rule: Vec<_> = checker
+        .by_rule
+        .drain()
+        .map(|((k, d, r), (v, e))| (k, d, r, v, e))
+        .collect();
+    by_rule.sort();
+    checker.report.failures_by_rule = by_rule;
     if let Some(e) = checker.io_error.take() {
         return Err(e);
     }
@@ -262,6 +368,8 @@ struct Checker<'m, 'a, S> {
     spill: Option<SpillFactory>,
     /// First error of the spill store.
     io_error: Option<io::Error>,
+    /// Violations and errors of each rule.
+    by_rule: FxMap<(RuleKind, String, String), (u64, u64)>,
 }
 
 impl<'m, 'a, S: ByteSource> Checker<'m, 'a, S> {
@@ -366,7 +474,11 @@ impl<'m, 'a, S: ByteSource> Checker<'m, 'a, S> {
             interp,
             ir,
             options,
-            report: RuleReport::default(),
+            report: RuleReport {
+                entity_instances: vec![0; ir.entities.len()],
+                type_values: vec![0; ir.types.len()],
+                ..RuleReport::default()
+            },
             population,
             entity_has_rules: ir
                 .entities
@@ -389,13 +501,22 @@ impl<'m, 'a, S: ByteSource> Checker<'m, 'a, S> {
             extent_budget,
             spill,
             io_error: None,
+            by_rule: FxMap::default(),
         }
     }
 
     fn fail(&mut self, f: RuleFailure) {
+        let key = (f.kind, f.declared_in.clone(), f.rule.clone());
+        let counts = self.by_rule.entry(key).or_default();
         match f.outcome {
-            Outcome::Violated => self.report.violations += 1,
-            Outcome::Error(_) => self.report.errors += 1,
+            Outcome::Violated => {
+                self.report.violations += 1;
+                counts.0 += 1;
+            }
+            Outcome::Error(_) => {
+                self.report.errors += 1;
+                counts.1 += 1;
+            }
         }
         if self.report.failures.len() < self.options.max_failures {
             self.report.failures.push(f);
@@ -403,9 +524,10 @@ impl<'m, 'a, S: ByteSource> Checker<'m, 'a, S> {
     }
 
     /// Starts one evaluation.
-    fn start(&mut self) {
+    fn start(&mut self, kind: RuleKind) {
         self.interp.start(self.options.fuel, self.options.stack);
         self.report.evaluations += 1;
+        self.report.by_kind[kind.index()] += 1;
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -432,6 +554,9 @@ impl<'m, 'a, S: ByteSource> Checker<'m, 'a, S> {
 
     fn instance(&mut self, pos: usize, id: u64, r: &Resolved) {
         self.report.instances += 1;
+        for &e in r.all.iter() {
+            self.report.entity_instances[e as usize] += 1;
+        }
         let inst = Inst::File(id);
         let ir = self.ir;
         for &e in r.all.iter() {
@@ -439,7 +564,7 @@ impl<'m, 'a, S: ByteSource> Checker<'m, 'a, S> {
             // Entity WHERE rules.
             if self.entity_has_rules[e as usize] {
                 for (k, rule) in ent.where_rules.iter().enumerate() {
-                    self.start();
+                    self.start(RuleKind::Where);
                     let mut env = Env::new(Some(Val::Inst(inst.clone())), Some(e));
                     let outcome = match self.interp.eval(&rule.expr, &mut env) {
                         Ok(v) => self.verdict(&v),
@@ -530,7 +655,7 @@ impl<'m, 'a, S: ByteSource> Checker<'m, 'a, S> {
                 if overridden {
                     continue;
                 }
-                self.start();
+                self.start(RuleKind::Derived);
                 let res = self.interp.derived_value(&inst, e, d);
                 let v = match res {
                     Ok(v) => self.conform(v, &d.ty, 0),
@@ -632,7 +757,7 @@ impl<'m, 'a, S: ByteSource> Checker<'m, 'a, S> {
                 let agg = Rc::clone(agg);
                 let mut found = Ok(None);
                 if !only_expr || is_expr(&a.lower) || is_expr(&a.upper) {
-                    self.start();
+                    self.start(RuleKind::Bounds);
                     found = (|| {
                         let lo = self.bound(&a.lower, at.inst, at.scope)?;
                         let hi = self.bound(&a.upper, at.inst, at.scope)?;
@@ -666,7 +791,7 @@ impl<'m, 'a, S: ByteSource> Checker<'m, 'a, S> {
                 TypeRef::String { width: Some(w) } | TypeRef::Binary { width: Some(w) },
                 Val::String(_) | Val::Binary(_),
             ) if !only_expr || is_expr(&w.width) => {
-                self.start();
+                self.start(RuleKind::Bounds);
                 let n = match v {
                     Val::String(s) => s.chars().count() as i64,
                     Val::Binary(b) => b.len() as i64,
@@ -733,8 +858,11 @@ impl<'m, 'a, S: ByteSource> Checker<'m, 'a, S> {
 
     fn type_rules(&mut self, id: u64, attr: &str, t: TypeId, v: &Val) {
         let d = self.ir.defined_type(t);
+        if !d.where_rules.is_empty() {
+            self.report.type_values[t as usize] += 1;
+        }
         for (k, rule) in d.where_rules.iter().enumerate() {
-            self.start();
+            self.start(RuleKind::Where);
             let mut env = Env::new(Some(v.clone()), None::<EntityId>);
             let outcome = match self.interp.eval(&rule.expr, &mut env) {
                 Ok(r) => self.verdict(&r),
@@ -776,7 +904,7 @@ impl<'m, 'a, S: ByteSource> Checker<'m, 'a, S> {
             }
             (TypeRef::Aggregation(a), Val::Agg(agg)) => {
                 if a.unique || a.aggregation == ast::AggregationKind::Set {
-                    self.start();
+                    self.start(RuleKind::AggregateUnique);
                     match self.duplicate(agg) {
                         Ok(None) => {}
                         Ok(Some((i, j))) => self.failure(
@@ -872,7 +1000,7 @@ impl<'m, 'a, S: ByteSource> Checker<'m, 'a, S> {
         let ir = self.ir;
         let inv = &ir.entity(e).inverse[k];
         let inst = Inst::File(id);
-        self.start();
+        self.start(RuleKind::Inverse);
         let checked = (|| -> Result<Option<String>, String> {
             let v = self
                 .interp
@@ -951,7 +1079,7 @@ impl<'m, 'a, S: ByteSource> Checker<'m, 'a, S> {
         let ir = self.ir;
         let ent = ir.entity(e);
         let rule = &ent.unique[k];
-        self.start();
+        self.start(RuleKind::Unique);
         let values = match self.unique_values(id, e, rule) {
             Ok(Some(v)) => v,
             Ok(None) => {
@@ -991,9 +1119,21 @@ impl<'m, 'a, S: ByteSource> Checker<'m, 'a, S> {
         let ir = self.ir;
         let mut tables: Vec<((EntityId, usize), Stash<u64>)> = self.unique.drain().collect();
         tables.sort_unstable_by_key(|t| t.0);
+        let total: u64 = tables.iter().map(|t| t.1.len() as u64).sum();
+        let mut done = 0u64;
+        let progress = self.options.progress.clone();
+        let report = |done: u64, detail: &str| {
+            if let Some(p) = &progress {
+                p.call(RulePhase::Unique, done, total, detail);
+            }
+        };
+        report(0, "");
         for ((e, k), entries) in tables {
             let ent = ir.entity(e);
             let rule = &ent.unique[k];
+            let detail = format!("{}.{}", ent.name, label(rule.label.as_ref(), k));
+            report(done, &format!("sorting the hashes of {detail}"));
+            let size = entries.len() as u64;
             // Sorted within the budget of all UNIQUE hashes.
             let budget = self.options.memory_budget.map(|b| b / 8);
             let entries = match entries.sorted(budget, self.spill.clone()) {
@@ -1004,7 +1144,15 @@ impl<'m, 'a, S: ByteSource> Checker<'m, 'a, S> {
                 }
             };
             let mut start = 0;
+            let mut next = 0;
             while start < entries.len() {
+                if start >= next {
+                    next = start + 4096;
+                    report(
+                        done + start as u64,
+                        &format!("comparing equal hashes of {detail}"),
+                    );
+                }
                 let mut end = start + 1;
                 while end < entries.len() && entries.get(end) >> 32 == entries.get(start) >> 32 {
                     end += 1;
@@ -1055,7 +1203,9 @@ impl<'m, 'a, S: ByteSource> Checker<'m, 'a, S> {
                 }
                 start = end;
             }
+            done += size;
         }
+        report(total, "");
     }
 
     /// Global rules and UNIQUE rules, once the population is known.
@@ -1066,7 +1216,15 @@ impl<'m, 'a, S: ByteSource> Checker<'m, 'a, S> {
 
     fn global_rules(&mut self) {
         let ir = self.ir;
-        for rule in &ir.rules {
+        let total = ir.rules.len() as u64;
+        let progress = self.options.progress.clone();
+        let report = |done: usize, detail: &str| {
+            if let Some(p) = &progress {
+                p.call(RulePhase::Global, done as u64, total, detail);
+            }
+        };
+        for (n, rule) in ir.rules.iter().enumerate() {
+            report(n, &rule.name.name);
             // The extents are aggregates in memory while the rule runs: within
             // a budget, a rule whose extents do not fit is not evaluated.
             let lists: Vec<Option<&Stash<u64>>> = rule
@@ -1082,20 +1240,14 @@ impl<'m, 'a, S: ByteSource> Checker<'m, 'a, S> {
             let size: u64 = lists.iter().flatten().map(|l| l.len() as u64).sum();
             let need = size.saturating_mul(std::mem::size_of::<Val>() as u64 * 2);
             if let Some(b) = self.extent_budget.filter(|&b| need > b as u64) {
-                self.report.evaluations += 1;
-                let message = format!(
-                    "its extents ({size} instances) do not fit in the memory budget ({} MiB)",
-                    b >> 20
-                );
-                self.failure(
-                    RuleKind::Global,
-                    None,
-                    &rule.name.name,
-                    "body".into(),
-                    None,
-                    Outcome::Error(message),
-                    None,
-                );
+                // A limit of this run, not a problem of the file.
+                self.report.not_evaluated.push((
+                    rule.name.name.clone(),
+                    format!(
+                        "its extents ({size} instances) do not fit in the memory budget ({} KiB)",
+                        b >> 10
+                    ),
+                ));
                 continue;
             }
             let extents: Vec<Val> = lists
@@ -1117,6 +1269,7 @@ impl<'m, 'a, S: ByteSource> Checker<'m, 'a, S> {
                 Ok(env) => env,
                 Err(err) => {
                     self.report.evaluations += 1;
+                    self.report.by_kind[RuleKind::Global.index()] += 1;
                     self.failure(
                         RuleKind::Global,
                         None,
@@ -1131,6 +1284,7 @@ impl<'m, 'a, S: ByteSource> Checker<'m, 'a, S> {
             };
             for (k, w) in rule.where_rules.iter().enumerate() {
                 self.report.evaluations += 1;
+                self.report.by_kind[RuleKind::Global.index()] += 1;
                 let outcome = match self.interp.eval(&w.expr, &mut env) {
                     Ok(v) => self.verdict(&v),
                     Err(err) => Some(Outcome::Error(err.0)),
@@ -1148,6 +1302,7 @@ impl<'m, 'a, S: ByteSource> Checker<'m, 'a, S> {
                 }
             }
         }
+        report(ir.rules.len(), "");
     }
 }
 

@@ -3,6 +3,8 @@
 
 //! `ifcforge` command-line tool.
 
+mod check;
+mod live;
 mod step;
 
 use std::path::{Path, PathBuf};
@@ -12,10 +14,11 @@ use std::time::Instant;
 use ifcforge_schema::registry::{self, Match, SchemaEntry};
 use ifcforge_schema::{ParseOptions, SchemaIr, Underlying};
 
-const USAGE: &str = "\
+const USAGE_REST: &str = "\
 ifcforge - openBIM toolkit
 
 USAGE:
+{CHECK}
     ifcforge schema list
         List every known IFC schema version and whether it is downloaded.
 
@@ -66,17 +69,34 @@ USAGE:
     ifcforge --help | --version
 ";
 
+fn usage() -> String {
+    USAGE_REST.replace("{CHECK}", check::USAGE.trim_end_matches('\n'))
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let result = match args.as_slice() {
         [] | ["-h" | "--help" | "help"] => {
-            print!("{USAGE}");
+            print!("{}", usage());
             return ExitCode::SUCCESS;
         }
         ["-V" | "--version"] => {
             println!("ifcforge {}", env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;
+        }
+        ["check", rest @ ..] => {
+            return match check::run(rest) {
+                Ok(code) => code,
+                Err(Failure::Usage) => {
+                    eprint!("invalid arguments\n\n{}", usage());
+                    ExitCode::from(3)
+                }
+                Err(Failure::Message(m)) => {
+                    eprintln!("error: {m}");
+                    ExitCode::from(2)
+                }
+            };
         }
         ["schema", "list"] => schema_list(),
         ["schema", "resolve", name] => schema_resolve(name),
@@ -91,7 +111,7 @@ fn main() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(Failure::Usage) => {
-            eprint!("invalid arguments\n\n{USAGE}");
+            eprint!("invalid arguments\n\n{}", usage());
             ExitCode::from(2)
         }
         Err(Failure::Message(m)) => {

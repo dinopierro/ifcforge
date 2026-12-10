@@ -1,0 +1,153 @@
+name: Release
+
+# Builds the console application for macOS, Linux and Windows and the web
+# application, and publishes them as a GitHub release when a version tag
+# (v1.2.3) is pushed. Run it by hand to build the files without publishing.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  console:
+    name: console ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macos-universal
+            os: macos-14
+            targets: aarch64-apple-darwin x86_64-apple-darwin
+          - name: linux-x86_64
+            os: ubuntu-24.04
+            targets: x86_64-unknown-linux-musl
+          - name: linux-aarch64
+            os: ubuntu-24.04-arm
+            targets: aarch64-unknown-linux-musl
+          - name: windows-x86_64
+            os: windows-2022
+            targets: x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.targets }}
+      - name: musl tools
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Build
+        shell: bash
+        run: |
+          for t in ${{ matrix.targets }}; do
+            cargo build --release --locked -p ifcforge-cli --target "$t"
+          done
+      - name: Package
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          [[ "$GITHUB_REF_TYPE" == tag ]] || version="dev"
+          dir="ifcforge-$version-${{ matrix.name }}"
+          mkdir -p "dist/$dir"
+          case "${{ matrix.name }}" in
+            macos-universal)
+              lipo -create -output "dist/$dir/ifcforge" \
+                target/aarch64-apple-darwin/release/ifcforge \
+                target/x86_64-apple-darwin/release/ifcforge ;;
+            windows-*)
+              cp target/${{ matrix.targets }}/release/ifcforge.exe "dist/$dir/" ;;
+            *)
+              cp target/${{ matrix.targets }}/release/ifcforge "dist/$dir/" ;;
+          esac
+          cp LICENSE README.md docs/console.md docs/report.md docs/formats.md docs/testing.md "dist/$dir/"
+          cd dist
+          if [[ "${{ matrix.name }}" == windows-* ]]; then
+            7z a -tzip "$dir.zip" "$dir" >/dev/null
+          else
+            tar czf "$dir.tar.gz" "$dir"
+          fi
+      - name: Smoke test
+        shell: bash
+        run: |
+          exe=$(ls dist/*/ifcforge* | head -1)
+          "$exe" --version
+          printf "ISO-10303-21;\nHEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;\nDATA;\n#1=IFCCARTESIANPOINT((0.,0.,0.));\nENDSEC;\nEND-ISO-10303-21;\n" > smoke.ifc
+          "$exe" check smoke.ifc --memory 16 --out smoke-report
+          test -s smoke-report/smoke.ifc.report.json
+          test -s smoke-report/smoke.ifc.report.html
+      - uses: actions/upload-artifact@v4
+        with:
+          name: console-${{ matrix.name }}
+          path: dist/*.*z*
+
+  web:
+    name: web application
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Build
+        run: ./scripts/build-web.sh dist/web
+      - name: Package
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          [[ "$GITHUB_REF_TYPE" == tag ]] || version="dev"
+          cp LICENSE docs/web.md docs/report.md docs/formats.md docs/testing.md dist/web/
+          cp -R dist/web dist/pages
+          mv dist/web "dist/ifcforge-$version-web"
+          cd dist && zip -qr "ifcforge-$version-web.zip" "ifcforge-$version-web"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web
+          path: dist/*.zip
+      - uses: actions/upload-pages-artifact@v3
+        if: vars.PAGES_ENABLED == 'true'
+        with:
+          path: dist/pages
+
+  publish:
+    name: publish the release
+    if: github.ref_type == 'tag'
+    needs: [console, web]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: cd dist && sha256sum * > SHA256SUMS.txt
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --title "ifcforge ${GITHUB_REF_NAME#v}" \
+            --notes-file docs/release-notes.md
+
+  pages:
+    name: publish the web application (GitHub Pages)
+    if: github.ref_type == 'tag' && vars.PAGES_ENABLED == 'true'
+    needs: web
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4

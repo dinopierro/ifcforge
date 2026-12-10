@@ -1,0 +1,94 @@
+# The reading and validation report
+
+Every application of ifcforge (console on macOS, Windows and Linux, and the web application) produces the same report for a file, in two forms:
+
+- `<file name>.report.html`: a self-contained page to read in any browser (no external resources, light and dark themes);
+- `<file name>.report.json`: the same content for programs (format described below).
+
+The report says what was read, which schema the file was validated against (with its exact release), every check with what it covered or why it did not apply, every rule of the schema, the problems found, and a verdict.
+
+## Verdict
+
+| `result.outcome` | Shown as | Meaning |
+|---|---|---|
+| `valid` | VALID | The file was read and checked against its schema; no error was found. Warnings may be present (`result.warnings`). |
+| `invalid` | INVALID | Errors were found: syntax, instances against the schema, or rules. |
+| `read_only` | READ, NOT VALIDATED | The file was read but could not be validated: its schema is unknown or its EXPRESS text is not available. |
+| `unreadable` | UNREADABLE | The file could not be read (not STEP, ifcXML or ZIP; damaged archive; fatal error). |
+
+`result.summary` explains the verdict in one sentence; `result.errors` and `result.warnings` count everything found.
+
+## Check statuses
+
+| Status | Meaning |
+|---|---|
+| `passed` | Performed, nothing wrong found. |
+| `failed` | Performed, errors found. |
+| `warnings` | Performed, only warnings found (or part of it could not be done within the memory budget). |
+| `not_applicable` | Does not concern this file; the note says why (for example "the file is not a ZIP archive", "no instances of IfcWall in the file"). |
+| `not_performed` | Concerns the file but was not done: disabled by an option, or an earlier step failed (the note says which). |
+
+## Checks
+
+Checks appear in the order performed. Each has a stable `id`, a `name`, a `description` of what it verifies and against which standard, what it covered (`checked` and `unit`), its `errors` and `warnings`, and a `note`.
+
+| `id` | Check | What it verifies |
+|---|---|---|
+| `container.zip` | ZIP container (ifcZIP) | The central directory (ZIP64 included); one IFC entry is chosen and decompressed (stored or DEFLATE); its data matches the CRC-32 and size of the directory. |
+| `xml.transcode` | ifcXML document (ISO 10303-28) | The XML is well formed, and every element maps to the entity instances and attribute values of the schema; the equivalent STEP data then goes through every check below. |
+| `step.syntax` | STEP syntax (ISO 10303-21) | Markers, sections, statements, instance names, comments, strings and binaries (all editions). |
+| `step.header` | Header section | FILE_DESCRIPTION, FILE_NAME and FILE_SCHEMA are present. |
+| `step.edition3` | Edition 3 sections | ANCHOR, REFERENCE, SIGNATURE and multiple DATA sections, with references resolved. |
+| `schema.identify` | Schema identification | The schema named by the file is a registered IFC release; its EXPRESS text matches its SHA-256 and compiles. Warns when the named schema was never published and the closest one is used. |
+| `schema.instances` | Instances against the schema | Every instance: known and instantiable type, attribute count, `$` and `*` where allowed, value kinds, enumerations, SELECT members, aggregate sizes, widths, references to existing instances of a compatible type. |
+| `schema.complex` | Complex instances | Partial entities in order, forming a combination allowed by the subtype constraints. |
+| `rules.where` | WHERE rules | The domain rules of entities and defined types, on every instance and value they apply to. |
+| `rules.unique` | UNIQUE rules | Uniqueness across all instances of the entity and its subtypes. |
+| `rules.inverse` | Inverse attribute cardinalities | How many instances reference each instance through an inverse attribute. |
+| `rules.aggregates` | Unique aggregate elements | No equal elements in SET and `... OF UNIQUE` aggregates. |
+| `rules.derived` | Derived attribute values | Every derived attribute is evaluated and its value conforms to its type. |
+| `rules.bounds` | Bounds depending on values | Aggregate bounds and widths computed from other attributes. |
+| `rules.global` | Global rules | The RULE declarations, on the extents of their entities. |
+
+A rule fails only when it evaluates to FALSE; UNKNOWN satisfies it (ISO 10303-11). A rule that cannot be evaluated (for example a function that does not terminate within the step budget) counts as an error with the reason.
+
+## Rules of the schema
+
+`rules` lists every rule the schema declares, one row each:
+
+| Field | Meaning |
+|---|---|
+| `kind` | `WHERE`, `UNIQUE`, `INVERSE`, `DERIVE`, `RULE`; `SIZE` and `UNIQUE ELEMENTS` for failures of attribute-level checks |
+| `declared_in`, `rule` | Entity, defined type or global rule; the rule label, attribute name or position (`#2`) |
+| `status` | `passed`, `failed`, `not_applicable` (nothing in the file it applies to), `not_performed` (not evaluated within the memory budget) |
+| `checked` | Instances (entity rules) or values (type rules) it was checked on |
+| `violations`, `errors` | How many times it was FALSE, or could not be evaluated |
+
+In the HTML page the table can be filtered by text and narrowed to the rules with problems.
+
+## What was read
+
+| Field | Content |
+|---|---|
+| `input` | File name, size, format, bytes of STEP data actually read (after decompression or transcoding). |
+| `container` | For ifcZIP: every entry of the archive (name, method, sizes, CRC-32, encryption), the entry read, and whether its data was intact. |
+| `xml` | For ifcXML: root element, namespace, header items, element and instance counts. |
+| `header` | The Part 21 header: edition, implementation level, description, name, time stamp, author, organization, preprocessor, originating system, authorization, FILE_SCHEMA. |
+| `schema` | The name the file declares, the registered schema used (`id`), its `release` and `status`, how it matched (`exact`, `approximate`, `user`), where its EXPRESS text came from and its SHA-256, and the size of the schema (entities, types, functions, global rules). |
+| `content` | Instance count, complex instances, sections, and the instances of every type (`known`: whether the schema defines it). |
+
+## Problems
+
+- `diagnostics`: problems found while reading and checking instances (`severity`, `stage`, `line`, byte `offset`, `instance`, `message`), the first `options.max_items`; `diagnostics_total` counts them all.
+- `rule_failures`: the first failed rules (instance, its `line`, kind, rule, attribute, outcome `violated` or `not evaluable`, detail, and a one-line `text`); `rule_failures_total` counts them all.
+
+For ifcXML, instances are numbered `#1`, `#2`, ... in document order (the numbers of the equivalent STEP data), and `line` is where the instance starts in the XML document; `offset` refers to the equivalent STEP data. See [formats](formats.md).
+
+## Run
+
+- `timings`: milliseconds of each step (`decompress`, `transcode`, `read`, `schema`, `validate`, `rules`, `lines`).
+- `memory`: the budget, the bytes of the instance index in memory, and the bytes written to the spill store (index, decompressed or transcoded data).
+- `options`: strict mode, budget, rules, items listed, schema override.
+- `tool`: name, version, platform (`console (macos aarch64)`, `web (WebAssembly)`, ...), start time.
+
+`report_format` is the version of this layout; it changes only on incompatible changes.

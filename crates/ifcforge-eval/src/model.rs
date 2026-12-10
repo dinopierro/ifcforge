@@ -94,6 +94,8 @@ pub struct Model<'a, S> {
     /// Bytes of the reverse index kept in memory.
     budget: Option<usize>,
     spill: Option<ifcforge_step::spill::SpillFactory>,
+    /// Told how the reverse index is being built.
+    progress: Option<crate::RuleProgress>,
 }
 
 impl<'a, S: ByteSource> Model<'a, S> {
@@ -132,7 +134,14 @@ impl<'a, S: ByteSource> Model<'a, S> {
             constants: RefCell::new(FxMap::default()),
             budget,
             spill: file.options().spill.clone(),
+            progress: None,
         }
+    }
+
+    /// Reports the building of the reverse reference index (a long scan of
+    /// the file, done on first use) to `progress`.
+    pub fn set_progress(&mut self, progress: Option<crate::RuleProgress>) {
+        self.progress = progress;
     }
 
     /// Sets the value of a schema constant, for `#NAME` and `@NAME`.
@@ -416,11 +425,26 @@ impl<'a, S: ByteSource> Model<'a, S> {
         let n = self.file.len();
         let io = |e: std::io::Error| e.to_string();
         let mut refs: Vec<(u64, u8)> = Vec::new();
+        let report = |done: u64, detail: &str| {
+            if let Some(p) = &self.progress {
+                p.call(crate::RulePhase::ReverseIndex, done, n as u64, detail);
+            }
+        };
+        // Passes over the file so far (two without a budget; more, one per
+        // window, within one).
+        let mut pass = 0u32;
         // Targets (positions) of the references of each instance.
-        let mut scan = |f: &mut Targets<'_>| {
+        let mut scan = |what: &str, f: &mut Targets<'_>| {
             let mut targets: Vec<(usize, u8)> = Vec::new();
-            self.file
+            pass += 1;
+            let detail = format!("pass {pass}: {what}");
+            report(0, &detail);
+            let result = self
+                .file
                 .for_each_raw(|u, bytes| {
+                    if u & 0xfff == 0 {
+                        report(u as u64, &detail);
+                    }
                     refs.clear();
                     scan_refs(bytes, &mut refs);
                     refs.sort_unstable();
@@ -433,7 +457,9 @@ impl<'a, S: ByteSource> Model<'a, S> {
                     f(u, &targets);
                     true
                 })
-                .map_err(io)
+                .map_err(io);
+            report(n as u64, &detail);
+            result
         };
         // Without a budget the arrays are built in place, exactly sized.
         // Within one, a window of targets is handled at a time (one pass
@@ -455,16 +481,19 @@ impl<'a, S: ByteSource> Model<'a, S> {
                 offsets.push(0).map_err(io)?;
             }
             let mut failed = None;
-            scan(&mut |_, targets| {
-                for &(t, _) in targets {
-                    if (start..end).contains(&t) {
-                        let c = offsets.get(t).saturating_add(1);
-                        if let Err(e) = offsets.set(t, c) {
-                            failed = Some(e);
+            scan(
+                "counting the references to each instance",
+                &mut |_, targets| {
+                    for &(t, _) in targets {
+                        if (start..end).contains(&t) {
+                            let c = offsets.get(t).saturating_add(1);
+                            if let Err(e) = offsets.set(t, c) {
+                                failed = Some(e);
+                            }
                         }
                     }
-                }
-            })?;
+                },
+            )?;
             if let Some(e) = failed {
                 return Err(e.to_string());
             }
@@ -514,7 +543,7 @@ impl<'a, S: ByteSource> Model<'a, S> {
             };
             let mut placed = true;
             let mut failed = None;
-            scan(&mut |u, targets| {
+            scan("placing the references", &mut |u, targets| {
                 for &(t, slot) in targets {
                     if !(start..end).contains(&t) {
                         continue;

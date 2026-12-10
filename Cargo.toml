@@ -5,7 +5,9 @@ members = [
     "crates/ifcforge-schema",
     "crates/ifcforge-step",
     "crates/ifcforge-eval",
+    "crates/ifcforge-check",
     "tools/ifcforge-cli",
+    "tools/ifcforge-web",
 ]
 
 [workspace.package]
@@ -21,6 +23,7 @@ ifcforge-express = { path = "crates/ifcforge-express", version = "0.1.0" }
 ifcforge-schema = { path = "crates/ifcforge-schema", version = "0.1.0" }
 ifcforge-step = { path = "crates/ifcforge-step", version = "0.1.0" }
 ifcforge-eval = { path = "crates/ifcforge-eval", version = "0.1.0" }
+ifcforge-check = { path = "crates/ifcforge-check", version = "0.1.0" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

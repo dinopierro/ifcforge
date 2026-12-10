@@ -128,7 +128,7 @@ garbage;
         "the header has no FILE_NAME",
         "type name 'ifcwall' is not in upper case",
         "expected an entity instance or ENDSEC;",
-        "the file ends inside a unterminated string",
+        "the file ends inside a string",
         "#1 is defined more than once",
     ] {
         assert!(

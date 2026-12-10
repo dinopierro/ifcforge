@@ -16,6 +16,7 @@
 
 mod codepages;
 mod header;
+pub mod inflate;
 mod lexer;
 mod reader;
 mod scan;
@@ -24,6 +25,7 @@ pub mod spill;
 mod strings;
 mod validate;
 mod value;
+pub mod zip;
 
 pub use header::Header;
 pub use lexer::{LexError, Lexer, Token};
@@ -31,9 +33,9 @@ pub use reader::{
     Anchor, COMPLEX, DataSection, Diagnostic, Diagnostics, ExternalReference, ReadError,
     ReadOptions, Severity, StepFile,
 };
-pub use source::{ByteSource, FileSource};
+pub use source::{ByteSource, FileSource, Progress};
 pub use strings::{Decoded, decode_string};
-pub use validate::{Validation, validate};
+pub use validate::{Validation, validate, validate_with};
 pub use value::{
     Binary, DecodeError, Instance, InstanceBody, MAX_DEPTH, Record, Value, decode_instance,
 };

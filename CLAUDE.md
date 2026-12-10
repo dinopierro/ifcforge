@@ -20,7 +20,10 @@ openBIM SDK built from scratch in Rust on the buildingSMART standards (IFC, IDS,
 - `crates/ifcforge-schema/schemas.tsv` — registry of every IFC schema version (ids, `FILE_SCHEMA` names, status, lenient flag, pinned URL, sha256); single source of truth for the fetch script and the registry module.
 - `crates/ifcforge-step` — Part 21 reader (`scan.rs`: streaming statement splitter, `reader.rs`: open, header/sections, paged index, lazy decoding, `lexer.rs`/`value.rs`: tokens and values, `strings.rs`/`codepages.rs`: string directives, `validate.rs`: instances against the Schema IR, `spill.rs`: arrays within a memory budget, spilled to a store).
 - `crates/ifcforge-eval` — EXPRESS evaluator on a Part 21 population (`val.rs`: run-time values, `model.rs`: typed instances, cache and reverse reference index, `interp.rs`: expressions, statements, calls, derived and inverse attributes, `builtins.rs`: clause 15 built-ins, `like.rs`: LIKE, `rules.rs`: WHERE, UNIQUE, inverse cardinalities, unique aggregate elements, global rules, derived attribute values, bounds depending on values).
-- `tools/ifcforge-cli` — `ifcforge` binary.
+- `crates/ifcforge-check` — reading and validation of a file in any format with the report (`lib.rs`: pipeline and checks, `input.rs`: format detection and ZIP entries, `xml.rs`: streaming XML reader, `ifcxml.rs`: ifcXML to Part 21 transcoder, `report.rs`/`html.rs`: JSON and HTML report). ZIP and DEFLATE are in `ifcforge-step` (`zip.rs`, `inflate.rs`).
+- `tools/ifcforge-cli` — `ifcforge` binary (`check.rs`: the `check` command, schema download and cache).
+- `tools/ifcforge-web` + `web/` — WebAssembly module (raw FFI, no wasm-bindgen; `ffi.rs` is the only `unsafe` module, isolated) and the static page/worker; `scripts/build-web.sh` builds both into `target/web`.
+- `docs/` — user documentation (console, web, report, formats, testing, release notes used by `.github/workflows/release.yml`).
 - `schemas/` — `<id>.exp` files, fetched by `scripts/fetch-schemas.sh` (copyrighted, never commit them or the generated IR).
 - `samples/` — sample IFC files listed in `crates/ifcforge-step/samples.tsv`, fetched by `scripts/fetch-samples.sh` (never commit them).
 
@@ -34,6 +37,9 @@ cargo clippy --workspace --all-targets -- -D warnings
 IFCFORGE_REQUIRE_SCHEMAS=1 IFCFORGE_REQUIRE_SAMPLES=1 cargo test --workspace
 cargo run --release -p ifcforge-cli -- schema info IFC4X3_ADD2
 cargo run --release -p ifcforge-cli -- schema compile-all   # every downloaded version
+cargo run --release -p ifcforge-cli -- check model.ifc --memory 64
+scripts/check-budgets.sh target/release/ifcforge samples/*.ifc   # same verdict at every budget
+./scripts/build-web.sh                                            # web app into target/web
 ```
 
 ## Conventions

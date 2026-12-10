@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use ifcforge_eval::{RuleOptions, check_rules};
+use ifcforge_eval::{RuleKind, RuleOptions, check_rules};
 use ifcforge_schema::{SchemaIr, compile_source_with, registry};
 use ifcforge_step::{FileSource, ReadOptions, StepFile};
 
@@ -65,13 +65,27 @@ fn certification_datasets_satisfy_their_rules() {
         let s = check_rules(&spilled, &schemas[entry.id], &options).unwrap();
         // With no memory at all, only global rules (whose extents are
         // aggregates in memory) are not evaluated, and say so.
-        let other: Vec<_> = s
-            .failures
+        let global = RuleKind::Global.index();
+        let skipped: u64 = s
+            .not_evaluated
             .iter()
-            .filter(|x| !x.to_string().contains("do not fit in the memory budget"))
-            .collect();
+            .map(|(name, _)| {
+                schemas[entry.id]
+                    .rules
+                    .iter()
+                    .find(|g| &g.name.name == name)
+                    .map_or(0, |g| g.where_rules.len() as u64)
+            })
+            .sum();
+        assert_eq!(s.by_kind[global] + skipped, r.by_kind[global], "{name}");
+        let unknown_global = r.unknown - s.unknown;
         assert_eq!(
-            (s.instances, s.evaluations, s.unknown, other.len()),
+            (
+                s.instances,
+                s.evaluations + skipped,
+                s.unknown + unknown_global,
+                s.failures.len()
+            ),
             (r.instances, r.evaluations, r.unknown, r.failures.len()),
             "{name}: spilled indexes"
         );

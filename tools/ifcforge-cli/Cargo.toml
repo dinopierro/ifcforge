@@ -17,6 +17,7 @@ ifcforge-express.workspace = true
 ifcforge-schema.workspace = true
 ifcforge-step.workspace = true
 ifcforge-eval.workspace = true
+ifcforge-check.workspace = true
 
 [lints]
 workspace = true

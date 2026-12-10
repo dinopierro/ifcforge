@@ -1,0 +1,20 @@
+[package]
+name = "ifcforge-check"
+description = "Reading and validation of IFC files (STEP Part 21, ifcXML, ifcZIP) with a detailed report"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+ifcforge-express.workspace = true
+ifcforge-schema.workspace = true
+ifcforge-step.workspace = true
+ifcforge-eval.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

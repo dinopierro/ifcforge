@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Copyright (C) 2026 Dino Pierro and ifcforge contributors -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ifcforge - read and validate IFC files</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <header>
+    <h1>ifcforge</h1>
+    <p class="sub">Read and validate IFC files (STEP, ifcXML, ifcZIP) in your browser. The file never leaves your computer: it is read here, a slice at a time, by a WebAssembly module.</p>
+  </header>
+
+  <section class="panel" aria-labelledby="pick-title">
+    <h2 id="pick-title">1. File</h2>
+    <label id="drop" class="drop" for="file">
+      <input id="file" type="file" accept=".ifc,.ifcxml,.ifczip,.xml,.zip,.stp,.step,.p21">
+      <span id="drop-text">Drop a file here, or choose one (.ifc, .ifcXML, .ifcZIP, .stp)</span>
+    </label>
+  </section>
+
+  <section class="panel" aria-labelledby="opt-title">
+    <h2 id="opt-title">2. Options</h2>
+    <div class="grid">
+      <label class="field">
+        <span>Memory budget (MiB)</span>
+        <input id="memory" type="number" min="0" step="1" placeholder="No limit">
+        <small>Memory for the structures that grow with the file; the rest is spilled to browser storage (OPFS). Empty: no limit.</small>
+      </label>
+      <label class="field">
+        <span>Schema file (optional)</span>
+        <input id="schema" type="file" accept=".exp">
+        <small>An EXPRESS file to validate against instead of the schema the file declares.</small>
+      </label>
+      <label class="check"><input id="rules" type="checkbox" checked> Evaluate the rules of the schema</label>
+      <label class="check"><input id="strict" type="checkbox"> Strict reading (stop at the first deviation from ISO 10303-21)</label>
+    </div>
+  </section>
+
+  <section class="panel">
+    <button id="run" class="primary" disabled>Check the file</button>
+    <span id="status" class="muted" role="status"></span>
+  </section>
+
+  <section id="progress" class="panel" hidden aria-labelledby="progress-title">
+    <div class="progress-head">
+      <span id="overall-icon" class="spinner" aria-hidden="true"></span>
+      <h2 id="progress-title">Progress</h2>
+      <span id="overall" class="muted" aria-live="polite"></span>
+    </div>
+    <ol id="stages"></ol>
+  </section>
+
+  <section id="result" class="panel" hidden aria-labelledby="result-title">
+    <h2 id="result-title">Result</h2>
+    <div id="verdict" class="verdict"></div>
+    <div class="actions">
+      <button id="open-html">Open the report</button>
+      <button id="save-html">Download the HTML report</button>
+      <button id="save-json">Download the JSON report</button>
+    </div>
+    <iframe id="report" title="Report"></iframe>
+  </section>
+
+  <footer>ifcforge <span id="version"></span> &middot; <a href="https://github.com/dinopierro/ifcforge">source code</a> &middot; AGPL-3.0-only</footer>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

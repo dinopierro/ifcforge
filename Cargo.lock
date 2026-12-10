@@ -3,9 +3,22 @@
 version = 4
 
 [[package]]
+name = "ifcforge-check"
+version = "0.1.0"
+dependencies = [
+ "ifcforge-eval",
+ "ifcforge-express",
+ "ifcforge-schema",
+ "ifcforge-step",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "ifcforge-cli"
 version = "0.1.0"
 dependencies = [
+ "ifcforge-check",
  "ifcforge-eval",
  "ifcforge-express",
  "ifcforge-schema",
@@ -44,6 +57,17 @@ version = "0.1.0"
 dependencies = [
  "ifcforge-express",
  "ifcforge-schema",
+]
+
+[[package]]
+name = "ifcforge-web"
+version = "0.1.0"
+dependencies = [
+ "ifcforge-check",
+ "ifcforge-schema",
+ "ifcforge-step",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

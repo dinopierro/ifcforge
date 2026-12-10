@@ -11,6 +11,27 @@ use std::io;
 use std::path::Path;
 
 /// Bytes readable at any offset.
+/// A progress callback: given a count (bytes read, instances checked) now
+/// and then during a long operation.
+#[derive(Clone)]
+pub struct Progress(std::rc::Rc<dyn Fn(u64)>);
+
+impl Progress {
+    pub fn new(f: impl Fn(u64) + 'static) -> Self {
+        Self(std::rc::Rc::new(f))
+    }
+
+    pub fn call(&self, n: u64) {
+        (self.0)(n)
+    }
+}
+
+impl std::fmt::Debug for Progress {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Progress")
+    }
+}
+
 pub trait ByteSource {
     /// Total length in bytes.
     fn len(&self) -> u64;

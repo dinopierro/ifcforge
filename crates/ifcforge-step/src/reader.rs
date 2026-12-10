@@ -36,6 +36,8 @@ pub struct ReadOptions {
     /// temporary file by default where there is a file system; in a browser,
     /// a store over an OPFS file given by the host.
     pub spill: Option<SpillFactory>,
+    /// Called with the bytes scanned so far, after each chunk.
+    pub progress: Option<crate::source::Progress>,
 }
 
 impl Default for ReadOptions {
@@ -47,6 +49,7 @@ impl Default for ReadOptions {
             max_diagnostics: 1000,
             memory_budget: None,
             spill: default_spill(),
+            progress: None,
         }
     }
 }
@@ -434,19 +437,22 @@ impl<S: ByteSource> Opening<'_, S> {
                 return Ok(());
             }
             offset += want as u64;
+            if let Some(p) = &self.file.options.progress {
+                p.call(offset);
+            }
         }
         if let Some(open) = scanner.finish() {
             let (at, what) = match open {
-                Unterminated::Statement(a) => (a, "statement without ';'"),
-                Unterminated::String(a) => (a, "unterminated string"),
-                Unterminated::Comment(a) => (a, "unterminated comment"),
-                Unterminated::Signature(a) => (a, "SIGNATURE section without ENDSEC"),
+                Unterminated::Statement(a) => (a, "a statement (no ';')"),
+                Unterminated::String(a) => (a, "a string"),
+                Unterminated::Comment(a) => (a, "a comment"),
+                Unterminated::Signature(a) => (a, "a SIGNATURE section (no ENDSEC)"),
             };
             self.report(
                 Severity::Error,
                 at,
                 None,
-                format!("the file ends inside a {what}"),
+                format!("the file ends inside {what}"),
             );
         }
         Ok(())

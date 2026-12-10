@@ -4,13 +4,22 @@ Open-source SDK and toolset for openBIM, built on the buildingSMART standards: I
 
 > ⚠️ **Status: early development.** APIs are not stable yet.
 
+## Check an IFC file now
+
+The first tools read and validate IFC files in every exchange format (STEP `.ifc`, `.ifcXML`, `.ifcZIP`), within a memory budget you choose, showing the progress of each step, and write a detailed report of everything read and checked:
+
+- **Console application** for macOS, Windows and Linux: download it from the [latest release](https://github.com/dinopierro/ifcforge/releases/latest) and run `ifcforge check model.ifc`. See [docs/console.md](docs/console.md).
+- **Web application** (WebAssembly): the file is checked in the browser and never uploaded. See [docs/web.md](docs/web.md).
+
+Both produce the same [report](docs/report.md) (HTML and JSON): the exact schema release, every check performed or not applicable and why, every rule of the schema, the problems with their lines, and the verdict. [docs/testing.md](docs/testing.md) explains how to check files on every platform and with different memory budgets; [docs/formats.md](docs/formats.md) how each format is read.
+
 ## Goals
 
 ifcforge aims to cover the openBIM standards published by [buildingSMART International](https://www.buildingsmart.org/):
 
 | Standard | Scope | Status |
 |---|---|---|
-| **IFC 2x3 / IFC 4 / IFC 4.3** (ISO 16739-1:2024) | Parse, author, validate STEP (`.ifc`), XML (`.ifcXML`) and zipped (`.ifcZIP`) models | Planned |
+| **IFC 2x3 / IFC 4 / IFC 4.3** (ISO 16739-1:2024) | Parse, author, validate STEP (`.ifc`), XML (`.ifcXML`) and zipped (`.ifcZIP`) models | Reading and validation ✅, authoring next |
 | **IDS 1.0** | Information Delivery Specification: author and check requirements | Planned |
 | **BCF 2.1 / 3.0** | BIM Collaboration Format: file-based (`.bcfzip`) and BCF API | Planned |
 | **bSDD** | buildingSMART Data Dictionary: lookup and classification | Planned |
@@ -34,6 +43,8 @@ ifcforge aims to cover the openBIM standards published by [buildingSMART Interna
 | [`tools/ifcforge-cli`](tools/ifcforge-cli) | `ifcforge` command-line tool | ✅ |
 | [`crates/ifcforge-step`](crates/ifcforge-step) | Streaming STEP Part 21 reader (editions 1–3) with schema validation; writer next | 🚧 |
 | [`crates/ifcforge-eval`](crates/ifcforge-eval) | EXPRESS evaluator: functions, derived and inverse attributes, and every rule of a schema (WHERE, UNIQUE, inverse cardinalities, global rules) | ✅ |
+| [`crates/ifcforge-check`](crates/ifcforge-check) | Reading and validation of a file in any format (STEP, ifcXML, ifcZIP) with progress and the detailed report | ✅ |
+| [`tools/ifcforge-web`](tools/ifcforge-web), [`web/`](web) | WebAssembly module and page of the web application | ✅ |
 | `crates/ifcforge-model` | Schema-driven runtime with an SDAI-style API | Next |
 | `crates/ifcforge-geometry`, `viewer/` | Geometry engine and viewer | Planned |
 
@@ -60,7 +71,13 @@ cargo run --release -p ifcforge-cli -- schema info IFC4X3_ADD2
 cargo run --release -p ifcforge-cli -- schema list
 cargo run --release -p ifcforge-cli -- schema compile-all
 
-# Read a Part 21 file: header, statistics, validation, one instance
+# Read and validate a file in any format, with the detailed report
+cargo run --release -p ifcforge-cli -- check model.ifczip --memory 256
+
+# Build the web application into target/web
+./scripts/build-web.sh
+
+# Lower-level tools on Part 21 files: header, statistics, validation, one instance
 cargo run --release -p ifcforge-cli -- step info model.ifc
 cargo run --release -p ifcforge-cli -- step check model.ifc
 cargo run --release -p ifcforge-cli -- step check model.ifc --rules   # also the schema's rules

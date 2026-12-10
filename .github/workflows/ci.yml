@@ -42,4 +42,23 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release --target wasm32-unknown-unknown -p ifcforge-express -p ifcforge-schema -p ifcforge-step -p ifcforge-eval
+      - run: cargo build --release --target wasm32-unknown-unknown -p ifcforge-express -p ifcforge-schema -p ifcforge-step -p ifcforge-eval -p ifcforge-check -p ifcforge-web
+
+  console:
+    name: console on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, windows-2022]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release -p ifcforge-cli
+      - name: Fetch sample files
+        shell: bash
+        run: ./scripts/fetch-samples.sh
+      - name: Check samples with several memory budgets
+        shell: bash
+        run: ./scripts/check-budgets.sh target/release/ifcforge samples/4.3.2.0__Simple-Scene__Building-Architecture.ifc samples/2.3.0.1__Simple-Scene__Building-Architecture.ifc

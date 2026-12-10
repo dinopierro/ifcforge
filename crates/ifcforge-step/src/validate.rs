@@ -38,9 +38,24 @@ pub struct Validation {
 
 /// Checks every instance of `file` against `schema`.
 pub fn validate<S: ByteSource>(file: &StepFile<S>, schema: &SchemaIr) -> io::Result<Validation> {
+    validate_with(file, schema, None)
+}
+
+/// [`validate`], calling `progress` now and then with the instances
+/// checked so far.
+pub fn validate_with<S: ByteSource>(
+    file: &StepFile<S>,
+    schema: &SchemaIr,
+    progress: Option<&crate::source::Progress>,
+) -> io::Result<Validation> {
     let mut v = Validator::new(file, schema);
     file.for_each(|pos, decoded| {
         v.checked += 1;
+        if v.checked & 0xffff == 0 {
+            if let Some(p) = progress {
+                p.call(v.checked);
+            }
+        }
         let id = file.id(pos);
         let offset = file.span(pos).0;
         match decoded {

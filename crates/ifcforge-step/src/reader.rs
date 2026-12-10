@@ -13,7 +13,7 @@ use crate::header::Header;
 use crate::lexer::Token;
 use crate::scan::{Flow, HEAD_LEN, Scanner, Statement, Unterminated};
 use crate::source::ByteSource;
-use crate::spill::{Fixed, SpillFactory, SpillVec, TempFileStore};
+use crate::spill::{Fixed, SpillFactory, SpillVec, Stash};
 use crate::value::{DecodeError, Instance, Parser, Record, Value, decode_instance, upper};
 
 /// How to read a file.
@@ -54,7 +54,7 @@ impl Default for ReadOptions {
 /// Temporary files where the platform has a file system.
 fn default_spill() -> Option<SpillFactory> {
     if cfg!(any(unix, windows)) {
-        Some(TempFileStore::factory)
+        Some(SpillFactory::temp_files())
     } else {
         None
     }
@@ -236,7 +236,7 @@ pub struct StepFile<S> {
     /// Ids that do not fit in 32 bits, by entry index.
     big_ids: HashMap<u32, u64>,
     /// Entry indices sorted by id; `None` when the file is already sorted.
-    by_id: Option<SpillVec<u32>>,
+    by_id: Option<Stash<u32>>,
     types: Vec<String>,
 }
 
@@ -340,7 +340,7 @@ struct Opening<'s, S: ByteSource> {
 impl<S: ByteSource> StepFile<S> {
     /// Opens a file: scans it once, keeping only the index in memory.
     pub fn open(source: S, options: ReadOptions) -> Result<Self, ReadError> {
-        let entries = SpillVec::new(options.memory_budget, options.spill);
+        let entries = SpillVec::new(options.memory_budget, options.spill.clone());
         let mut file = StepFile {
             source,
             diagnostics: Diagnostics::new(options.max_diagnostics),
@@ -790,6 +790,44 @@ impl<S: ByteSource> Opening<'_, S> {
         }
     }
 
+    /// The order of the instances by id, for files whose ids are not
+    /// ascending: sorted in memory without a budget (4 bytes per instance);
+    /// within one, sorted in spilled runs and merged, keeping a quarter of
+    /// the budget for the result and the rest for the index.
+    fn order_by_id(&mut self) -> io::Result<()> {
+        let f = &self.file;
+        let n = f.entries.len();
+        let spill = f.options.spill.clone();
+        let Some(budget) = f.options.memory_budget else {
+            let mut order: Vec<u32> = (0..n as u32).collect();
+            order.sort_by_key(|&i| f.id_at(i as usize));
+            self.file.by_id = Some(Stash::Memory(order));
+            return Ok(());
+        };
+        let mut pairs: Stash<(u64, u32)> = Stash::new(Some(budget / 4), spill.clone());
+        for i in 0..n {
+            pairs.push((f.id_at(i), i as u32))?;
+        }
+        let pairs = pairs.sorted(Some(budget / 2), spill.clone())?;
+        let mut order: SpillVec<u32> = SpillVec::new(Some(budget / 4), spill);
+        let mut buf = vec![(0u64, 0u32); 4096];
+        let mut start = 0;
+        while start < n {
+            let len = buf.len().min(n - start);
+            pairs.read_range(start, &mut buf[..len])?;
+            for &(_, i) in &buf[..len] {
+                order.push(i)?;
+            }
+            start += len;
+        }
+        if pairs.failed() {
+            return Err(io::Error::other("reading the spilled order failed"));
+        }
+        drop(pairs);
+        self.file.by_id = Some(Stash::Spilled(order));
+        self.file.entries.set_budget(Some(budget - budget / 4))
+    }
+
     fn finish(&mut self) {
         match self.section {
             Section::End => {}
@@ -820,27 +858,10 @@ impl<S: ByteSource> Opening<'_, S> {
             ),
         }
         if !self.sorted {
-            // Sorted in memory (4 bytes per instance for a moment), then kept
-            // within the budget with the index: a quarter for this order.
-            let f = &self.file;
-            let mut order: Vec<u32> = (0..f.entries.len() as u32).collect();
-            order.sort_by_key(|&i| f.id_at(i as usize));
-            let budget = f.options.memory_budget;
-            let mut by_id = SpillVec::new(budget.map(|b| b / 4), f.options.spill);
-            let mut stored = Ok(());
-            for i in order {
-                stored = by_id.push(i);
-                if stored.is_err() {
-                    break;
-                }
-            }
-            let stored =
-                stored.and_then(|()| self.file.entries.set_budget(budget.map(|b| b - b / 4)));
-            if let Err(e) = stored {
+            if let Err(e) = self.order_by_id() {
                 self.fatal = Some(ReadError::Io(e));
                 return;
             }
-            self.file.by_id = Some(by_id);
         }
         // Duplicate names.
         let n = self.file.entries.len();
@@ -904,20 +925,20 @@ impl<S: ByteSource> StepFile<S> {
     /// Bytes used by the index.
     pub fn index_bytes(&self) -> usize {
         self.entries.resident_bytes()
-            + self.by_id.as_ref().map_or(0, SpillVec::resident_bytes)
+            + self.by_id.as_ref().map_or(0, Stash::resident_bytes)
             + self.big_ids.len() * 24
             + self.types.iter().map(|t| t.len() + 24).sum::<usize>()
     }
 
     /// Bytes of the index written to the spill store.
     pub fn spilled_bytes(&self) -> u64 {
-        self.entries.spilled_bytes() + self.by_id.as_ref().map_or(0, SpillVec::spilled_bytes)
+        self.entries.spilled_bytes() + self.by_id.as_ref().map_or(0, Stash::spilled_bytes)
     }
 
     /// Whether reading the spilled index back failed: lookups since then
     /// may have missed instances.
     pub fn spill_failed(&self) -> bool {
-        self.entries.failed() || self.by_id.as_ref().is_some_and(SpillVec::failed)
+        self.entries.failed() || self.by_id.as_ref().is_some_and(Stash::failed)
     }
 
     /// Distinct type names of simple instances (upper case).

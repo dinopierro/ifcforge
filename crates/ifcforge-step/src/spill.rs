@@ -14,6 +14,7 @@ use std::cell::{Cell, RefCell};
 use std::fs::File;
 use std::io;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 /// Where spilled pages go: bytes written once at increasing offsets and
 /// read back at any offset.
@@ -22,8 +23,32 @@ pub trait SpillStore {
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<()>;
 }
 
-/// Creates a spill store when an array first exceeds its budget.
-pub type SpillFactory = fn() -> io::Result<Box<dyn SpillStore>>;
+/// Creates a spill store when an array first exceeds its budget. A
+/// closure, so that a host can capture what its store needs (for example
+/// an OPFS directory handle in a browser).
+#[derive(Clone)]
+pub struct SpillFactory(Rc<dyn Fn() -> io::Result<Box<dyn SpillStore>>>);
+
+impl SpillFactory {
+    pub fn new(make: impl Fn() -> io::Result<Box<dyn SpillStore>> + 'static) -> Self {
+        Self(Rc::new(make))
+    }
+
+    /// Temporary files ([`TempFileStore`]).
+    pub fn temp_files() -> Self {
+        Self::new(|| Ok(Box::new(TempFileStore::new()?)))
+    }
+
+    pub fn make(&self) -> io::Result<Box<dyn SpillStore>> {
+        (self.0)()
+    }
+}
+
+impl std::fmt::Debug for SpillFactory {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SpillFactory")
+    }
+}
 
 /// A spill store in a new file of the system temporary directory, removed
 /// when the store is dropped (on Unix, as soon as it is opened).
@@ -71,11 +96,6 @@ impl TempFileStore {
             }
         }
         Err(last.unwrap_or_else(|| io::Error::other("no temporary file name available")))
-    }
-
-    /// A [`SpillFactory`] for temporary files.
-    pub fn factory() -> io::Result<Box<dyn SpillStore>> {
-        Ok(Box::new(Self::new()?))
     }
 }
 
@@ -308,10 +328,10 @@ impl<T: Fixed> SpillVec<T> {
                 continue;
             };
             if self.store.is_none() {
-                let factory = self.factory.ok_or_else(|| {
+                let factory = self.factory.as_ref().ok_or_else(|| {
                     io::Error::other("memory budget exceeded and no spill store available")
                 })?;
-                self.store = Some(factory()?);
+                self.store = Some(factory.make()?);
                 // A few cached blocks for reading spilled pages back.
                 let blocks = (self.budget / 8 / (BLOCK * T::SIZE).max(1)).clamp(16, 4096);
                 *self.cache.borrow_mut() = (0..blocks)
@@ -428,6 +448,36 @@ impl<T: Fixed> SpillVec<T> {
         slot.items[i & (BLOCK - 1)]
     }
 
+    /// Reads the items from `start` into `out` (`start + out.len() <=
+    /// len`), with one read per spilled page.
+    pub fn read_range(&self, start: usize, out: &mut [T]) -> io::Result<()> {
+        let mut done = 0;
+        let mut bytes = Vec::new();
+        while done < out.len() {
+            let i = start + done;
+            let in_page = i & (PAGE - 1);
+            let n = (PAGE - in_page).min(out.len() - done);
+            match &self.pages[i >> PAGE_BITS] {
+                Page::Resident(page) => {
+                    out[done..done + n].copy_from_slice(&page[in_page..in_page + n]);
+                }
+                Page::Spilled(offset) => {
+                    bytes.resize(n * T::SIZE, 0);
+                    let store = self
+                        .store
+                        .as_ref()
+                        .ok_or_else(|| io::Error::other("spilled page without a store"))?;
+                    store.read_at(*offset + (in_page * T::SIZE) as u64, &mut bytes)?;
+                    for (k, chunk) in bytes.chunks_exact(T::SIZE).enumerate() {
+                        out[done + k] = T::take(chunk);
+                    }
+                }
+            }
+            done += n;
+        }
+        Ok(())
+    }
+
     /// Whether reading a spilled page failed (the items read were zero).
     pub fn failed(&self) -> bool {
         self.failed.get()
@@ -448,6 +498,160 @@ impl<T: Fixed> SpillVec<T> {
     /// Items in order.
     pub fn iter(&self) -> impl Iterator<Item = T> + '_ {
         (0..self.len).map(|i| self.get(i))
+    }
+}
+
+/// Items kept in memory without a budget, or in a [`SpillVec`] within one;
+/// sortable within the same budget.
+#[derive(Debug)]
+pub enum Stash<T: Fixed> {
+    Memory(Vec<T>),
+    Spilled(SpillVec<T>),
+}
+
+impl<T: Fixed> Stash<T> {
+    pub fn new(budget: Option<usize>, spill: Option<SpillFactory>) -> Self {
+        match budget {
+            None => Stash::Memory(Vec::new()),
+            Some(b) => Stash::Spilled(SpillVec::new(Some(b), spill)),
+        }
+    }
+
+    pub fn push(&mut self, item: T) -> io::Result<()> {
+        match self {
+            Stash::Memory(v) => {
+                v.push(item);
+                Ok(())
+            }
+            Stash::Spilled(v) => v.push(item),
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        match self {
+            Stash::Memory(v) => v.len(),
+            Stash::Spilled(v) => v.len(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    #[inline]
+    pub fn get(&self, i: usize) -> T {
+        match self {
+            Stash::Memory(v) => v[i],
+            Stash::Spilled(v) => v.get(i),
+        }
+    }
+
+    /// Reads the items from `start` into `out`.
+    pub fn read_range(&self, start: usize, out: &mut [T]) -> io::Result<()> {
+        match self {
+            Stash::Memory(v) => {
+                out.copy_from_slice(&v[start..start + out.len()]);
+                Ok(())
+            }
+            Stash::Spilled(v) => v.read_range(start, out),
+        }
+    }
+
+    pub fn resident_bytes(&self) -> usize {
+        match self {
+            Stash::Memory(v) => v.capacity() * std::mem::size_of::<T>(),
+            Stash::Spilled(v) => v.resident_bytes(),
+        }
+    }
+
+    pub fn spilled_bytes(&self) -> u64 {
+        match self {
+            Stash::Memory(_) => 0,
+            Stash::Spilled(v) => v.spilled_bytes(),
+        }
+    }
+
+    pub fn failed(&self) -> bool {
+        matches!(self, Stash::Spilled(v) if v.failed())
+    }
+
+    /// The items in ascending order. Without a budget, or when they fit in
+    /// half of it, they are sorted in memory; otherwise sorted runs are
+    /// spilled and merged, with at most about `budget` bytes in memory.
+    pub fn sorted(self, budget: Option<usize>, spill: Option<SpillFactory>) -> io::Result<Self>
+    where
+        T: Ord,
+    {
+        let v = match self {
+            Stash::Memory(mut v) => {
+                v.sort_unstable();
+                return Ok(Stash::Memory(v));
+            }
+            Stash::Spilled(v) => v,
+        };
+        let n = v.len();
+        let budget = budget.unwrap_or(usize::MAX);
+        let run = (budget / 2 / T::SIZE).max(PAGE);
+        if n <= run {
+            let mut items = vec![T::default(); n];
+            v.read_range(0, &mut items)?;
+            drop(v);
+            items.sort_unstable();
+            return Ok(Stash::Memory(items));
+        }
+        // Sorted runs, one after the other.
+        let mut runs: SpillVec<T> = SpillVec::new(Some(budget / 8), spill.clone());
+        let mut buf = vec![T::default(); run];
+        let mut bounds = Vec::new();
+        let mut start = 0;
+        while start < n {
+            let len = run.min(n - start);
+            v.read_range(start, &mut buf[..len])?;
+            buf[..len].sort_unstable();
+            for &x in &buf[..len] {
+                runs.push(x)?;
+            }
+            bounds.push((start, start + len));
+            start += len;
+        }
+        drop(buf);
+        drop(v);
+        // Merge, reading each run through a small buffer.
+        let k = bounds.len();
+        let chunk = (budget / 4 / k.max(1) / T::SIZE).clamp(256, PAGE);
+        let mut buffers: Vec<(Vec<T>, usize)> = Vec::with_capacity(k);
+        let mut next: Vec<usize> = Vec::with_capacity(k);
+        let mut heap = std::collections::BinaryHeap::with_capacity(k);
+        for (r, &(a, b)) in bounds.iter().enumerate() {
+            let len = chunk.min(b - a);
+            let mut items = vec![T::default(); len];
+            runs.read_range(a, &mut items)?;
+            heap.push(std::cmp::Reverse((items[0], r)));
+            buffers.push((items, 1));
+            next.push(a + len);
+        }
+        let mut out: SpillVec<T> = SpillVec::new(Some(budget / 4), spill);
+        while let Some(std::cmp::Reverse((x, r))) = heap.pop() {
+            out.push(x)?;
+            let (items, at) = &mut buffers[r];
+            if *at == items.len() {
+                let end = bounds[r].1;
+                let len = chunk.min(end - next[r]);
+                if len == 0 {
+                    continue;
+                }
+                items.truncate(len);
+                runs.read_range(next[r], items)?;
+                next[r] += len;
+                *at = 0;
+            }
+            heap.push(std::cmp::Reverse((items[*at], r)));
+            *at += 1;
+        }
+        if runs.failed() {
+            return Err(io::Error::other("reading spilled runs failed"));
+        }
+        Ok(Stash::Spilled(out))
     }
 }
 
@@ -481,7 +685,8 @@ mod tests {
     #[test]
     fn spills_beyond_the_budget_and_reads_back() {
         let n = PAGE * 5 + 123;
-        let mut v: SpillVec<(u32, u8)> = SpillVec::new(Some(PAGE * 8), Some(memory_store));
+        let mut v: SpillVec<(u32, u8)> =
+            SpillVec::new(Some(PAGE * 8), Some(SpillFactory::new(memory_store)));
         for i in 0..n {
             v.push((i as u32, (i % 251) as u8)).unwrap();
         }
@@ -495,13 +700,37 @@ mod tests {
 
     #[test]
     fn temporary_files_work() {
-        let mut v: SpillVec<u64> = SpillVec::new(Some(0), Some(TempFileStore::factory));
+        let mut v: SpillVec<u64> = SpillVec::new(Some(0), Some(SpillFactory::temp_files()));
         for i in 0..(PAGE * 2 + 5) as u64 {
             v.push(i * 3).unwrap();
         }
         assert_eq!(v.spilled_bytes(), (PAGE * 2 * 8) as u64);
         assert_eq!(v.get(PAGE + 17), (PAGE as u64 + 17) * 3);
         assert_eq!(v.get(PAGE * 2 + 4), (PAGE as u64 * 2 + 4) * 3);
+    }
+
+    #[test]
+    fn sorts_within_a_budget() {
+        let n = PAGE * 9 + 77;
+        let mut s: Stash<(u64, u32)> =
+            Stash::new(Some(PAGE * 4), Some(SpillFactory::new(memory_store)));
+        for i in 0..n as u64 {
+            s.push(((i * 2_654_435_761) % 1_000_003, i as u32)).unwrap();
+        }
+        let sorted = s
+            .sorted(Some(PAGE * 4), Some(SpillFactory::new(memory_store)))
+            .unwrap();
+        assert!(matches!(sorted, Stash::Spilled(_)));
+        assert_eq!(sorted.len(), n);
+        let mut seen = vec![false; n];
+        for i in 0..n {
+            let x = sorted.get(i);
+            if i > 0 {
+                assert!(sorted.get(i - 1) <= x);
+            }
+            seen[x.1 as usize] = true;
+        }
+        assert!(seen.iter().all(|&b| b));
     }
 
     #[test]

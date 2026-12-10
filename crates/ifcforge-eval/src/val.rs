@@ -101,11 +101,39 @@ pub enum Inst {
     Local(Rc<LocalInst>),
 }
 
-/// An instance created by entity constructors (and `||`).
-#[derive(Debug, Clone)]
+/// An instance created by entity constructors (and `||`). Instances are
+/// shared by reference: changing an attribute through one variable changes
+/// it for every variable and aggregate holding the instance.
+#[derive(Clone)]
 pub struct LocalInst {
     /// Partial entities: entity and its own explicit attribute values.
-    pub partials: Vec<(EntityId, Vec<Val>)>,
+    pub partials: std::cell::RefCell<Vec<(EntityId, Vec<Val>)>>,
+}
+
+impl LocalInst {
+    pub fn new(partials: Vec<(EntityId, Vec<Val>)>) -> Self {
+        Self {
+            partials: std::cell::RefCell::new(partials),
+        }
+    }
+
+    /// The partial entities (an instance may hold itself: never printed).
+    pub fn entities(&self) -> Vec<EntityId> {
+        self.partials.borrow().iter().map(|(e, _)| *e).collect()
+    }
+}
+
+impl std::fmt::Debug for LocalInst {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.partials.try_borrow() {
+            Ok(p) => write!(
+                f,
+                "LocalInst{:?}",
+                p.iter().map(|(e, _)| e).collect::<Vec<_>>()
+            ),
+            Err(_) => f.write_str("LocalInst(changing)"),
+        }
+    }
 }
 
 impl Inst {

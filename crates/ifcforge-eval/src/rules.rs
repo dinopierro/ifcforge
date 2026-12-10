@@ -21,6 +21,7 @@ use std::rc::Rc;
 
 use ifcforge_express::ast;
 use ifcforge_schema::{Bound, EntityId, SchemaIr, TypeId, TypeRef, Underlying};
+use ifcforge_step::spill::{SpillFactory, Stash};
 use ifcforge_step::{ByteSource, StepFile};
 
 use crate::fast::FxMap;
@@ -117,10 +118,13 @@ pub struct RuleOptions {
     pub stack: usize,
     /// Failures kept at most (the rest are only counted).
     pub max_failures: usize,
-    /// Bytes of the reverse reference index (inverse attributes, USEDIN,
-    /// ROLESOF) kept in memory (`None`: no limit); the rest is spilled as
-    /// the file's options say. It takes 4 bytes per instance and 5 per
-    /// reference.
+    /// Bytes kept in memory by the structures that grow with the population
+    /// (`None`: no limit), the rest being spilled as the file's options say:
+    /// three quarters for the reverse reference index (inverse attributes,
+    /// USEDIN, ROLESOF; 4 bytes per instance and 5 per reference), an eighth
+    /// for the UNIQUE hashes (8 bytes per instance concerned, sorted within
+    /// the budget), an eighth for the extents of global rules (a global rule
+    /// whose extents do not fit is reported as not evaluable).
     pub memory_budget: Option<usize>,
 }
 
@@ -163,7 +167,7 @@ pub fn check_rules<S: ByteSource>(
     ir: &SchemaIr,
     options: &RuleOptions,
 ) -> io::Result<RuleReport> {
-    let model = Model::with_budget(file, ir, options.memory_budget);
+    let model = Model::with_budget(file, ir, options.memory_budget.map(|b| b - b / 4));
     let mut checker = Checker::new(&model, options, true);
     let mut io_err = None;
     file.for_each(|pos, inst| {
@@ -180,7 +184,10 @@ pub fn check_rules<S: ByteSource>(
         return Err(e);
     }
     checker.population_rules();
-    if file.spill_failed() {
+    if let Some(e) = checker.io_error.take() {
+        return Err(e);
+    }
+    if checker.extents.iter().any(Stash::failed) || file.spill_failed() {
         return Err(io::Error::other(
             "reading the spilled instance index failed",
         ));
@@ -197,7 +204,7 @@ pub fn check_instance<S: ByteSource>(
     id: u64,
     options: &RuleOptions,
 ) -> RuleReport {
-    let model = Model::with_budget(file, ir, options.memory_budget);
+    let model = Model::with_budget(file, ir, options.memory_budget.map(|b| b - b / 4));
     let mut checker = Checker::new(&model, options, false);
     match (file.position(id), model.resolve(id)) {
         (Some(pos), Ok(r)) => checker.instance(pos, id, &r),
@@ -244,11 +251,17 @@ struct Checker<'m, 'a, S> {
     /// For each UNIQUE rule, its instances: a 32-bit hash of their values
     /// (high half) and their position (low half), 8 bytes each. Sorted at
     /// the end, equal hashes are compared value by value.
-    unique: FxMap<(EntityId, usize), Vec<u64>>,
+    unique: FxMap<(EntityId, usize), Stash<u64>>,
     /// For each entity in the FOR list of a global rule, its index in
     /// `extents`.
     extent_of: Vec<Option<usize>>,
-    extents: Vec<Vec<u64>>,
+    extents: Vec<Stash<u64>>,
+    /// Bytes for the UNIQUE hashes of one rule, and for the extents.
+    unique_budget: Option<usize>,
+    extent_budget: Option<usize>,
+    spill: Option<SpillFactory>,
+    /// First error of the spill store.
+    io_error: Option<io::Error>,
 }
 
 impl<'m, 'a, S: ByteSource> Checker<'m, 'a, S> {
@@ -329,6 +342,12 @@ impl<'m, 'a, S: ByteSource> Checker<'m, 'a, S> {
             }
         }
         let interp = Interp::new(model);
+        // An eighth of the budget for the UNIQUE hashes, an eighth for the
+        // extents of global rules (the reverse index has the rest).
+        let spill = model.file.options().spill.clone();
+        let unique_rules: usize = ir.entities.iter().map(|e| e.unique.len()).sum();
+        let unique_budget = options.memory_budget.map(|b| b / 8 / unique_rules.max(1));
+        let extent_budget = options.memory_budget.map(|b| b / 8);
         let mut extent_of = vec![None; ir.entities.len()];
         let mut extents = Vec::new();
         if population {
@@ -337,7 +356,7 @@ impl<'m, 'a, S: ByteSource> Checker<'m, 'a, S> {
                     if let Some(e) = interp.entity_named(&name.name) {
                         if extent_of[e as usize].is_none() {
                             extent_of[e as usize] = Some(extents.len());
-                            extents.push(Vec::new());
+                            extents.push(Stash::new(extent_budget, spill.clone()));
                         }
                     }
                 }
@@ -366,6 +385,10 @@ impl<'m, 'a, S: ByteSource> Checker<'m, 'a, S> {
             unique: FxMap::default(),
             extent_of,
             extents,
+            unique_budget,
+            extent_budget,
+            spill,
+            io_error: None,
         }
     }
 
@@ -452,7 +475,9 @@ impl<'m, 'a, S: ByteSource> Checker<'m, 'a, S> {
                     self.unique(pos, id, e, k);
                 }
                 if let Some(x) = self.extent_of[e as usize] {
-                    self.extents[x].push(id);
+                    if let Err(err) = self.extents[x].push(id) {
+                        self.io_error.get_or_insert(err);
+                    }
                 }
             }
         }
@@ -949,32 +974,45 @@ impl<'m, 'a, S: ByteSource> Checker<'m, 'a, S> {
             return;
         };
         let h = unique_hash(&values, &self.keys);
-        self.unique
+        let (budget, spill) = (self.unique_budget, &self.spill);
+        let pushed = self
+            .unique
             .entry((e, k))
-            .or_default()
+            .or_insert_with(|| Stash::new(budget, spill.clone()))
             .push((h << 32) | u64::from(pos));
+        if let Err(err) = pushed {
+            self.io_error.get_or_insert(err);
+        }
     }
 
     /// Compares the instances of each UNIQUE rule whose values hash
     /// equally; each instance equal to an earlier one is a violation.
     fn unique_duplicates(&mut self) {
         let ir = self.ir;
-        let mut tables: Vec<((EntityId, usize), Vec<u64>)> = self.unique.drain().collect();
+        let mut tables: Vec<((EntityId, usize), Stash<u64>)> = self.unique.drain().collect();
         tables.sort_unstable_by_key(|t| t.0);
-        for ((e, k), mut entries) in tables {
+        for ((e, k), entries) in tables {
             let ent = ir.entity(e);
             let rule = &ent.unique[k];
-            entries.sort_unstable();
+            // Sorted within the budget of all UNIQUE hashes.
+            let budget = self.options.memory_budget.map(|b| b / 8);
+            let entries = match entries.sorted(budget, self.spill.clone()) {
+                Ok(entries) => entries,
+                Err(err) => {
+                    self.io_error.get_or_insert(err);
+                    return;
+                }
+            };
             let mut start = 0;
             while start < entries.len() {
                 let mut end = start + 1;
-                while end < entries.len() && entries[end] >> 32 == entries[start] >> 32 {
+                while end < entries.len() && entries.get(end) >> 32 == entries.get(start) >> 32 {
                     end += 1;
                 }
                 if end - start > 1 {
                     // Distinct values met so far in this run (by id).
                     let mut reps: Vec<(u64, Vec<Val>)> = Vec::new();
-                    for &x in &entries[start..end] {
+                    for x in (start..end).map(|i| entries.get(i)) {
                         let id = self.interp.m.file.id((x & 0xffff_ffff) as usize);
                         self.interp.start(self.options.fuel, self.options.stack);
                         let found = (|| -> Result<Seen, crate::EvalError> {
@@ -1029,19 +1067,46 @@ impl<'m, 'a, S: ByteSource> Checker<'m, 'a, S> {
     fn global_rules(&mut self) {
         let ir = self.ir;
         for rule in &ir.rules {
-            let mut size = 0u64;
-            let extents: Vec<Val> = rule
+            // The extents are aggregates in memory while the rule runs: within
+            // a budget, a rule whose extents do not fit is not evaluated.
+            let lists: Vec<Option<&Stash<u64>>> = rule
                 .entities
                 .iter()
                 .map(|name| {
-                    let ids = self
-                        .interp
+                    self.interp
                         .entity_named(&name.name)
                         .and_then(|e| self.extent_of[e as usize])
-                        .map(|x| self.extents[x].as_slice())
-                        .unwrap_or(&[]);
-                    size += ids.len() as u64;
-                    let items = ids.iter().map(|&id| Val::Inst(Inst::File(id))).collect();
+                        .map(|x| &self.extents[x])
+                })
+                .collect();
+            let size: u64 = lists.iter().flatten().map(|l| l.len() as u64).sum();
+            let need = size.saturating_mul(std::mem::size_of::<Val>() as u64 * 2);
+            if let Some(b) = self.extent_budget.filter(|&b| need > b as u64) {
+                self.report.evaluations += 1;
+                let message = format!(
+                    "its extents ({size} instances) do not fit in the memory budget ({} MiB)",
+                    b >> 20
+                );
+                self.failure(
+                    RuleKind::Global,
+                    None,
+                    &rule.name.name,
+                    "body".into(),
+                    None,
+                    Outcome::Error(message),
+                    None,
+                );
+                continue;
+            }
+            let extents: Vec<Val> = lists
+                .iter()
+                .map(|l| {
+                    let items = match l {
+                        Some(l) => (0..l.len())
+                            .map(|i| Val::Inst(Inst::File(l.get(i))))
+                            .collect(),
+                        None => Vec::new(),
+                    };
                     Val::Agg(Rc::new(Agg::new(AggKind::Set, items)))
                 })
                 .collect();

@@ -131,7 +131,7 @@ impl<'a, S: ByteSource> Model<'a, S> {
                 .collect(),
             constants: RefCell::new(FxMap::default()),
             budget,
-            spill: file.options().spill,
+            spill: file.options().spill.clone(),
         }
     }
 
@@ -445,7 +445,7 @@ impl<'a, S: ByteSource> Model<'a, S> {
         };
         let window_targets = off_budget.map_or(n.max(1), |b| (b / 8).max(PAGE));
         let window_refs = user_budget.map_or(usize::MAX, |b| (b / 10).max(PAGE));
-        let mut offsets: SpillVec<u32> = SpillVec::new(off_budget, self.spill);
+        let mut offsets: SpillVec<u32> = SpillVec::new(off_budget, self.spill.clone());
         // Pass 1: offsets[t] = references to instances 0..=t.
         let mut total: u64 = 0;
         let mut start = 0;
@@ -481,9 +481,11 @@ impl<'a, S: ByteSource> Model<'a, S> {
         // target's range (so users come in descending order, reversed
         // afterwards); the ends move down to the starts.
         let user_part = user_budget.map(|b| b - b / 5);
-        let mut users: SpillVec<u32> = SpillVec::new(user_part, self.spill);
-        let mut slots: SpillVec<u8> =
-            SpillVec::new(user_budget.zip(user_part).map(|(b, u)| b - u), self.spill);
+        let mut users: SpillVec<u32> = SpillVec::new(user_part, self.spill.clone());
+        let mut slots: SpillVec<u8> = SpillVec::new(
+            user_budget.zip(user_part).map(|(b, u)| b - u),
+            self.spill.clone(),
+        );
         let direct = self.budget.is_none();
         let mut start = 0;
         while start < n {

@@ -63,8 +63,15 @@ fn certification_datasets_satisfy_their_rules() {
             ..RuleOptions::default()
         };
         let s = check_rules(&spilled, &schemas[entry.id], &options).unwrap();
+        // With no memory at all, only global rules (whose extents are
+        // aggregates in memory) are not evaluated, and say so.
+        let other: Vec<_> = s
+            .failures
+            .iter()
+            .filter(|x| !x.to_string().contains("do not fit in the memory budget"))
+            .collect();
         assert_eq!(
-            (s.instances, s.evaluations, s.unknown, s.failures.len()),
+            (s.instances, s.evaluations, s.unknown, other.len()),
             (r.instances, r.evaluations, r.unknown, r.failures.len()),
             "{name}: spilled indexes"
         );

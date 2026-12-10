@@ -47,34 +47,106 @@ const DATA_ERRORS: &[&str] = &[
 
 struct Generator<'a> {
     ir: &'a SchemaIr,
-    /// Instantiable entities compatible with each entity.
-    concrete: Vec<Vec<EntityId>>,
-    /// Id of the instance of each instantiable entity in each variant.
-    ids: Vec<Option<u64>>,
+    /// The partial entities of each generated instance kind: one entity
+    /// for a simple instance, a valid combination for a complex one.
+    kinds: Vec<Vec<EntityId>>,
+    /// Whether each kind is a simple instance (of `kinds[k][0]`).
+    simple: Vec<bool>,
+    /// Kinds whose instances are of each entity.
+    concrete: Vec<Vec<usize>>,
 }
 
 impl<'a> Generator<'a> {
     fn new(ir: &'a SchemaIr) -> Self {
         let n = ir.entities.len();
-        let instantiable: Vec<EntityId> = ir
+        let usable = |e: &ifcforge_schema::Entity| !e.is_abstract && !e.referenced_only;
+        let mut kinds: Vec<Vec<EntityId>> = Vec::new();
+        let mut simple = Vec::new();
+        for e in ir.entities.iter().filter(|e| usable(e)) {
+            if ir.is_instantiable(e.id) {
+                kinds.push(vec![e.id]);
+                simple.push(true);
+            }
+        }
+        // Complex instances: entities that exist only in combination, and a
+        // few combinations of the subtypes under each AND/ANDOR constraint.
+        let union = |a: EntityId, b: EntityId| {
+            let mut set = ir.supertype_closure(a);
+            set.extend(ir.supertype_closure(b));
+            set.sort_unstable();
+            set.dedup();
+            set
+        };
+        let mut combos: Vec<Vec<EntityId>> = Vec::new();
+        for e in ir
             .entities
             .iter()
-            .filter(|e| !e.is_abstract && !e.referenced_only && ir.is_instantiable(e.id))
-            .map(|e| e.id)
-            .collect();
-        let mut concrete = vec![Vec::new(); n];
-        for &c in &instantiable {
-            for (e, list) in concrete.iter_mut().enumerate() {
-                if ir.is_subtype_of(c, e as EntityId) {
-                    list.push(c);
+            .filter(|e| usable(e) && !ir.is_instantiable(e.id))
+        {
+            let partner = ir
+                .entities
+                .iter()
+                .filter(|f| usable(f) && f.id != e.id)
+                .map(|f| union(e.id, f.id))
+                .find(|set| ir.check_combination(set).is_ok());
+            combos.extend(partner);
+        }
+        for s in ir
+            .entities
+            .iter()
+            .filter(|s| s.supertype_constraint.is_some())
+        {
+            let subs: Vec<EntityId> = s
+                .subtypes
+                .iter()
+                .map(|r| r.id)
+                .filter(|&x| usable(ir.entity(x)))
+                .collect();
+            let mut added = 0;
+            'pairs: for (i, &a) in subs.iter().enumerate() {
+                for &b in &subs[i + 1..] {
+                    let set = union(a, b);
+                    if ir.check_combination(&set).is_ok() {
+                        combos.push(set);
+                        added += 1;
+                        if added == 3 {
+                            break 'pairs;
+                        }
+                    }
                 }
             }
         }
-        let mut ids = vec![None; n];
-        for (k, &c) in instantiable.iter().enumerate() {
-            ids[c as usize] = Some(k as u64 * VARIANTS as u64 + 1);
+        combos.sort();
+        combos.dedup();
+        for c in combos {
+            kinds.push(c);
+            simple.push(false);
         }
-        Self { ir, concrete, ids }
+        let mut concrete = vec![Vec::new(); n];
+        for (k, kind) in kinds.iter().enumerate() {
+            let all: Vec<EntityId> = if simple[k] {
+                ir.supertype_closure(kind[0])
+            } else {
+                kind.clone()
+            };
+            for e in all {
+                concrete[e as usize].push(k);
+            }
+        }
+        Self {
+            ir,
+            kinds,
+            simple,
+            concrete,
+        }
+    }
+
+    fn complex_count(&self) -> usize {
+        self.simple.iter().filter(|s| !**s).count()
+    }
+
+    fn id(k: usize, variant: usize) -> u64 {
+        (k * VARIANTS + variant) as u64 + 1
     }
 
     fn reference(&self, e: EntityId, variant: usize, pick: usize) -> Option<String> {
@@ -82,9 +154,8 @@ impl<'a> Generator<'a> {
         if list.is_empty() {
             return None;
         }
-        let c = list[(pick + variant) % list.len()];
-        let base = self.ids[c as usize]?;
-        Some(format!("#{}", base + ((variant + pick) % VARIANTS) as u64))
+        let k = list[(pick + variant) % list.len()];
+        Some(format!("#{}", Self::id(k, (variant + pick) % VARIANTS)))
     }
 
     /// A value of `ty`, or `None` when none can be written.
@@ -165,29 +236,69 @@ impl<'a> Generator<'a> {
 
     fn population(&self) -> String {
         let mut out = String::new();
-        for e in &self.ir.entities {
-            let Some(base) = self.ids[e.id as usize] else {
-                continue;
-            };
+        for (k, kind) in self.kinds.iter().enumerate() {
             for variant in 0..VARIANTS {
-                let mut params = Vec::with_capacity(e.layout.len());
-                for (k, slot) in e.layout.iter().enumerate() {
-                    params.push(if slot.derived {
-                        "*".to_string()
-                    } else if slot.optional && variant == 2 {
-                        "$".to_string()
-                    } else {
-                        self.value(&slot.ty, variant, k, 0)
-                            .unwrap_or_else(|| "$".to_string())
-                    });
+                let id = Self::id(k, variant);
+                if self.simple[k] {
+                    let e = self.ir.entity(kind[0]);
+                    let mut params = Vec::with_capacity(e.layout.len());
+                    for (i, slot) in e.layout.iter().enumerate() {
+                        params.push(if slot.derived {
+                            "*".to_string()
+                        } else if slot.optional && variant == 2 {
+                            "$".to_string()
+                        } else {
+                            self.value(&slot.ty, variant, i, 0)
+                                .unwrap_or_else(|| "$".to_string())
+                        });
+                    }
+                    let _ = writeln!(
+                        out,
+                        "#{id}={}({});",
+                        e.name.to_ascii_uppercase(),
+                        params.join(",")
+                    );
+                    continue;
                 }
-                let _ = writeln!(
-                    out,
-                    "#{}={}({});",
-                    base + variant as u64,
-                    e.name.to_ascii_uppercase(),
-                    params.join(",")
-                );
+                // Partial entities in alphabetical order, each with its own
+                // attributes; `*` where an entity of the combination
+                // redeclares one as derived.
+                let mut parts: Vec<&ifcforge_schema::Entity> =
+                    kind.iter().map(|&e| self.ir.entity(e)).collect();
+                parts.sort_by_key(|e| e.name.to_ascii_uppercase());
+                let mut records = String::new();
+                for e in parts {
+                    let mut params = Vec::new();
+                    for (i, a) in e
+                        .explicit
+                        .iter()
+                        .filter(|a| a.redeclares.is_none())
+                        .enumerate()
+                    {
+                        let derived = kind.iter().any(|&x| {
+                            self.ir.entity(x).derived.iter().any(|d| {
+                                d.redeclares.as_ref().is_some_and(|o| {
+                                    o.entity == e.id && o.attribute.eq_ignore_ascii_case(&a.name)
+                                })
+                            })
+                        });
+                        params.push(if derived {
+                            "*".to_string()
+                        } else if a.optional && variant == 2 {
+                            "$".to_string()
+                        } else {
+                            self.value(&a.ty, variant, i, 0)
+                                .unwrap_or_else(|| "$".to_string())
+                        });
+                    }
+                    let _ = write!(
+                        records,
+                        "{}({})",
+                        e.name.to_ascii_uppercase(),
+                        params.join(",")
+                    );
+                }
+                let _ = writeln!(out, "#{id}=({records});");
             }
         }
         out
@@ -259,9 +370,10 @@ fn every_schema_evaluates_its_rules() {
             }
         }
         eprintln!(
-            "{:<24} {:>6} instances {:>8} evaluations {:>5} violated {:>4} data errors",
+            "{:<24} {:>6} instances ({:>3} complex kinds) {:>8} evaluations {:>5} violated {:>4} data errors",
             entry.id,
             report.instances,
+            generator.complex_count(),
             report.evaluations,
             report.violations,
             data_errors.values().sum::<usize>()

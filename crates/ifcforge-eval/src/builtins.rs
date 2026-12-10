@@ -276,9 +276,9 @@ impl<S: ByteSource> Interp<'_, '_, S> {
             Inst::File(id) => self.m.resolve(*id).map_err(EvalError)?.all.clone(),
             Inst::Local(l) => {
                 let mut all: Vec<EntityId> = l
-                    .partials
-                    .iter()
-                    .flat_map(|(e, _)| self.m.closure(*e).iter().copied())
+                    .entities()
+                    .into_iter()
+                    .flat_map(|e| self.m.closure(e).iter().copied())
                     .collect();
                 all.sort_unstable();
                 all.dedup();

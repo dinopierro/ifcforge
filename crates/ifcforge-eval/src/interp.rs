@@ -425,9 +425,9 @@ impl<'m, 'a, S: ByteSource> Interp<'m, 'a, S> {
                     let found = match i {
                         Inst::File(_) => self.entity_types(i)?.binary_search(&e).is_ok(),
                         Inst::Local(l) => l
-                            .partials
-                            .iter()
-                            .any(|(p, _)| self.m.closure(*p).contains(&e)),
+                            .entities()
+                            .into_iter()
+                            .any(|p| self.m.closure(p).contains(&e)),
                     };
                     return Ok(Val::logical(found));
                 }
@@ -812,25 +812,28 @@ impl<'m, 'a, S: ByteSource> Interp<'m, 'a, S> {
         scope: Option<EntityId>,
         name: &str,
     ) -> EResult<Val> {
-        for (e, values) in &l.partials {
-            if scope.is_some_and(|s| !self.m.closure(*e).contains(&s) && *e != s) {
-                continue;
-            }
-            let own = self
-                .ir
-                .entity(*e)
-                .explicit
-                .iter()
-                .filter(|a| a.redeclares.is_none());
-            for (a, v) in own.zip(values) {
-                if a.name.eq_ignore_ascii_case(name) {
-                    return Ok(v.clone());
+        {
+            let partials = l.partials.borrow();
+            for (e, values) in partials.iter() {
+                if scope.is_some_and(|s| !self.m.closure(*e).contains(&s) && *e != s) {
+                    continue;
+                }
+                let own = self
+                    .ir
+                    .entity(*e)
+                    .explicit
+                    .iter()
+                    .filter(|a| a.redeclares.is_none());
+                for (a, v) in own.zip(values) {
+                    if a.name.eq_ignore_ascii_case(name) {
+                        return Ok(v.clone());
+                    }
                 }
             }
         }
         let candidates: Vec<EntityId> = match scope {
             Some(e) => vec![e],
-            None => l.partials.iter().map(|(e, _)| *e).collect(),
+            None => l.entities(),
         };
         self.derived_or_inverse(inst, &candidates, name, None)
     }
@@ -1024,9 +1027,9 @@ impl<'m, 'a, S: ByteSource> Interp<'m, 'a, S> {
             B::Combine => match (a, b) {
                 (Val::Indet, _) | (_, Val::Indet) => Val::Indet,
                 (Val::Inst(Inst::Local(x)), Val::Inst(Inst::Local(y))) => {
-                    let mut partials = x.partials.clone();
-                    partials.extend(y.partials.iter().cloned());
-                    Val::Inst(Inst::Local(Rc::new(LocalInst { partials })))
+                    let mut partials = x.partials.borrow().clone();
+                    partials.extend(y.partials.borrow().iter().cloned());
+                    Val::Inst(Inst::Local(Rc::new(LocalInst::new(partials))))
                 }
                 _ => return err("'||' needs partial entity values"),
             },
@@ -1255,7 +1258,7 @@ impl<'m, 'a, S: ByteSource> Interp<'m, 'a, S> {
             }
             Inst::Local(l) => {
                 types = Vec::new();
-                for (e, values) in &l.partials {
+                for (e, values) in l.partials.borrow().iter() {
                     types.extend_from_slice(self.m.closure(*e));
                     let own = self
                         .ir
@@ -1292,9 +1295,9 @@ impl<'m, 'a, S: ByteSource> Interp<'m, 'a, S> {
             for a in args {
                 values.push(self.eval(a, env)?);
             }
-            return Ok(Val::Inst(Inst::Local(Rc::new(LocalInst {
-                partials: vec![(e, values)],
-            }))));
+            return Ok(Val::Inst(Inst::Local(Rc::new(LocalInst::new(vec![(
+                e, values,
+            )])))));
         }
         if let Some(t) = self.type_named(name) {
             let [arg] = args else {
@@ -1352,7 +1355,10 @@ impl<'m, 'a, S: ByteSource> Interp<'m, 'a, S> {
             return err(format!("calls nested too deeply in {}", f.name.name));
         }
         // Same function, same arguments: same result.
-        let slot = if args.iter().map(|a| size(a, 0)).sum::<usize>() <= MEMO_MAX_VALUES {
+        // Local instances may change after the call: such arguments are
+        // not remembered, and remembered results are copied in and out.
+        let small = args.iter().map(|a| size(a, 0)).sum::<usize>() <= MEMO_MAX_VALUES;
+        let slot = if small && !args.iter().any(|a| has_local(a, 0)) {
             let mut h =
                 (f as *const ast::FunctionDecl as usize as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
             for a in &args {
@@ -1365,7 +1371,7 @@ impl<'m, 'a, S: ByteSource> Interp<'m, 'a, S> {
                     && m.args.iter().zip(&args).all(|(a, b)| same(a, b, 0))
                 {
                     self.burn()?;
-                    return Ok(m.result.clone());
+                    return Ok(fresh(&m.result, &mut Vec::new(), 0));
                 }
             }
             Some(slot)
@@ -1381,7 +1387,7 @@ impl<'m, 'a, S: ByteSource> Interp<'m, 'a, S> {
                 self.memo.borrow_mut()[slot] = Some(Memo {
                     function: f,
                     args,
-                    result: v.clone(),
+                    result: fresh(v, &mut Vec::new(), 0),
                 });
             }
         }
@@ -1795,7 +1801,7 @@ impl<'m, 'a, S: ByteSource> Interp<'m, 'a, S> {
                 .collect();
             partials.push((e, values));
         }
-        Ok(LocalInst { partials })
+        Ok(LocalInst::new(partials))
     }
 
     /// Stores `value` at the end of `steps` (outermost last) in `v`.
@@ -1824,8 +1830,12 @@ impl<'m, 'a, S: ByteSource> Interp<'m, 'a, S> {
             }
             (Step::Index(_), _) => err("indexed assignment to a value that is not an aggregate"),
             (Step::Attr(name), Val::Inst(Inst::Local(l))) => {
-                let l = Rc::make_mut(l);
-                for (e, values) in &mut l.partials {
+                // Shared: the change is seen through every reference.
+                let l = Rc::clone(l);
+                let Ok(mut partials) = l.partials.try_borrow_mut() else {
+                    return err("an instance is changed while it is being changed");
+                };
+                for (e, values) in partials.iter_mut() {
                     let own = self
                         .ir
                         .entity(*e)
@@ -1953,7 +1963,10 @@ fn size(v: &Val, depth: u32) -> usize {
         }
         Val::Inst(Inst::Local(l)) | Val::Group(Inst::Local(l), _) => {
             let mut n = 1;
-            for (_, values) in &l.partials {
+            let Ok(partials) = l.partials.try_borrow() else {
+                return MEMO_MAX_VALUES + 1;
+            };
+            for (_, values) in partials.iter() {
                 for i in values {
                     n += size(i, depth + 1);
                 }
@@ -1964,6 +1977,60 @@ fn size(v: &Val, depth: u32) -> usize {
             n
         }
         _ => 1,
+    }
+}
+
+/// Whether `v` holds a local instance.
+fn has_local(v: &Val, depth: u32) -> bool {
+    if depth > 32 {
+        return true;
+    }
+    match v {
+        Val::Inst(Inst::Local(_)) | Val::Group(Inst::Local(_), _) => true,
+        Val::Defined(_, inner) => has_local(inner, depth + 1),
+        Val::Agg(a) => a.items.iter().any(|i| has_local(i, depth + 1)),
+        _ => false,
+    }
+}
+
+/// A copy of `v` with new local instances (the same instance twice in `v`
+/// is one new instance twice in the copy).
+fn fresh(v: &Val, made: &mut Vec<(*const LocalInst, Rc<LocalInst>)>, depth: u32) -> Val {
+    if depth > 32 || !has_local(v, 0) {
+        return v.clone();
+    }
+    let inst = |l: &Rc<LocalInst>, made: &mut Vec<(*const LocalInst, Rc<LocalInst>)>| {
+        if let Some((_, n)) = made.iter().find(|(p, _)| std::ptr::eq(*p, Rc::as_ptr(l))) {
+            return Rc::clone(n);
+        }
+        let partials = l
+            .partials
+            .borrow()
+            .iter()
+            .map(|(e, values)| {
+                (
+                    *e,
+                    values.iter().map(|x| fresh(x, made, depth + 1)).collect(),
+                )
+            })
+            .collect();
+        let n = Rc::new(LocalInst::new(partials));
+        made.push((Rc::as_ptr(l), Rc::clone(&n)));
+        n
+    };
+    match v {
+        Val::Inst(Inst::Local(l)) => Val::Inst(Inst::Local(inst(l, made))),
+        Val::Group(Inst::Local(l), e) => Val::Group(Inst::Local(inst(l, made)), *e),
+        Val::Defined(t, inner) => Val::Defined(*t, Rc::new(fresh(inner, made, depth + 1))),
+        Val::Agg(a) => {
+            let mut c = Agg::new(
+                a.kind,
+                a.items.iter().map(|x| fresh(x, made, depth + 1)).collect(),
+            );
+            c.bounds = a.bounds;
+            Val::Agg(Rc::new(c))
+        }
+        v => v.clone(),
     }
 }
 

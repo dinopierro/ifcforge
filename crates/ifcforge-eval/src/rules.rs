@@ -117,6 +117,11 @@ pub struct RuleOptions {
     pub stack: usize,
     /// Failures kept at most (the rest are only counted).
     pub max_failures: usize,
+    /// Bytes of the reverse reference index (inverse attributes, USEDIN,
+    /// ROLESOF) kept in memory (`None`: no limit); the rest is spilled as
+    /// the file's options say. It takes 4 bytes per instance and 5 per
+    /// reference.
+    pub memory_budget: Option<usize>,
 }
 
 impl Default for RuleOptions {
@@ -125,6 +130,7 @@ impl Default for RuleOptions {
             fuel: DEFAULT_FUEL,
             stack: DEFAULT_STACK,
             max_failures: 1000,
+            memory_budget: None,
         }
     }
 }
@@ -157,7 +163,7 @@ pub fn check_rules<S: ByteSource>(
     ir: &SchemaIr,
     options: &RuleOptions,
 ) -> io::Result<RuleReport> {
-    let model = Model::new(file, ir);
+    let model = Model::with_budget(file, ir, options.memory_budget);
     let mut checker = Checker::new(&model, options, true);
     let mut io_err = None;
     file.for_each(|pos, inst| {
@@ -174,6 +180,11 @@ pub fn check_rules<S: ByteSource>(
         return Err(e);
     }
     checker.population_rules();
+    if file.spill_failed() {
+        return Err(io::Error::other(
+            "reading the spilled instance index failed",
+        ));
+    }
     Ok(checker.report)
 }
 
@@ -186,7 +197,7 @@ pub fn check_instance<S: ByteSource>(
     id: u64,
     options: &RuleOptions,
 ) -> RuleReport {
-    let model = Model::new(file, ir);
+    let model = Model::with_budget(file, ir, options.memory_budget);
     let mut checker = Checker::new(&model, options, false);
     match (file.position(id), model.resolve(id)) {
         (Some(pos), Ok(r)) => checker.instance(pos, id, &r),

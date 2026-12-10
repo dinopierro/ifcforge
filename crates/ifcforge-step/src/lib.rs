@@ -7,7 +7,9 @@
 //! header and builds a compact index (16 bytes per entity instance); the
 //! instances themselves are decoded only when asked for, by id or in file
 //! order. Memory therefore grows with the number of instances, not with the
-//! size of the file, and the bytes can come from any [`ByteSource`]: a
+//! size of the file (and stays within [`ReadOptions::memory_budget`], the
+//! rest of the index going to a [`spill::SpillStore`]), and the bytes can
+//! come from any [`ByteSource`]: a
 //! buffer, a file, or a browser blob. Malformed input never panics: it is
 //! reported as diagnostics (tolerant mode) or rejected (strict mode).
 //! [`validate`] checks the instances against a compiled schema.
@@ -18,6 +20,7 @@ mod lexer;
 mod reader;
 mod scan;
 mod source;
+pub mod spill;
 mod strings;
 mod validate;
 mod value;

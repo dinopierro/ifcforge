@@ -313,6 +313,31 @@ impl<'a, S: ByteSource> Validator<'a, S> {
         if depth > MAX_DEPTH {
             return Err("type nested too deeply".into());
         }
+        // Edition 3 references: an external value declared in the
+        // REFERENCE section, or a constant of the schema.
+        match v {
+            Value::ValueRef(n) => {
+                let declared = self.file.references.iter().any(|r| r.name == *v);
+                return if declared {
+                    Ok(())
+                } else {
+                    Err(format!("@{n} is not declared in the REFERENCE section"))
+                };
+            }
+            Value::ConstantRef(name) | Value::ConstantValueRef(name) => {
+                let known = self
+                    .ir
+                    .constants
+                    .iter()
+                    .any(|c| c.name.name.eq_ignore_ascii_case(name));
+                return if known {
+                    Ok(())
+                } else {
+                    Err(format!("the schema has no constant {name}"))
+                };
+            }
+            _ => {}
+        }
         let expected = |what: &str| Err(format!("expected {what}, found {}", kind(v)));
         match ty {
             TypeRef::Integer => match v {

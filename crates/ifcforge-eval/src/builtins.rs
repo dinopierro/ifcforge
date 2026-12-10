@@ -318,7 +318,9 @@ impl<S: ByteSource> Interp<'_, '_, S> {
         let Some(pos) = self.m.file.position(id) else {
             return Ok(bag(Vec::new()));
         };
-        let mut users = self.m.users(pos).map_err(EvalError)?.0.to_vec();
+        let mut list = Vec::new();
+        self.m.users(pos, &mut list).map_err(EvalError)?;
+        let mut users: Vec<u32> = list.iter().map(|x| x.0).collect();
         users.dedup();
         let mut out = Vec::new();
         for u in users {
@@ -352,7 +354,9 @@ impl<S: ByteSource> Interp<'_, '_, S> {
             return Ok(set_of_strings(Vec::new()));
         };
         let mut out = Vec::new();
-        let mut users = self.m.users(pos).map_err(EvalError)?.0.to_vec();
+        let mut list = Vec::new();
+        self.m.users(pos, &mut list).map_err(EvalError)?;
+        let mut users: Vec<u32> = list.iter().map(|x| x.0).collect();
         users.dedup();
         for u in users {
             let uid = self.m.file.id(u as usize);

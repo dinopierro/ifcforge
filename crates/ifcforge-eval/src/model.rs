@@ -11,8 +11,10 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use ifcforge_schema::{Bound, EntityId, SchemaIr, TypeRef, Underlying};
+use ifcforge_step::spill::{PAGE, SpillVec};
 use ifcforge_step::{ByteSource, COMPLEX, InstanceBody, StepFile, Value};
 
+use crate::fast::FxMap;
 use crate::val::{Agg, AggKind, Val};
 
 /// Decoded instances kept at most.
@@ -58,13 +60,14 @@ impl Resolved {
 /// instance or a position past 254).
 #[derive(Debug)]
 struct Reverse {
-    offsets: Vec<u32>,
-    users: Vec<u32>,
-    slots: Vec<u8>,
+    offsets: SpillVec<u32>,
+    users: SpillVec<u32>,
+    slots: SpillVec<u8>,
 }
 
-/// References of one instance: target name and parameter.
-type RefList = [(u64, u8)];
+/// Receives an instance position and the positions it references, with
+/// the parameter holding each reference.
+type Targets<'f> = dyn FnMut(usize, &[(usize, u8)]) + 'f;
 
 /// Parameter of a reference that the reverse index does not record.
 pub(crate) const NO_SLOT: u8 = u8::MAX;
@@ -84,10 +87,24 @@ pub struct Model<'a, S> {
     reverse: OnceCell<Result<Reverse, String>>,
     /// Enumeration items and other short strings, shared.
     strings: RefCell<HashMap<Box<str>, Rc<str>>>,
+    /// Ids declared in the REFERENCE section: instances of other files.
+    external: std::collections::HashSet<u64>,
+    /// Values of the schema constants, by upper-case name.
+    constants: RefCell<FxMap<String, Val>>,
+    /// Bytes of the reverse index kept in memory.
+    budget: Option<usize>,
+    spill: Option<ifcforge_step::spill::SpillFactory>,
 }
 
 impl<'a, S: ByteSource> Model<'a, S> {
     pub fn new(file: &'a StepFile<S>, ir: &'a SchemaIr) -> Self {
+        Self::with_budget(file, ir, None)
+    }
+
+    /// A model whose reverse reference index keeps at most `budget` bytes
+    /// in memory (`None`: no limit), spilling the rest to a store made as
+    /// the file's options say.
+    pub fn with_budget(file: &'a StepFile<S>, ir: &'a SchemaIr, budget: Option<usize>) -> Self {
         let entity_of_type = file
             .type_names()
             .iter()
@@ -104,6 +121,47 @@ impl<'a, S: ByteSource> Model<'a, S> {
             cache: RefCell::new(vec![None; file.len().clamp(1, CACHE_LIMIT)]),
             reverse: OnceCell::new(),
             strings: RefCell::new(HashMap::new()),
+            external: file
+                .references
+                .iter()
+                .filter_map(|r| match r.name {
+                    Value::Ref(id) if file.position(id).is_none() => Some(id),
+                    _ => None,
+                })
+                .collect(),
+            constants: RefCell::new(FxMap::default()),
+            budget,
+            spill: file.options().spill,
+        }
+    }
+
+    /// Sets the value of a schema constant, for `#NAME` and `@NAME`.
+    pub(crate) fn set_constant(&self, name: &str, v: Val) {
+        self.constants
+            .borrow_mut()
+            .insert(name.to_ascii_uppercase(), v);
+    }
+
+    /// A value read without a type to convert it to: references to
+    /// instances of other files and external values are indeterminate.
+    fn raw_val(&self, v: &Value, depth: u32) -> Val {
+        if depth > 64 {
+            return Val::Indet;
+        }
+        match v {
+            Value::Ref(id) if self.external.contains(id) => Val::Indet,
+            Value::ConstantRef(n) | Value::ConstantValueRef(n) => self
+                .constants
+                .borrow()
+                .get(&n.to_ascii_uppercase())
+                .cloned()
+                .unwrap_or(Val::Indet),
+            Value::List(items) => Val::Agg(Rc::new(Agg::new(
+                AggKind::List,
+                items.iter().map(|i| self.raw_val(i, depth + 1)).collect(),
+            ))),
+            Value::Typed(_, inner) => self.raw_val(inner, depth + 1),
+            v => raw(v),
         }
     }
 
@@ -264,6 +322,8 @@ impl<'a, S: ByteSource> Model<'a, S> {
         }
         match (v, ty) {
             (Value::Null | Value::Derived, _) => Val::Indet,
+            (Value::Ref(_) | Value::ConstantRef(_) | Value::ConstantValueRef(_), _)
+            | (Value::ValueRef(_), _) => self.raw_val(v, depth),
             (_, TypeRef::Defined { id, .. }) => {
                 let t = self.ir.defined_type(*id);
                 match &t.underlying {
@@ -275,7 +335,7 @@ impl<'a, S: ByteSource> Model<'a, S> {
                             ty: Some(*id),
                             item: self.intern(e),
                         },
-                        _ => raw(v),
+                        _ => self.raw_val(v, depth),
                     },
                     Underlying::Select { leaves, .. } => match v {
                         Value::Typed(name, inner) => {
@@ -284,10 +344,10 @@ impl<'a, S: ByteSource> Model<'a, S> {
                             });
                             match leaf {
                                 Some(l) => self.conv(inner, l, depth + 1),
-                                None => raw(inner),
+                                None => self.raw_val(inner, depth),
                             }
                         }
-                        _ => raw(v),
+                        _ => self.raw_val(v, depth),
                     },
                 }
             }
@@ -314,21 +374,38 @@ impl<'a, S: ByteSource> Model<'a, S> {
                 agg.bounds = (fixed(&a.lower), fixed(&a.upper));
                 Val::Agg(Rc::new(agg))
             }
-            _ => raw(v),
+            _ => self.raw_val(v, depth),
         }
     }
 
     /// Positions of the instances that reference the instance at `pos`,
     /// with the parameter holding each reference.
-    pub(crate) fn users(&self, pos: usize) -> Result<(&[u32], &[u8]), String> {
+    pub(crate) fn users(&self, pos: usize, out: &mut Vec<(u32, u8)>) -> Result<(), String> {
+        out.clear();
         let r = self.reverse.get_or_init(|| self.build_reverse());
         match r {
             Ok(r) => {
-                let a = r.offsets[pos] as usize;
-                let b = r.offsets[pos + 1] as usize;
-                Ok((&r.users[a..b], &r.slots[a..b]))
+                let a = r.offsets.get(pos) as usize;
+                let b = r.offsets.get(pos + 1) as usize;
+                out.extend((a..b).map(|k| (r.users.get(k), r.slots.get(k))));
+                if r.users.failed() || r.slots.failed() || r.offsets.failed() {
+                    return Err("reading the spilled reverse index failed".into());
+                }
+                Ok(())
             }
             Err(e) => Err(e.clone()),
+        }
+    }
+
+    /// Bytes of the reverse index in memory and spilled (0 before it is
+    /// built).
+    pub fn reverse_bytes(&self) -> (usize, u64) {
+        match self.reverse.get() {
+            Some(Ok(r)) => (
+                r.offsets.resident_bytes() + r.users.resident_bytes() + r.slots.resident_bytes(),
+                r.offsets.spilled_bytes() + r.users.spilled_bytes() + r.slots.spilled_bytes(),
+            ),
+            _ => (0, 0),
         }
     }
 
@@ -337,66 +414,175 @@ impl<'a, S: ByteSource> Model<'a, S> {
     /// the references to each instance, the other places them.
     fn build_reverse(&self) -> Result<Reverse, String> {
         let n = self.file.len();
+        let io = |e: std::io::Error| e.to_string();
         let mut refs: Vec<(u64, u8)> = Vec::new();
-        let mut scan = |f: &mut dyn FnMut(usize, &RefList)| {
+        // Targets (positions) of the references of each instance.
+        let mut scan = |f: &mut Targets<'_>| {
+            let mut targets: Vec<(usize, u8)> = Vec::new();
             self.file
                 .for_each_raw(|u, bytes| {
                     refs.clear();
                     scan_refs(bytes, &mut refs);
                     refs.sort_unstable();
                     refs.dedup();
-                    f(u, &refs);
+                    targets.clear();
+                    targets.extend(
+                        refs.iter()
+                            .filter_map(|&(id, slot)| Some((self.file.position(id)?, slot))),
+                    );
+                    f(u, &targets);
                     true
                 })
-                .map_err(|e| e.to_string())
+                .map_err(io)
         };
+        // Without a budget the arrays are built in place, exactly sized.
+        // Within one, a window of targets is handled at a time (one pass
+        // over the file each), its part of the arrays staying in memory:
+        // a third of the budget for the offsets, the rest for the users.
+        let (off_budget, user_budget) = match self.budget {
+            Some(b) => (Some(b / 3), Some(b - b / 3)),
+            None => (None, None),
+        };
+        let window_targets = off_budget.map_or(n.max(1), |b| (b / 8).max(PAGE));
+        let window_refs = user_budget.map_or(usize::MAX, |b| (b / 10).max(PAGE));
+        let mut offsets: SpillVec<u32> = SpillVec::new(off_budget, self.spill);
         // Pass 1: offsets[t] = references to instances 0..=t.
-        let mut offsets = vec![0u32; n + 1];
         let mut total: u64 = 0;
-        scan(&mut |_, refs| {
-            for &(id, _) in refs {
-                if let Some(t) = self.file.position(id) {
-                    offsets[t] = offsets[t].saturating_add(1);
-                    total += 1;
-                }
+        let mut start = 0;
+        while start < n {
+            let end = (start + window_targets).min(n);
+            for _ in start..end {
+                offsets.push(0).map_err(io)?;
             }
-        })?;
-        let total = u32::try_from(total)
-            .map_err(|_| "too many references for the reverse index".to_string())?;
-        for i in 1..n {
-            offsets[i] += offsets[i - 1];
-        }
-        offsets[n] = total;
-        // Pass 2: place each reference just before the end of its target's
-        // range; the ranges then hold users in descending order.
-        let mut users = vec![0u32; total as usize];
-        let mut slots = vec![0u8; total as usize];
-        let mut placed = true;
-        scan(&mut |u, refs| {
-            for &(id, slot) in refs {
-                if let Some(t) = self.file.position(id) {
-                    // Only a source changed between the passes can miss.
-                    match offsets[t].checked_sub(1) {
-                        Some(k) if (k as usize) < users.len() => {
-                            offsets[t] = k;
-                            users[k as usize] = u as u32;
-                            slots[k as usize] = slot;
+            let mut failed = None;
+            scan(&mut |_, targets| {
+                for &(t, _) in targets {
+                    if (start..end).contains(&t) {
+                        let c = offsets.get(t).saturating_add(1);
+                        if let Err(e) = offsets.set(t, c) {
+                            failed = Some(e);
                         }
-                        _ => placed = false,
                     }
                 }
+            })?;
+            if let Some(e) = failed {
+                return Err(e.to_string());
             }
-        })?;
-        if !placed {
-            return Err("the file changed while it was indexed".into());
+            for t in start..end {
+                total += u64::from(offsets.get(t));
+                let end_of_t = u32::try_from(total)
+                    .map_err(|_| "too many references for the reverse index".to_string())?;
+                offsets.set(t, end_of_t).map_err(io)?;
+            }
+            start = end;
         }
-        // Ascending users in each range.
-        for t in 0..n {
-            let (a, b) = (offsets[t] as usize, offsets[t + 1] as usize);
-            if a < b && b <= users.len() {
-                users[a..b].reverse();
-                slots[a..b].reverse();
+        offsets.push(total as u32).map_err(io)?;
+        // Pass 2: each reference is placed just before the end of its
+        // target's range (so users come in descending order, reversed
+        // afterwards); the ends move down to the starts.
+        let user_part = user_budget.map(|b| b - b / 5);
+        let mut users: SpillVec<u32> = SpillVec::new(user_part, self.spill);
+        let mut slots: SpillVec<u8> =
+            SpillVec::new(user_budget.zip(user_part).map(|(b, u)| b - u), self.spill);
+        let direct = self.budget.is_none();
+        let mut start = 0;
+        while start < n {
+            let base = if start == 0 {
+                0
+            } else {
+                offsets.get(start - 1)
+            };
+            let mut end = start + 1;
+            while end < n
+                && end - start < window_targets
+                && (offsets.get(end) - base) as usize <= window_refs
+            {
+                end += 1;
             }
+            let top = offsets.get(end - 1);
+            for _ in base..top {
+                users.push(0).map_err(io)?;
+                slots.push(0).map_err(io)?;
+            }
+            // Within a budget, the moving ends of the window are kept here.
+            let mut fill: Vec<u32> = if direct {
+                Vec::new()
+            } else {
+                (start..end).map(|t| offsets.get(t)).collect()
+            };
+            let mut placed = true;
+            let mut failed = None;
+            scan(&mut |u, targets| {
+                for &(t, slot) in targets {
+                    if !(start..end).contains(&t) {
+                        continue;
+                    }
+                    let current = if direct {
+                        offsets.get(t)
+                    } else {
+                        fill[t - start]
+                    };
+                    // Only a source changed between the passes can miss.
+                    let Some(k) = current.checked_sub(1).filter(|&k| k >= base && k < top) else {
+                        placed = false;
+                        continue;
+                    };
+                    let stored = if direct {
+                        offsets.set(t, k)
+                    } else {
+                        fill[t - start] = k;
+                        Ok(())
+                    };
+                    let stored = stored
+                        .and_then(|()| users.set(k as usize, u as u32))
+                        .and_then(|()| slots.set(k as usize, slot));
+                    if let Err(e) = stored {
+                        failed = Some(e);
+                    }
+                }
+            })?;
+            if let Some(e) = failed {
+                return Err(e.to_string());
+            }
+            if !placed {
+                return Err("the file changed while it was indexed".into());
+            }
+            // Ascending users in each range; then the starts replace the ends.
+            for t in start..end {
+                let a = if direct {
+                    offsets.get(t)
+                } else {
+                    fill[t - start]
+                } as usize;
+                let b = if t + 1 < end {
+                    if direct {
+                        offsets.get(t + 1)
+                    } else {
+                        fill[t + 1 - start]
+                    }
+                } else {
+                    top
+                } as usize;
+                let b = b.min(top as usize);
+                // `b` is the start of the next range, the end of this one.
+                let (mut x, mut y) = (a, b);
+                while x + 1 < y {
+                    y -= 1;
+                    let (ux, uy) = (users.get(x), users.get(y));
+                    let (sx, sy) = (slots.get(x), slots.get(y));
+                    let swapped = users
+                        .set(x, uy)
+                        .and_then(|()| users.set(y, ux))
+                        .and_then(|()| slots.set(x, sy))
+                        .and_then(|()| slots.set(y, sx));
+                    swapped.map_err(io)?;
+                    x += 1;
+                }
+            }
+            if !direct {
+                offsets.set_range(start, &fill).map_err(io)?;
+            }
+            start = end;
         }
         Ok(Reverse {
             offsets,

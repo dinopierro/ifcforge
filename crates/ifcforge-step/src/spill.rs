@@ -1,0 +1,513 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 Dino Pierro and ifcforge contributors
+
+//! Arrays that keep at most a given number of bytes in memory and move the
+//! rest to a spill store: a temporary file on desktops and servers, an OPFS
+//! file (or anything else the host provides) in browsers.
+//!
+//! Items live in pages of [`PAGE`] items. Full pages beyond the budget are
+//! written to the store, oldest first, and read back through a small cache
+//! of blocks of [`BLOCK`] items, so random access to a spilled array costs
+//! one small read per cache miss.
+
+use std::cell::{Cell, RefCell};
+use std::fs::File;
+use std::io;
+use std::path::PathBuf;
+
+/// Where spilled pages go: bytes written once at increasing offsets and
+/// read back at any offset.
+pub trait SpillStore {
+    fn write_at(&mut self, offset: u64, data: &[u8]) -> io::Result<()>;
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<()>;
+}
+
+/// Creates a spill store when an array first exceeds its budget.
+pub type SpillFactory = fn() -> io::Result<Box<dyn SpillStore>>;
+
+/// A spill store in a new file of the system temporary directory, removed
+/// when the store is dropped (on Unix, as soon as it is opened).
+#[derive(Debug)]
+pub struct TempFileStore {
+    file: File,
+    #[cfg(not(unix))]
+    path: PathBuf,
+}
+
+impl TempFileStore {
+    pub fn new() -> io::Result<Self> {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        if cfg!(all(target_family = "wasm", target_os = "unknown")) {
+            // No file system: the host must provide a store.
+            return Err(io::ErrorKind::Unsupported.into());
+        }
+        let dir = std::env::temp_dir();
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let mut last = None;
+        for _ in 0..16 {
+            let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let path: PathBuf =
+                dir.join(format!("ifcforge-{}-{stamp}-{n}.spill", std::process::id()));
+            match std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .open(&path)
+            {
+                Ok(file) => {
+                    #[cfg(unix)]
+                    {
+                        // Unlinked now: the space is freed even after a crash.
+                        let _ = std::fs::remove_file(&path);
+                        return Ok(Self { file });
+                    }
+                    #[cfg(not(unix))]
+                    return Ok(Self { file, path });
+                }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => last = Some(e),
+                Err(e) => return Err(e),
+            }
+        }
+        Err(last.unwrap_or_else(|| io::Error::other("no temporary file name available")))
+    }
+
+    /// A [`SpillFactory`] for temporary files.
+    pub fn factory() -> io::Result<Box<dyn SpillStore>> {
+        Ok(Box::new(Self::new()?))
+    }
+}
+
+#[cfg(not(unix))]
+impl Drop for TempFileStore {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+impl SpillStore for TempFileStore {
+    #[cfg(unix)]
+    fn write_at(&mut self, offset: u64, data: &[u8]) -> io::Result<()> {
+        std::os::unix::fs::FileExt::write_all_at(&self.file, data, offset)
+    }
+
+    #[cfg(unix)]
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<()> {
+        std::os::unix::fs::FileExt::read_exact_at(&self.file, buf, offset)
+    }
+
+    #[cfg(windows)]
+    fn write_at(&mut self, mut offset: u64, mut data: &[u8]) -> io::Result<()> {
+        while !data.is_empty() {
+            let n = std::os::windows::fs::FileExt::seek_write(&self.file, data, offset)?;
+            if n == 0 {
+                return Err(io::ErrorKind::WriteZero.into());
+            }
+            data = &data[n..];
+            offset += n as u64;
+        }
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    fn read_at(&self, mut offset: u64, mut buf: &mut [u8]) -> io::Result<()> {
+        while !buf.is_empty() {
+            let n = std::os::windows::fs::FileExt::seek_read(&self.file, buf, offset)?;
+            if n == 0 {
+                return Err(io::ErrorKind::UnexpectedEof.into());
+            }
+            buf = &mut buf[n..];
+            offset += n as u64;
+        }
+        Ok(())
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    fn write_at(&mut self, offset: u64, data: &[u8]) -> io::Result<()> {
+        use std::io::{Seek, SeekFrom, Write};
+        self.file.seek(SeekFrom::Start(offset))?;
+        self.file.write_all(data)
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<()> {
+        use std::io::{Read, Seek, SeekFrom};
+        let mut f = &self.file;
+        f.seek(SeekFrom::Start(offset))?;
+        f.read_exact(buf)
+    }
+}
+
+/// An item of fixed size in bytes, stored little-endian.
+pub trait Fixed: Copy + Default {
+    const SIZE: usize;
+    fn put(self, out: &mut [u8]);
+    fn take(b: &[u8]) -> Self;
+}
+
+impl Fixed for u8 {
+    const SIZE: usize = 1;
+    fn put(self, out: &mut [u8]) {
+        out[0] = self;
+    }
+    fn take(b: &[u8]) -> Self {
+        b[0]
+    }
+}
+
+impl Fixed for u32 {
+    const SIZE: usize = 4;
+    fn put(self, out: &mut [u8]) {
+        out[..4].copy_from_slice(&self.to_le_bytes());
+    }
+    fn take(b: &[u8]) -> Self {
+        let mut a = [0u8; 4];
+        a.copy_from_slice(&b[..4]);
+        u32::from_le_bytes(a)
+    }
+}
+
+impl Fixed for u64 {
+    const SIZE: usize = 8;
+    fn put(self, out: &mut [u8]) {
+        out[..8].copy_from_slice(&self.to_le_bytes());
+    }
+    fn take(b: &[u8]) -> Self {
+        let mut a = [0u8; 8];
+        a.copy_from_slice(&b[..8]);
+        u64::from_le_bytes(a)
+    }
+}
+
+impl<A: Fixed, B: Fixed> Fixed for (A, B) {
+    const SIZE: usize = A::SIZE + B::SIZE;
+    fn put(self, out: &mut [u8]) {
+        self.0.put(&mut out[..A::SIZE]);
+        self.1.put(&mut out[A::SIZE..]);
+    }
+    fn take(b: &[u8]) -> Self {
+        (A::take(&b[..A::SIZE]), B::take(&b[A::SIZE..]))
+    }
+}
+
+pub const PAGE_BITS: u32 = 16;
+/// Items per page.
+pub const PAGE: usize = 1 << PAGE_BITS;
+const BLOCK_BITS: u32 = 8;
+/// Items read back at a time from a spilled page.
+pub const BLOCK: usize = 1 << BLOCK_BITS;
+
+enum Page<T> {
+    Resident(Vec<T>),
+    /// Offset in the store.
+    Spilled(u64),
+}
+
+/// Cached block of a spilled page.
+struct Block<T> {
+    /// Index of the block (item index >> BLOCK_BITS), or `usize::MAX`.
+    index: usize,
+    items: Vec<T>,
+}
+
+/// A growable array of [`Fixed`] items within a memory budget.
+///
+/// Growing never copies the items nor reserves twice the memory, which
+/// matters where memory cannot be given back (WebAssembly).
+pub struct SpillVec<T: Fixed> {
+    pages: Vec<Page<T>>,
+    len: usize,
+    /// Bytes of resident pages allowed (`usize::MAX`: unlimited).
+    budget: usize,
+    resident: usize,
+    factory: Option<SpillFactory>,
+    store: Option<Box<dyn SpillStore>>,
+    next: u64,
+    cache: RefCell<Vec<Block<T>>>,
+    /// First read error met (reads then give default items).
+    failed: Cell<bool>,
+}
+
+impl<T: Fixed> std::fmt::Debug for SpillVec<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SpillVec")
+            .field("len", &self.len)
+            .field("resident", &self.resident)
+            .field("spilled", &self.spilled_bytes())
+            .finish()
+    }
+}
+
+impl<T: Fixed> Default for SpillVec<T> {
+    fn default() -> Self {
+        Self::new(None, None)
+    }
+}
+
+impl<T: Fixed> SpillVec<T> {
+    /// An empty array keeping at most `budget` bytes in memory (`None`:
+    /// no limit); pages beyond it go to a store made by `factory`.
+    pub fn new(budget: Option<usize>, factory: Option<SpillFactory>) -> Self {
+        Self {
+            pages: Vec::new(),
+            len: 0,
+            budget: budget.unwrap_or(usize::MAX),
+            resident: 0,
+            factory,
+            store: None,
+            next: 0,
+            cache: RefCell::new(Vec::new()),
+            failed: Cell::new(false),
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    pub fn push(&mut self, item: T) -> io::Result<()> {
+        if self.len % PAGE == 0 {
+            if !self.pages.is_empty() {
+                self.enforce()?;
+            }
+            // Pages grow by doubling up to PAGE (a power of two), so small
+            // arrays stay small and full pages are exactly PAGE items.
+            self.pages.push(Page::Resident(Vec::new()));
+        }
+        if let Some(Page::Resident(page)) = self.pages.last_mut() {
+            let before = page.capacity();
+            page.push(item);
+            self.resident += (page.capacity() - before) * std::mem::size_of::<T>();
+        }
+        self.len += 1;
+        Ok(())
+    }
+
+    /// Changes the budget, spilling pages if needed.
+    pub fn set_budget(&mut self, budget: Option<usize>) -> io::Result<()> {
+        self.budget = budget.unwrap_or(usize::MAX);
+        self.enforce()
+    }
+
+    /// Spills full resident pages, oldest first, while over the budget.
+    fn enforce(&mut self) -> io::Result<()> {
+        if self.resident <= self.budget {
+            return Ok(());
+        }
+        let full = self.len / PAGE;
+        for k in 0..full {
+            if self.resident <= self.budget {
+                break;
+            }
+            let Page::Resident(items) = &self.pages[k] else {
+                continue;
+            };
+            if self.store.is_none() {
+                let factory = self.factory.ok_or_else(|| {
+                    io::Error::other("memory budget exceeded and no spill store available")
+                })?;
+                self.store = Some(factory()?);
+                // A few cached blocks for reading spilled pages back.
+                let blocks = (self.budget / 8 / (BLOCK * T::SIZE).max(1)).clamp(16, 4096);
+                *self.cache.borrow_mut() = (0..blocks)
+                    .map(|_| Block {
+                        index: usize::MAX,
+                        items: Vec::new(),
+                    })
+                    .collect();
+            }
+            let mut bytes = vec![0u8; items.len() * T::SIZE];
+            for (i, item) in items.iter().enumerate() {
+                item.put(&mut bytes[i * T::SIZE..(i + 1) * T::SIZE]);
+            }
+            let offset = self.next;
+            if let Some(store) = self.store.as_mut() {
+                store.write_at(offset, &bytes)?;
+            }
+            self.next += bytes.len() as u64;
+            self.resident -= items.capacity() * std::mem::size_of::<T>();
+            self.pages[k] = Page::Spilled(offset);
+        }
+        Ok(())
+    }
+
+    /// Sets item `i` (`i < len`); a spilled item is written through.
+    pub fn set(&mut self, i: usize, item: T) -> io::Result<()> {
+        match &mut self.pages[i >> PAGE_BITS] {
+            Page::Resident(items) => {
+                items[i & (PAGE - 1)] = item;
+                Ok(())
+            }
+            Page::Spilled(offset) => {
+                let at = *offset + ((i & (PAGE - 1)) * T::SIZE) as u64;
+                let mut bytes = vec![0u8; T::SIZE];
+                item.put(&mut bytes);
+                self.write_through(at, &bytes, i, 1)
+            }
+        }
+    }
+
+    /// Sets the items from `start` on (`start + items.len() <= len`), with
+    /// one write per spilled page.
+    pub fn set_range(&mut self, start: usize, items: &[T]) -> io::Result<()> {
+        let mut done = 0;
+        while done < items.len() {
+            let i = start + done;
+            let in_page = i & (PAGE - 1);
+            let n = (PAGE - in_page).min(items.len() - done);
+            let part = &items[done..done + n];
+            match &mut self.pages[i >> PAGE_BITS] {
+                Page::Resident(page) => page[in_page..in_page + n].copy_from_slice(part),
+                Page::Spilled(offset) => {
+                    let at = *offset + (in_page * T::SIZE) as u64;
+                    let mut bytes = vec![0u8; n * T::SIZE];
+                    for (k, item) in part.iter().enumerate() {
+                        item.put(&mut bytes[k * T::SIZE..(k + 1) * T::SIZE]);
+                    }
+                    self.write_through(at, &bytes, i, n)?;
+                }
+            }
+            done += n;
+        }
+        Ok(())
+    }
+
+    /// Writes to the store the bytes of items `i..i + n` of a spilled page
+    /// and forgets the cached blocks holding them.
+    fn write_through(&mut self, at: u64, bytes: &[u8], i: usize, n: usize) -> io::Result<()> {
+        let store = self
+            .store
+            .as_mut()
+            .ok_or_else(|| io::Error::other("spilled page without a store"))?;
+        store.write_at(at, bytes)?;
+        let (first, last) = (i >> BLOCK_BITS, (i + n - 1) >> BLOCK_BITS);
+        for b in self.cache.get_mut() {
+            if (first..=last).contains(&b.index) {
+                b.index = usize::MAX;
+            }
+        }
+        Ok(())
+    }
+
+    /// Item `i` (`i < len`).
+    #[inline]
+    pub fn get(&self, i: usize) -> T {
+        match &self.pages[i >> PAGE_BITS] {
+            Page::Resident(items) => items[i & (PAGE - 1)],
+            Page::Spilled(offset) => self.spilled(*offset, i),
+        }
+    }
+
+    #[cold]
+    fn spilled(&self, offset: u64, i: usize) -> T {
+        let block = i >> BLOCK_BITS;
+        let mut cache = self.cache.borrow_mut();
+        let slots = cache.len().max(1);
+        let Some(slot) = cache.get_mut(block % slots) else {
+            return T::default();
+        };
+        if slot.index != block {
+            let in_page = (i & (PAGE - 1)) & !(BLOCK - 1);
+            let mut bytes = vec![0u8; BLOCK * T::SIZE];
+            let read = self
+                .store
+                .as_ref()
+                .map(|s| s.read_at(offset + (in_page * T::SIZE) as u64, &mut bytes));
+            if !matches!(read, Some(Ok(()))) {
+                self.failed.set(true);
+                return T::default();
+            }
+            slot.items = bytes.chunks_exact(T::SIZE).map(T::take).collect();
+            slot.index = block;
+        }
+        slot.items[i & (BLOCK - 1)]
+    }
+
+    /// Whether reading a spilled page failed (the items read were zero).
+    pub fn failed(&self) -> bool {
+        self.failed.get()
+    }
+
+    /// Bytes in memory: resident pages and the block cache.
+    pub fn resident_bytes(&self) -> usize {
+        self.resident
+            + self.cache.borrow().len() * (BLOCK * std::mem::size_of::<T>() + 32)
+            + self.pages.capacity() * std::mem::size_of::<Page<T>>()
+    }
+
+    /// Bytes written to the store.
+    pub fn spilled_bytes(&self) -> u64 {
+        self.next
+    }
+
+    /// Items in order.
+    pub fn iter(&self) -> impl Iterator<Item = T> + '_ {
+        (0..self.len).map(|i| self.get(i))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn memory_store() -> io::Result<Box<dyn SpillStore>> {
+        struct Mem(Vec<u8>);
+        impl SpillStore for Mem {
+            fn write_at(&mut self, offset: u64, data: &[u8]) -> io::Result<()> {
+                let end = offset as usize + data.len();
+                if self.0.len() < end {
+                    self.0.resize(end, 0);
+                }
+                self.0[offset as usize..end].copy_from_slice(data);
+                Ok(())
+            }
+            fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<()> {
+                let src = self
+                    .0
+                    .get(offset as usize..offset as usize + buf.len())
+                    .ok_or(io::ErrorKind::UnexpectedEof)?;
+                buf.copy_from_slice(src);
+                Ok(())
+            }
+        }
+        Ok(Box::new(Mem(Vec::new())))
+    }
+
+    #[test]
+    fn spills_beyond_the_budget_and_reads_back() {
+        let n = PAGE * 5 + 123;
+        let mut v: SpillVec<(u32, u8)> = SpillVec::new(Some(PAGE * 8), Some(memory_store));
+        for i in 0..n {
+            v.push((i as u32, (i % 251) as u8)).unwrap();
+        }
+        assert!(v.spilled_bytes() > 0);
+        assert!(v.resident <= PAGE * 8 + PAGE * 8);
+        for i in (0..n).rev().step_by(7).chain(0..n) {
+            assert_eq!(v.get(i), (i as u32, (i % 251) as u8));
+        }
+        assert!(!v.failed());
+    }
+
+    #[test]
+    fn temporary_files_work() {
+        let mut v: SpillVec<u64> = SpillVec::new(Some(0), Some(TempFileStore::factory));
+        for i in 0..(PAGE * 2 + 5) as u64 {
+            v.push(i * 3).unwrap();
+        }
+        assert_eq!(v.spilled_bytes(), (PAGE * 2 * 8) as u64);
+        assert_eq!(v.get(PAGE + 17), (PAGE as u64 + 17) * 3);
+        assert_eq!(v.get(PAGE * 2 + 4), (PAGE as u64 * 2 + 4) * 3);
+    }
+
+    #[test]
+    fn without_a_store_the_budget_is_an_error() {
+        let mut v: SpillVec<u32> = SpillVec::new(Some(0), None);
+        let r: io::Result<()> = (0..PAGE as u32 + 1).try_for_each(|i| v.push(i));
+        assert!(r.is_err());
+    }
+}

@@ -13,6 +13,7 @@ use crate::header::Header;
 use crate::lexer::Token;
 use crate::scan::{Flow, HEAD_LEN, Scanner, Statement, Unterminated};
 use crate::source::ByteSource;
+use crate::spill::{Fixed, SpillFactory, SpillVec, TempFileStore};
 use crate::value::{DecodeError, Instance, Parser, Record, Value, decode_instance, upper};
 
 /// How to read a file.
@@ -27,6 +28,14 @@ pub struct ReadOptions {
     pub max_statement_len: u64,
     /// Diagnostics kept in memory; further ones are only counted.
     pub max_diagnostics: usize,
+    /// Bytes of the instance index kept in memory (`None`: no limit). The
+    /// rest goes to a store made by `spill`. The index takes 16 bytes per
+    /// instance, plus 4 when the ids are not in ascending order.
+    pub memory_budget: Option<usize>,
+    /// Makes the store for the part of the index beyond the budget: a
+    /// temporary file by default where there is a file system; in a browser,
+    /// a store over an OPFS file given by the host.
+    pub spill: Option<SpillFactory>,
 }
 
 impl Default for ReadOptions {
@@ -36,7 +45,18 @@ impl Default for ReadOptions {
             chunk_size: 1 << 20,
             max_statement_len: 1 << 28,
             max_diagnostics: 1000,
+            memory_budget: None,
+            spill: default_spill(),
         }
+    }
+}
+
+/// Temporary files where the platform has a file system.
+fn default_spill() -> Option<SpillFactory> {
+    if cfg!(any(unix, windows)) {
+        Some(TempFileStore::factory)
+    } else {
+        None
     }
 }
 
@@ -166,7 +186,7 @@ const OFFSET_LIMIT: u64 = 1 << (64 - TYPE_BITS);
 const BIG_ID: u32 = u32::MAX;
 
 /// One indexed instance: 16 bytes.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 struct Entry {
     /// Offset in the file (40 bits) and type index (24 bits).
     offset_type: u64,
@@ -184,62 +204,19 @@ impl Entry {
     }
 }
 
-/// A growable array stored in fixed pages of `PAGE` items: growing never
-/// copies the items nor reserves twice the memory, which matters where
-/// memory cannot be given back (WebAssembly).
-#[derive(Debug)]
-struct Pages<T> {
-    pages: Vec<Vec<T>>,
-    len: usize,
-}
-
-const PAGE_BITS: u32 = 16;
-const PAGE: usize = 1 << PAGE_BITS;
-
-impl<T> Pages<T> {
-    fn new() -> Self {
+impl Fixed for Entry {
+    const SIZE: usize = 16;
+    fn put(self, out: &mut [u8]) {
+        self.offset_type.put(&mut out[..8]);
+        self.len.put(&mut out[8..12]);
+        self.id.put(&mut out[12..16]);
+    }
+    fn take(b: &[u8]) -> Self {
         Self {
-            pages: Vec::new(),
-            len: 0,
+            offset_type: u64::take(&b[..8]),
+            len: u32::take(&b[8..12]),
+            id: u32::take(&b[12..16]),
         }
-    }
-
-    fn len(&self) -> usize {
-        self.len
-    }
-
-    fn is_empty(&self) -> bool {
-        self.len == 0
-    }
-
-    fn push(&mut self, item: T) {
-        if self.len % PAGE == 0 {
-            // Pages grow by doubling up to PAGE (a power of two), so small
-            // files stay small and full pages are exactly PAGE items.
-            self.pages.push(Vec::new());
-        }
-        if let Some(page) = self.pages.last_mut() {
-            page.push(item);
-        }
-        self.len += 1;
-    }
-
-    fn iter(&self) -> impl Iterator<Item = &T> {
-        self.pages.iter().flatten()
-    }
-
-    /// Bytes reserved.
-    fn bytes(&self) -> usize {
-        self.pages.iter().map(Vec::capacity).sum::<usize>() * std::mem::size_of::<T>()
-            + self.pages.capacity() * std::mem::size_of::<Vec<T>>()
-    }
-}
-
-impl<T> std::ops::Index<usize> for Pages<T> {
-    type Output = T;
-
-    fn index(&self, i: usize) -> &T {
-        &self.pages[i >> PAGE_BITS][i & (PAGE - 1)]
     }
 }
 
@@ -255,11 +232,11 @@ pub struct StepFile<S> {
     /// Byte ranges of SIGNATURE sections.
     pub signatures: Vec<(u64, u64)>,
     pub diagnostics: Diagnostics,
-    entries: Pages<Entry>,
+    entries: SpillVec<Entry>,
     /// Ids that do not fit in 32 bits, by entry index.
     big_ids: HashMap<u32, u64>,
     /// Entry indices sorted by id; `None` when the file is already sorted.
-    by_id: Option<Vec<u32>>,
+    by_id: Option<SpillVec<u32>>,
     types: Vec<String>,
 }
 
@@ -363,6 +340,7 @@ struct Opening<'s, S: ByteSource> {
 impl<S: ByteSource> StepFile<S> {
     /// Opens a file: scans it once, keeping only the index in memory.
     pub fn open(source: S, options: ReadOptions) -> Result<Self, ReadError> {
+        let entries = SpillVec::new(options.memory_budget, options.spill);
         let mut file = StepFile {
             source,
             diagnostics: Diagnostics::new(options.max_diagnostics),
@@ -372,7 +350,7 @@ impl<S: ByteSource> StepFile<S> {
             anchors: Vec::new(),
             references: Vec::new(),
             signatures: Vec::new(),
-            entries: Pages::new(),
+            entries,
             big_ids: HashMap::new(),
             by_id: None,
             types: Vec::new(),
@@ -802,11 +780,14 @@ impl<S: ByteSource> Opening<'_, S> {
         if small.is_none() {
             self.file.big_ids.insert(index as u32, id);
         }
-        self.file.entries.push(Entry {
+        let pushed = self.file.entries.push(Entry {
             offset_type: st.start << TYPE_BITS | u64::from(ty),
             len: len as u32,
             id: small.unwrap_or(BIG_ID),
         });
+        if let Err(e) = pushed {
+            self.fatal = Some(ReadError::Io(e));
+        }
     }
 
     fn finish(&mut self) {
@@ -839,10 +820,27 @@ impl<S: ByteSource> Opening<'_, S> {
             ),
         }
         if !self.sorted {
+            // Sorted in memory (4 bytes per instance for a moment), then kept
+            // within the budget with the index: a quarter for this order.
             let f = &self.file;
             let mut order: Vec<u32> = (0..f.entries.len() as u32).collect();
             order.sort_by_key(|&i| f.id_at(i as usize));
-            self.file.by_id = Some(order);
+            let budget = f.options.memory_budget;
+            let mut by_id = SpillVec::new(budget.map(|b| b / 4), f.options.spill);
+            let mut stored = Ok(());
+            for i in order {
+                stored = by_id.push(i);
+                if stored.is_err() {
+                    break;
+                }
+            }
+            let stored =
+                stored.and_then(|()| self.file.entries.set_budget(budget.map(|b| b - b / 4)));
+            if let Err(e) = stored {
+                self.fatal = Some(ReadError::Io(e));
+                return;
+            }
+            self.file.by_id = Some(by_id);
         }
         // Duplicate names.
         let n = self.file.entries.len();
@@ -855,7 +853,7 @@ impl<S: ByteSource> Opening<'_, S> {
         }
         for i in dups {
             let id = self.file.id_at(i);
-            let offset = self.file.entries[i].offset();
+            let offset = self.file.entries.get(i).offset();
             self.report(
                 Severity::Error,
                 offset,
@@ -868,7 +866,7 @@ impl<S: ByteSource> Opening<'_, S> {
 
 impl<S: ByteSource> StepFile<S> {
     fn id_at(&self, index: usize) -> u64 {
-        let e = &self.entries[index];
+        let e = self.entries.get(index);
         if e.id == BIG_ID {
             self.big_ids
                 .get(&(index as u32))
@@ -881,7 +879,7 @@ impl<S: ByteSource> StepFile<S> {
 
     fn sorted_index(&self, k: usize) -> usize {
         match &self.by_id {
-            Some(order) => order[k] as usize,
+            Some(order) => order.get(k) as usize,
             None => k,
         }
     }
@@ -905,10 +903,21 @@ impl<S: ByteSource> StepFile<S> {
 
     /// Bytes used by the index.
     pub fn index_bytes(&self) -> usize {
-        self.entries.bytes()
-            + self.by_id.as_ref().map_or(0, |v| v.capacity() * 4)
+        self.entries.resident_bytes()
+            + self.by_id.as_ref().map_or(0, SpillVec::resident_bytes)
             + self.big_ids.len() * 24
             + self.types.iter().map(|t| t.len() + 24).sum::<usize>()
+    }
+
+    /// Bytes of the index written to the spill store.
+    pub fn spilled_bytes(&self) -> u64 {
+        self.entries.spilled_bytes() + self.by_id.as_ref().map_or(0, SpillVec::spilled_bytes)
+    }
+
+    /// Whether reading the spilled index back failed: lookups since then
+    /// may have missed instances.
+    pub fn spill_failed(&self) -> bool {
+        self.entries.failed() || self.by_id.as_ref().is_some_and(SpillVec::failed)
     }
 
     /// Distinct type names of simple instances (upper case).
@@ -978,18 +987,18 @@ impl<S: ByteSource> StepFile<S> {
 
     /// Type name of the instance at `position`; `None` for a complex one.
     pub fn type_name(&self, position: usize) -> Option<&str> {
-        let t = self.entries[position].type_index();
+        let t = self.entries.get(position).type_index();
         self.types.get(t as usize).map(String::as_str)
     }
 
     /// Type index of the instance at `position` ([`COMPLEX`] if complex).
     pub fn type_index(&self, position: usize) -> u32 {
-        self.entries[position].type_index()
+        self.entries.get(position).type_index()
     }
 
     /// Byte range of the instance at `position`.
     pub fn span(&self, position: usize) -> (u64, u64) {
-        let e = &self.entries[position];
+        let e = self.entries.get(position);
         (e.offset(), e.offset() + u64::from(e.len))
     }
 

@@ -4,7 +4,8 @@
 //! Real files: every rule (WHERE, UNIQUE, inverse cardinalities, unique
 //! aggregate elements, global rules) holds on the buildingSMART
 //! certification datasets (IFC2x3 TC1, IFC4 ADD2 TC1, IFC4.3 ADD2), and
-//! every one can be evaluated. Download them with scripts/fetch-samples.sh (the
+//! every one can be evaluated, with the indexes in memory or spilled to
+//! disk. Download them with scripts/fetch-samples.sh (the
 //! schemas with fetch-schemas.sh).
 
 use std::collections::HashMap;
@@ -50,6 +51,23 @@ fn certification_datasets_satisfy_their_rules() {
         assert!(r.is_ok(), "{name}: {:?}", r.failures);
         evaluations += r.evaluations;
         checked += 1;
+        // With every index spilled to disk, the same results.
+        let source = FileSource::open(&path).unwrap();
+        let options = ReadOptions {
+            memory_budget: Some(0),
+            ..ReadOptions::default()
+        };
+        let spilled = StepFile::open(source, options).unwrap();
+        let options = RuleOptions {
+            memory_budget: Some(0),
+            ..RuleOptions::default()
+        };
+        let s = check_rules(&spilled, &schemas[entry.id], &options).unwrap();
+        assert_eq!(
+            (s.instances, s.evaluations, s.unknown, s.failures.len()),
+            (r.instances, r.evaluations, r.unknown, r.failures.len()),
+            "{name}: spilled indexes"
+        );
     }
     if required {
         assert_eq!(checked, 35);

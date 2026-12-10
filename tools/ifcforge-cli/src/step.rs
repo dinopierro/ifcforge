@@ -20,6 +20,8 @@ struct StepArgs<'a> {
     schema: Option<&'a str>,
     max: usize,
     rules: bool,
+    /// Memory budget of the indexes, in bytes.
+    memory: Option<usize>,
 }
 
 fn step_args<'a>(args: &[&'a str]) -> Result<StepArgs<'a>, Failure> {
@@ -29,6 +31,7 @@ fn step_args<'a>(args: &[&'a str]) -> Result<StepArgs<'a>, Failure> {
         schema: None,
         max: 50,
         rules: false,
+        memory: None,
     };
     let mut it = args.iter();
     while let Some(&a) = it.next() {
@@ -36,6 +39,13 @@ fn step_args<'a>(args: &[&'a str]) -> Result<StepArgs<'a>, Failure> {
             "--strict" => out.strict = true,
             "--rules" => out.rules = true,
             "--schema" => out.schema = Some(it.next().ok_or(Failure::Usage)?),
+            "--memory" => {
+                let mib: usize = it
+                    .next()
+                    .and_then(|n| n.parse().ok())
+                    .ok_or(Failure::Usage)?;
+                out.memory = Some(mib.saturating_mul(1 << 20));
+            }
             "--max" => {
                 out.max = it
                     .next()
@@ -60,6 +70,9 @@ fn open(a: &StepArgs<'_>) -> Result<(StepFile<FileSource>, f64), Failure> {
         source,
         ReadOptions {
             strict: a.strict,
+            // Half for the instance index, half for the reverse index of
+            // the rules.
+            memory_budget: a.memory.map(|m| m / 2),
             ..ReadOptions::default()
         },
     )
@@ -131,9 +144,9 @@ pub(crate) fn info(args: &[&str]) -> Result<(), Failure> {
         complex
     );
     println!(
-        "index         {:.1} MiB ({} bytes per instance)",
+        "index         {:.1} MiB in memory, {:.1} MiB spilled",
         mib(f.index_bytes() as u64),
-        f.index_bytes().checked_div(f.len()).unwrap_or(0)
+        mib(f.spilled_bytes())
     );
     println!(
         "scan          {:.0} ms, {:.0} MiB/s",
@@ -219,6 +232,7 @@ pub(crate) fn check(args: &[&str]) -> Result<(), Failure> {
         let t2 = Instant::now();
         let options = ifcforge_eval::RuleOptions {
             max_failures: a.max,
+            memory_budget: a.memory.map(|m| m / 2),
             ..Default::default()
         };
         let r = ifcforge_eval::check_rules(&f, &ir, &options)

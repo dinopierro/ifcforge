@@ -223,7 +223,7 @@ impl<'m, 'a, S: ByteSource> Interp<'m, 'a, S> {
                 types.insert(up(&a.alias), t);
             }
         }
-        Self {
+        let me = Self {
             m,
             ir,
             functions: ir.functions.iter().map(|f| (up(&f.name.name), f)).collect(),
@@ -255,7 +255,18 @@ impl<'m, 'a, S: ByteSource> Interp<'m, 'a, S> {
             memo: RefCell::new((0..MEMO_SLOTS).map(|_| None).collect()),
             memo_keys: std::collections::hash_map::RandomState::new(),
             declared: RefCell::new(FxMap::default()),
+        };
+        // Schema constants, for `#NAME` and `@NAME` in files (edition 3).
+        for c in &ir.constants {
+            me.start(DEFAULT_FUEL, DEFAULT_STACK);
+            let v = me
+                .constant(&c.name.name)
+                .ok()
+                .flatten()
+                .unwrap_or(Val::Indet);
+            m.set_constant(&c.name.name, v);
         }
+        me
     }
 
     /// Starts an evaluation: `fuel` steps, and `stack` bytes of stack
@@ -443,6 +454,8 @@ impl<'m, 'a, S: ByteSource> Interp<'m, 'a, S> {
                         Some(r) => {
                             let n = match self.eval(r, env)?.base() {
                                 Val::Integer(n) if *n >= 0 && *n <= 1_000_000 => *n,
+                                // An indeterminate count: indeterminate aggregate.
+                                Val::Indet => return Ok(Val::Indet),
                                 _ => return err("invalid repetition in an aggregate initializer"),
                             };
                             for _ in 0..n {
@@ -787,7 +800,9 @@ impl<'m, 'a, S: ByteSource> Interp<'m, 'a, S> {
                 }
             }
         }
-        err(format!("no attribute '{name}'"))
+        // An instance without the attribute (a group or a select value of
+        // another type than the expression expects): indeterminate.
+        Ok(Val::Indet)
     }
 
     fn local_attribute(
@@ -834,9 +849,10 @@ impl<'m, 'a, S: ByteSource> Interp<'m, 'a, S> {
                 .file
                 .position(id)
                 .ok_or_else(|| EvalError(format!("#{id} does not exist")))?;
-            let (users, slots) = self.m.users(pos).map_err(EvalError)?;
+            let mut users = Vec::new();
+            self.m.users(pos, &mut users).map_err(EvalError)?;
             let mut last = None;
-            for (&u, &slot) in users.iter().zip(slots) {
+            for &(u, slot) in &users {
                 self.burn()?;
                 if last == Some(u) {
                     continue;
@@ -1754,6 +1770,34 @@ impl<'m, 'a, S: ByteSource> Interp<'m, 'a, S> {
         }
     }
 
+    /// A local instance with the partial entities and values of `#id`.
+    fn local_copy(&self, id: u64) -> EResult<LocalInst> {
+        let r = self.m.resolve(id).map_err(EvalError)?;
+        // Every entity of the instance, supertypes included, is a partial
+        // entity with the attributes it declares.
+        let mut partials = Vec::with_capacity(r.all.len());
+        for &e in r.all.iter() {
+            let values = self
+                .ir
+                .entity(e)
+                .explicit
+                .iter()
+                .filter(|a| a.redeclares.is_none())
+                .map(|a| {
+                    r.attrs
+                        .iter()
+                        .find(|x| {
+                            let (oe, name, _, _) = self.m.slot_info(x.slot);
+                            oe == e && name.eq_ignore_ascii_case(&a.name)
+                        })
+                        .map_or(Val::Indet, |x| self.m.value_of(x))
+                })
+                .collect();
+            partials.push((e, values));
+        }
+        Ok(LocalInst { partials })
+    }
+
     /// Stores `value` at the end of `steps` (outermost last) in `v`.
     fn store(&self, v: &mut Val, steps: &[Step<'_>], value: Val) -> EResult<()> {
         let Some((step, rest)) = steps.split_last() else {
@@ -1763,6 +1807,11 @@ impl<'m, 'a, S: ByteSource> Interp<'m, 'a, S> {
         let mut v = v;
         while let Val::Defined(_, inner) = v {
             v = Rc::make_mut(inner);
+        }
+        // Changing an instance of the file changes a local copy.
+        if let (Step::Attr(_), Val::Inst(Inst::File(id))) = (step, &*v) {
+            let copy = self.local_copy(*id)?;
+            *v = Val::Inst(Inst::Local(Rc::new(copy)));
         }
         match (step, v) {
             (Step::Index(i), Val::Agg(agg)) => {

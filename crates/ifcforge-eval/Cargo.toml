@@ -1,6 +1,6 @@
 [package]
 name = "ifcforge-eval"
-description = "EXPRESS (ISO 10303-11) evaluator: functions, derived and inverse attributes, WHERE rules"
+description = "EXPRESS (ISO 10303-11) evaluator: functions, derived and inverse attributes, and every rule of a schema"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

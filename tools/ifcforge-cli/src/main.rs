@@ -42,11 +42,12 @@ USAGE:
     the one no other schema interfaces); USE FROM / REFERENCE FROM are
     resolved against the others.
 
-    ifcforge step info <FILE.ifc> [--strict] [--max N]
+    ifcforge step info <FILE.ifc> [--strict] [--memory MiB] [--max N]
         Scan a Part 21 file: header, sections, instance counts, index size
         and speed, and any syntax problem found.
 
-    ifcforge step check <FILE.ifc> [--strict] [--schema SCHEMA] [--rules] [--max N]
+    ifcforge step check <FILE.ifc> [--strict] [--schema SCHEMA] [--rules] [--memory MiB]
+        [--max N]
         Check every instance against the file's schema (FILE_SCHEMA, or
         --schema): types, attribute counts, values, references. --rules also
         checks the rules of the schema: WHERE rules of entities and types,
@@ -59,6 +60,8 @@ USAGE:
 
     --strict rejects any deviation from ISO 10303-21 instead of reporting it
     and reading what is possible. --max limits the diagnostics printed.
+    --memory keeps the indexes (instances, and references for --rules)
+    within about MiB of memory, spilling the rest to a temporary file.
 
     ifcforge --help | --version
 ";

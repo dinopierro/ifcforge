@@ -24,13 +24,24 @@ Your signature is recorded and applies to all your future contributions. Pull re
 1. Fork the repository and create a branch from `main`.
 2. Keep each pull request focused on a single change.
 3. Add or update tests for the behaviour you change.
-4. Make sure the build and the tests pass.
+4. Make sure everything passes:
+
+   ```bash
+   ./scripts/fetch-schemas.sh
+   cargo fmt --all --check
+   cargo clippy --workspace --all-targets -- -D warnings
+   cargo test --workspace
+   ```
 5. Add the license header to new source files:
 
-   ```csharp
+   ```rust
    // SPDX-License-Identifier: AGPL-3.0-only
    // Copyright (C) 2026 Dino Pierro and ifcforge contributors
    ```
+
+## Dependencies
+
+ifcforge is written from scratch. New dependencies need a good reason and must use a permissive license (MIT, Apache-2.0, BSD, Zlib) compatible with both the AGPL-3.0 and the commercial license: please discuss them in an issue first.
 
 ## Reporting security issues
 

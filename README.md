@@ -17,6 +17,58 @@ ifcforge aims to cover the openBIM standards published by [buildingSMART Interna
 | **MVD** | Model View Definitions: conformance checking | Planned |
 | **IFC5** | Next-generation IFC (in development at buildingSMART) | Tracking |
 
+## Design principles
+
+- **Fast and robust.** Every component is benchmarked and fuzzed; malformed input produces diagnostics, never crashes.
+- **Low memory, any file size.** Models of many gigabytes must work even in WebAssembly with limited memory: streaming reads, compact indexes, lazy decoding and explicit memory budgets.
+- **Schema-driven.** Nothing is hard-coded for a specific IFC version: everything is generated from the official EXPRESS schemas, so new versions are supported by compiling their schema.
+- **Faithful to ISO 10303 (STEP).** EXPRESS (Part 11), exchange files (Part 21), SDAI-style data access (Part 22) and XML (Part 28), implemented completely.
+- **Any language, web and desktop.** A single Rust core, exposed through a C API, WebAssembly and language bindings.
+
+## Repository layout
+
+| Path | Contents | Status |
+|---|---|---|
+| [`crates/ifcforge-express`](crates/ifcforge-express) | Lexer and parser for the complete EXPRESS language (ISO 10303-11) | ✅ |
+| [`crates/ifcforge-schema`](crates/ifcforge-schema) | Compiles EXPRESS into the **Schema IR**, the language-neutral, resolved description of a schema | ✅ |
+| [`tools/ifcforge-cli`](tools/ifcforge-cli) | `ifcforge` command-line tool | ✅ |
+| `crates/ifcforge-step` | STEP Part 21 reader and writer | Next |
+| `crates/ifcforge-model` | Schema-driven runtime with an SDAI-style API | Next |
+| `crates/ifcforge-geometry`, `viewer/` | Geometry engine and viewer | Planned |
+
+## Getting started
+
+Requires a recent stable [Rust](https://rustup.rs) toolchain.
+
+```bash
+# The buildingSMART schemas are not redistributed: download them once
+# (all 34 known versions; see schemas/README.md).
+./scripts/fetch-schemas.sh
+
+# Build and test
+cargo test --workspace
+
+# Compile a schema into the Schema IR
+cargo run --release -p ifcforge-cli -- schema compile IFC4X3_ADD2 -o schemas/ir/IFC4X3_ADD2.json
+cargo run --release -p ifcforge-cli -- schema info IFC4X3_ADD2
+
+# Every known IFC version, from IFC 1.5.1 to the IFC 4.4 previews
+cargo run --release -p ifcforge-cli -- schema list
+cargo run --release -p ifcforge-cli -- schema compile-all
+```
+
+### The Schema IR
+
+The Schema IR (JSON, versioned) is the contract shared by every ifcforge runtime and code generator, in any language. For each schema it contains:
+
+- every type and entity, sorted by name, with numeric ids and all references resolved;
+- for each entity, the complete **Part 21 attribute layout** (inherited attributes, redeclarations, derived `*` positions);
+- inverse attributes linked to their forward attribute, flattened select types, enumeration items;
+- WHERE rules, functions and global rules as syntax trees, ready for the EXPRESS interpreter;
+- schemas that `USE FROM` / `REFERENCE FROM` other schemas compiled as their long form.
+
+The compiler checks the schema as ISO 10303-11 requires: name resolution in declarations and in every expression (one declaration per scope, arity of calls, attribute references), unique attribute, enumeration and select item names, type specialization of redeclared attributes, inverse attributes, `UNIQUE`, supertype expressions, `SUBTYPE_CONSTRAINT` and `TOTAL_OVER`, aggregate bounds, constant evaluation (no cycles, no division by zero), generalized types only for parameters, and statement rules (`RETURN`, `ESCAPE`, `SKIP`, assignment targets). Expressions are type checked (operands, conditions, assignments and returned values); the check is conservative and leaves to evaluation whatever depends on run-time values. `SchemaIr::check_combination` tells whether a set of entity types forms a valid instance (Annex B: `ABSTRACT`, `ONEOF`, `AND`, `ANDOR`, `SUBTYPE_CONSTRAINT`, `TOTAL_OVER`), without expanding the exponential set of complex entity types. Part 21 layouts of every registered schema are cross-checked against an independent implementation and pinned by fingerprints in the tests. A Schema IR loaded from JSON is validated before use.
+
 ## License
 
 ifcforge is **dual-licensed**:

@@ -1,34 +1,21 @@
-# Build output
-[Bb]in/
-[Oo]bj/
-[Ll]og/
-[Ll]ogs/
-artifacts/
-publish/
+# Rust build output
+/target/
+**/*.rs.bk
 
-# Rider / JetBrains
+# Official buildingSMART schemas: downloaded by scripts/fetch-schemas.sh, not redistributed
+/schemas/*.exp
+# Schema IR generated from them
+/schemas/ir/
+
+# IDEs
 .idea/
-*.sln.iml
-
-# Visual Studio / VS Code
-.vs/
 .vscode/
-*.user
-*.suo
-*.userprefs
+*.iml
 
-# NuGet
-*.nupkg
-*.snupkg
-packages/
-project.lock.json
-
-# Test results and coverage
-TestResults/
-[Tt]est[Rr]esult*/
-coverage*.json
-coverage*.xml
-*.coverage
+# Fuzzing / profiling artifacts
+/fuzz/artifacts/
+/fuzz/corpus/
+*.profraw
 
 # OS files
 .DS_Store

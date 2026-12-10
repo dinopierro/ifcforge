@@ -1,0 +1,43 @@
+# ifcforge — project guide
+
+openBIM SDK built from scratch in Rust on the buildingSMART standards (IFC, IDS, BCF, bSDD). Dual-licensed AGPL-3.0-only + commercial.
+
+## Non-negotiable principles
+
+1. **Speed and robustness** drive every decision.
+2. **Minimal memory.** Multi-GB IFC files must work in WebAssembly with limited memory (wasm32: 4 GiB cap, memory never shrinks). Never require a whole model in memory: stream, index compactly, decode lazily, respect an explicit memory budget, spill to disk (OPFS in browsers) when needed. Big-memory servers are a bonus, never an assumption.
+3. **Never panic on input.** Malformed data yields diagnostics. Tolerant mode (read what is possible, report problems) and strict mode. Guard recursion depth and sizes.
+4. **Measure.** A feature is done only when verified for correctness, speed and peak memory.
+5. **Faithful to ISO 10303 (STEP):** complete EXPRESS (Part 11, including executable rules/functions), Part 21 (all editions), SDAI-style API (Part 22), Part 28 later.
+6. **Schema-driven.** No IFC-version-specific logic in runtimes: everything comes from the Schema IR. IFC5/IFCX is not EXPRESS-based, so keep the IR format-neutral.
+7. **Any language, web and desktop:** one Rust core exposed via C ABI, WebAssembly and bindings.
+8. **From scratch.** Ask before adding any dependency; only permissive licenses (MIT/Apache-2.0/BSD/Zlib). Today: `serde`, `serde_json`.
+
+## Layout
+
+- `crates/ifcforge-express` — EXPRESS lexer/parser → AST (`ast.rs` mirrors ISO 10303-11 Annex A).
+- `crates/ifcforge-schema` — AST → Schema IR (`ir.rs`: format and validated loading, `compile.rs`: declarations, layouts and checks, `check.rs`: name resolution inside expressions, `interface.rs`: USE/REFERENCE FROM long form, `registry.rs`: known schema versions and `FILE_SCHEMA` resolution).
+- `crates/ifcforge-schema/schemas.tsv` — registry of every IFC schema version (ids, `FILE_SCHEMA` names, status, lenient flag, pinned URL, sha256); single source of truth for the fetch script and the registry module.
+- `tools/ifcforge-cli` — `ifcforge` binary.
+- `schemas/` — `<id>.exp` files, fetched by `scripts/fetch-schemas.sh` (copyrighted, never commit them or the generated IR).
+
+## Commands
+
+```bash
+./scripts/fetch-schemas.sh            # once
+cargo fmt --all
+cargo clippy --workspace --all-targets -- -D warnings
+IFCFORGE_REQUIRE_SCHEMAS=1 cargo test --workspace
+cargo run --release -p ifcforge-cli -- schema info IFC4X3_ADD2
+cargo run --release -p ifcforge-cli -- schema compile-all   # every downloaded version
+```
+
+## Conventions
+
+- Parsing and compilation are strict (ISO 10303-11) by default; lenient mode exists only for known defects in published schemas (syntax deviations, errors inside expressions) and must report every deviation as a warning. Errors in declarations are never downgraded.
+- `tests/all_versions.rs` pins a fingerprint of the Part 21 layouts of every registered schema: a change there alters how IFC files are read and must be justified (regenerate with `IFCFORGE_PRINT_FINGERPRINTS=1`).
+
+- Every source file starts with `// SPDX-License-Identifier: AGPL-3.0-only` and the copyright line.
+- `unsafe` is forbidden workspace-wide; if ever needed, it must be isolated, justified and reviewed.
+- Bump `FORMAT_VERSION` in `crates/ifcforge-schema/src/ir.rs` on any incompatible IR change.
+- English only for everything in the repository and on GitHub: code, comments, identifiers, docs, commit messages, PR/issue text, release notes, CI output. Conversation with the maintainer may be in Italian; nothing Italian is ever committed or published.

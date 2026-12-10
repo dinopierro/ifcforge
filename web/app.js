@@ -29,7 +29,40 @@ const STEPS = {
   lines: { label: "Locating lines", unit: "bytes" },
   report: { label: "Building the report" },
   cleanup: { label: "Freeing browser storage" },
+  // Conversion (the engine names its stages).
+  "schema-load": { label: "Compiling the schema" },
+  "identifying the file": { label: "Identifying the file" },
+  decompressing: { label: "Decompressing", unit: "bytes" },
+  "compiling the schema": { label: "Compiling the schema", unit: "steps" },
+  "transcoding ifcXML": { label: "Transcoding ifcXML", unit: "bytes" },
+  reading: { label: "Reading", unit: "bytes" },
+  "checking instances": { label: "Checking instances", unit: "instances" },
+  "evaluating rules": { label: "Evaluating rules", unit: "instances" },
+  "indexing references": { label: "Indexing references", unit: "instances", nested: true },
+  "comparing UNIQUE values": { label: "Comparing UNIQUE values", unit: "instances" },
+  "evaluating global rules": { label: "Evaluating global rules", unit: "rules" },
+  "locating lines": { label: "Locating lines", unit: "bytes" },
+  "converting instances": { label: "Converting instances", unit: "instances" },
+  writing: { label: "Writing", unit: "instances" },
+  "opening the result": { label: "Opening the converted model" },
+  output: { label: "Saving the result" },
 };
+
+// What the page does: "check" or "convert".
+let mode = "check";
+function setMode(m) {
+  mode = m;
+  for (const [id, on] of [["mode-check", m === "check"], ["mode-convert", m === "convert"]]) {
+    $(id).setAttribute("aria-selected", String(on));
+    $(id).classList.toggle("on", on);
+  }
+  $("opt-check").hidden = m !== "check";
+  $("opt-convert").hidden = m !== "convert";
+  $("run").textContent = m === "check" ? "Check the file" : "Convert the file";
+}
+$("mode-check").addEventListener("click", () => setMode("check"));
+$("mode-convert").addEventListener("click", () => setMode("convert"));
+if (location.hash === "#convert") setMode("convert");
 
 let file = null;
 let worker = null;
@@ -190,7 +223,7 @@ function tick() {
   const cur = active.length ? rows.get(active[active.length - 1]) : null;
   const total = (performance.now() - started) / 1000;
   $("overall").textContent = `${secs(total)}${cur ? "  ·  " + cur.info.label.toLowerCase() : ""}`;
-  $("status").textContent = `Checking… ${secs(total)}`;
+  $("status").textContent = `${mode === "check" ? "Checking" : "Converting"}… ${secs(total)}`;
 }
 
 function stopTicker(ok) {
@@ -213,13 +246,57 @@ $("open-html").addEventListener("click", () => {
   const url = URL.createObjectURL(new Blob([result.html], { type: "text/html" }));
   window.open(url, "_blank", "noopener");
 });
-$("save-html").addEventListener("click", () => save(`${file.name}.report.html`, "text/html", result.html));
-$("save-json").addEventListener("click", () => save(`${file.name}.report.json`, "application/json", result.json));
+$("save-html").addEventListener("click", () =>
+  save(result.output ? `${result.output.name}.migration.html` : `${file.name}.report.html`, "text/html", result.html));
+$("save-json").addEventListener("click", () =>
+  save(result.output ? `${result.output.name}.migration.json` : `${file.name}.report.json`, "application/json", result.json));
+$("save-output").addEventListener("click", () => {
+  const o = result.output;
+  const url = URL.createObjectURL(o.file);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = o.name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+});
+
+/// The result of a conversion.
+function converted(m) {
+  result = { output: m, html: m.html, json: m.report };
+  const v = $("verdict");
+  const migrated = m.verdict !== null;
+  const valid = m.validation ? m.validation.valid : null;
+  let word = "CONVERTED";
+  let cls = "valid";
+  if (migrated && m.verdict === "lossy") { word = "CONVERTED, WITH LOSSES"; cls = "read_only"; }
+  else if (migrated) word = m.verdict === "unchanged" ? "CONVERTED, NOTHING CHANGED" : "CONVERTED, NOTHING LOST";
+  if (valid === false) cls = "invalid";
+  v.className = "verdict " + cls;
+  v.innerHTML = "<b></b><div></div>";
+  v.firstChild.textContent = word;
+  const parts = [`${m.name}: ${human(m.bytes)}, ${m.instances.toLocaleString("en")} instances, schema ${m.target}` +
+    (migrated ? ` (from ${m.source})` : "") + "."];
+  if (migrated) {
+    parts.push(m.losses ? `${m.losses.toLocaleString("en")} occurrences of changes that lose information: see the report.` : "Every change kept the information.");
+  }
+  if (valid !== null) {
+    parts.push(valid ? "The result is valid." : `The result is not valid (${m.validation.errors} errors, ${m.validation.rules_violated} rules violated).`);
+  }
+  v.lastChild.textContent = parts.join(" ");
+  $("save-output").hidden = false;
+  $("save-output").textContent = `Download ${m.name}`;
+  for (const id of ["open-html", "save-html", "save-json"]) $(id).hidden = !migrated;
+  $("report").hidden = !migrated;
+  if (migrated) $("report").srcdoc = m.html;
+  $("version").textContent = m.version;
+}
 
 $("run").addEventListener("click", () => {
   if (!file) return;
   if (worker) worker.terminate();
-  worker = new Worker("worker.js?v=__BUILD__");
+  worker = mode === "check"
+    ? new Worker("worker.js?v=__BUILD__")
+    : new Worker("convert.js?v=__BUILD__", { type: "module" });
   rows = new Map();
   active = [];
   $("stages").innerHTML = "";
@@ -242,9 +319,19 @@ $("run").addEventListener("click", () => {
     else if (m.type === "note") {
       const row = active.length ? rows.get(active[active.length - 1]) : null;
       if (row) { row.detailText = m.text; draw(row); }
+    } else if (m.type === "converted") {
+      stopTicker(true);
+      converted(m);
+      $("result").hidden = false;
+      const total = (performance.now() - started) / 1000;
+      $("overall").textContent = `done in ${secs(total)}`;
+      $("status").textContent = `Done in ${secs(total)}${m.spill ? "" : " (no browser storage for spilling)"}.`;
+      $("run").disabled = false;
     } else if (m.type === "done") {
       stopTicker(true);
       result = m;
+      $("save-output").hidden = true;
+      for (const id of ["open-html", "save-html", "save-json", "report"]) $(id).hidden = false;
       const r = JSON.parse(m.json);
       const words = { valid: "VALID", invalid: "INVALID", read_only: "READ, NOT VALIDATED", unreadable: "UNREADABLE" };
       const v = $("verdict");
@@ -271,5 +358,12 @@ $("run").addEventListener("click", () => {
     $("status").textContent = "Error: " + (e.message || "the worker stopped");
     $("run").disabled = false;
   };
-  worker.postMessage({ file, options, userSchema: $("schema").files[0] || null });
+  if (mode === "convert") {
+    options.format = $("format").value;
+    options.target = $("target").value || null;
+    options.validate = $("validate").checked;
+    worker.postMessage({ file, options });
+  } else {
+    worker.postMessage({ file, options, userSchema: $("schema").files[0] || null });
+  }
 });

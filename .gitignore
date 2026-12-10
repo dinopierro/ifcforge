@@ -22,3 +22,12 @@
 # OS files
 .DS_Store
 Thumbs.db
+
+# Libraries built into the bindings (scripts/build-bindings.sh)
+/bindings/javascript/ifcforge.wasm
+/bindings/python/ifcforge/*.dylib
+/bindings/python/ifcforge/*.so
+/bindings/python/ifcforge/*.dll
+__pycache__/
+/bindings/dotnet/**/bin/
+/bindings/dotnet/**/obj/

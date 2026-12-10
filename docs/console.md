@@ -151,6 +151,46 @@ On Windows, in PowerShell:
 if ($LASTEXITCODE -eq 0) { "valid" } else { "not valid" }
 ```
 
+## Convert a file
+
+```bash
+ifcforge convert house.ifc house.ifcZIP
+ifcforge convert house.ifcZIP house.ifcXML --memory 256
+ifcforge convert old.ifcXML new.ifc --validate
+ifcforge convert house.ifc house.zip --format ifczip-xml
+```
+
+`convert` reads a file in any format and writes it in the format given by `--format` (`step`, `ifcxml`, `ifcxml-2x3`, `ifczip`, `ifczip-xml`) or by the extension of the output (`.ifc`, `.ifcXML`, `.ifcZIP`), showing the progress of reading and writing. Instances that are not changed are copied as they were read; ifcXML uses the encoding of the schema (IFC2x3 or IFC4). The output is written to `<output>.part` and renamed when complete, so an interrupted conversion never leaves a truncated file. `--validate` also checks the instances and the rules (the exit status is then 1 for an invalid model, which is written anyway); `--memory`, `--strict`, `--schemas` and `--offline` work as for `check`.
+
+On an Apple silicon laptop, a 450 MiB STEP file (237,200 instances) converts to ifcZIP in 8.4 s (77 MiB), to ifcXML in 7.0 s and to STEP in 0.5 s, with a peak of about 21 MB of memory at any budget; converting the ifcZIP back to STEP gives the same bytes.
+
+## Convert to another schema version
+
+```bash
+ifcforge convert house-ifc2x3.ifc house-ifc4.ifc --schema IFC4
+ifcforge convert bridge.ifc bridge-2x3.ifcZIP --schema IFC2X3 --validate --memory 256
+ifcforge convert house.ifc house-43.ifc --schema IFC4X3_ADD2 --report reports
+ifcforge schema diff IFC4X3_ADD2 IFC4_ADD2_TC1
+```
+
+`--schema` migrates the model to another IFC version (`IFC2X3`, `IFC4`, `IFC4X3`, or any registry id) while converting it, in any output format. Every instance is converted using the two schemas and the built-in migration tables between generations (see [the model runtime](model.md#migrating-between-schema-versions)); `--no-tables` uses the schemas only. The schemas needed are downloaded as for `check`.
+
+The console shows the progress of each step, then the verdict (nothing changed, nothing lost, or some information could not be carried over) and the changes that lose information, for example:
+
+```
+migration IFC4X3_ADD2 -> IFC2X3: some information could not be carried over
+  IFC4X3_ADD2 -> IFC4 (table IFC4X3-IFC4): 726 instances read, 726 written (0 created), 0 removed
+  IFC4 -> IFC2X3 (table IFC4-IFC2X3): 726 instances read, 5684 written (4965 created), 7 removed
+  19 changes losing information (97 occurrences), 24 other changes
+    EntityGeneralized IfcTrackElement: IfcTrackElement -> IfcBuildingElementProxy (66x, e.g. #110 #126 #134 #142 #150)
+    EntityFallback IfcRailway.IfcFacility: IfcRailway -> IfcBuilding (2x, e.g. #43 #388)
+    EnumReplaced IfcBuildingElementProxyType.PredefinedType: RAIL -> USERDEFINED (1x, e.g. #60)
+```
+
+The full report goes to `<output name>.migration.html` and `<output name>.migration.json`, next to the output or in the directory given by `--report` (`--no-report`: none). It lists every change by entity and attribute (renamed, generalized, removed, attributes dropped or renamed, values whose type changed, enumeration items replaced, values converted, defaults applied, instances created), with counts, example instance ids and an explanation, and, with `--validate`, the validation of the result.
+
+`ifcforge schema diff <FROM> <TO>` prints what a migration between two schemas changes, from the schemas alone, marking with `LOSS` what loses information.
+
 ## Other commands
 
 The program also exposes lower-level tools: `ifcforge step info` (header, sections, statistics and speed of a Part 21 file), `ifcforge step check`, `ifcforge step get <file> #<id>` (decode one instance), and the `ifcforge schema` commands. `ifcforge --help` lists them all.

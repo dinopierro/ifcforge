@@ -19,8 +19,14 @@ small{display:block;font-size:12.5px;margin-top:4px}
 .field span{display:block;font-weight:600;margin-bottom:4px}
 .field input[type=number]{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);font:inherit}
 .check{display:flex;gap:8px;align-items:center}
+.grid+.grid{margin-top:16px}
+.field select{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);font:inherit}
+.modes{display:flex;gap:4px;margin:16px 0 0;border-bottom:1px solid var(--line)}
+.modes button{border:0;border-bottom:2px solid transparent;border-radius:0;background:none;padding:8px 14px;color:var(--mute);font-weight:600}
+.modes button.on{border-bottom-color:var(--accent);color:var(--fg)}
+[hidden]{display:none!important}
 button{font:inherit;padding:8px 14px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--fg);cursor:pointer}
-button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
 button:disabled{opacity:.5;cursor:not-allowed}
 #status{margin-left:12px}

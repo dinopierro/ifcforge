@@ -1,0 +1,196 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 Dino Pierro and ifcforge contributors
+//
+// Tests of the .NET binding on a sample file, without test frameworks:
+//   IFCFORGE_LIBRARY=<path of the library> dotnet run -- <repository root>
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.Json.Nodes;
+using Ifcforge;
+
+int failures = 0;
+void Check(bool ok, string what)
+{
+    if (!ok)
+    {
+        Console.Error.WriteLine($"FAILED: {what}");
+        failures++;
+    }
+}
+void Throws(int code, Action a, string what)
+{
+    try
+    {
+        a();
+        Check(false, $"{what}: no exception");
+    }
+    catch (IfcException e)
+    {
+        Check(e.Code == code, $"{what}: code {e.Code} ({e.Message})");
+    }
+}
+
+string root = args.Length > 0 ? args[0] : Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../.."));
+string sample = Path.Combine(root, "samples", "4.0.2.1__ISO_Spec_-_ReferenceView_V1.2__wall-with-opening-and-window.ifc");
+
+Console.WriteLine($"ifcforge {Ifc.Version}");
+Check(Ifc.Registry().Any(e => (string)e!["id"]! == "IFC4X3_ADD2"), "registry");
+Check(Ifc.DetectSchema(sample).StartsWith("IFC4"), "detect schema of a file");
+Check(Ifc.DetectSchema(Encoding.ASCII.GetBytes("ISO-10303-21;\nHEADER;FILE_SCHEMA(('IFC2X3'));ENDSEC;")) == "IFC2X3_TC1", "detect schema in memory");
+
+using var schemas = new Schemas(Path.Combine(root, "schemas"));
+var stages = new List<string>();
+using (var m = Model.Open(sample, schemas, progress: (s, d, t, x) => stages.Add(s)))
+{
+    Check(stages.Contains("reading"), "progress while opening");
+    Check(m.Schema == "IFC4", "schema");
+    long n = m.Count;
+    Check(n > 0 && m.Ids().Length == n, "ids");
+    var walls = m.InstancesOf("IfcWall");
+    Check(walls.Length > 0, "walls");
+    ulong wall = walls[0];
+    Check(m.Contains(wall) && !m.Contains(1_000_000_000_000), "contains");
+    Check(m.EntityName(wall).StartsWith("IfcWall"), "entity name");
+    Check(m.IsKindOf(wall, "IfcProduct") && !m.IsKindOf(wall, "IfcSlab"), "is kind of");
+    var attrs = m.Attributes("IfcWall");
+    Check(attrs.Any(a => (string)a!["name"]! == "ContainedInStructure" && (string)a["kind"]! == "inverse"), "attributes");
+    Check(m.Instance(wall)["attributes"]!["GlobalId"] is JsonValue, "instance");
+    var rels = (JsonArray)m.Get(wall, "ContainedInStructure")!;
+    Check(rels.Count == 1, "inverse attribute");
+    Check(m.UsedIn(wall).Contains((ulong)rels[0]!["ref"]!), "used in");
+    Throws(3, () => m.InstancesOf("NoSuchEntity"), "unknown entity");
+
+    m.Set(wall, "Name", "Wall from .NET é");
+    Check((string)m.Get(wall, "Name")! == "Wall from .NET é", "set and get");
+    Throws(6, () => m.Set(wall, "Name", 3L), "wrong type");
+    m.Unset(wall, "Description");
+    Check(m.Get(wall, "Description") is null, "unset");
+    ulong point = m.Create("IfcCartesianPoint", new JsonObject { ["Coordinates"] = new JsonArray(1, 2, 3) });
+    Check(m.Get(point, "Coordinates")!.ToJsonString() == "[1.0,2.0,3.0]", "created point");
+    Check((long)m.Get(point, "Dim")! == 3, "derived attribute");
+    ulong prop = m.Create("IfcPropertySingleValue", new JsonObject
+    {
+        ["Name"] = "Width",
+        ["NominalValue"] = Ifc.Typed("IfcLengthMeasure", 0.25),
+    });
+    Check((string)m.Get(prop, "NominalValue")!["type"]! == "IFCLENGTHMEASURE", "select value");
+    m.Delete(prop);
+    Check(m.Count == n + 1, "count after edits");
+
+    var stagesValidation = new List<string>();
+    var report = m.Validate(true, progress: (s, d, t, x) => stagesValidation.Add(s));
+    Check(report["rules"] is JsonObject, "rules evaluated");
+    Check(stagesValidation.Contains("checking instances"), "progress while validating");
+
+    foreach (IfcFormat f in Enum.GetValues<IfcFormat>())
+    {
+        using var b = Model.FromBytes(m.ToBytes(f), schemas, strict: true);
+        Check(b.Count == n + 1, $"round trip {f}");
+    }
+    string dir = Path.Combine(Path.GetTempPath(), $"ifcforge-dotnet-{Environment.ProcessId}");
+    Directory.CreateDirectory(dir);
+    string path = Path.Combine(dir, "edited.ifcZIP");
+    var written = new List<(string, ulong, ulong)>();
+    m.Save(path, (s, d, t, x) => written.Add((s, d, t)));
+    Check(written.Count > 0 && written[^1] == ("writing", (ulong)(n + 1), (ulong)(n + 1)), "progress while saving");
+    using (var c = Model.Open(path, schemas))
+    {
+        Check((string)c.Get(wall, "Name")! == "Wall from .NET é", "saved and reopened");
+    }
+    Directory.Delete(dir, true);
+}
+
+using (var m = Model.Open(sample, schemas))
+{
+    ulong wall = m.InstancesOf("IfcWall")[0];
+    ulong p = m.Create("IfcCartesianPoint");
+    m.AggregateAdd(p, "Coordinates", 1);
+    m.AggregateAdd(p, "Coordinates", 3);
+    m.AggregateInsert(p, "Coordinates", 1, 2);
+    m.AggregateSet(p, "Coordinates", 2, 4);
+    m.AggregateRemove(p, "Coordinates", 0);
+    Check(m.AggregateLength(p, "Coordinates") == 2, "aggregate length");
+    Check((double)m.AggregateGet(p, "Coordinates", 1)! == 4.0, "aggregate element");
+    Throws(6, () => m.AggregateAdd(p, "Coordinates", "x"), "aggregate element type");
+    long n = m.Count;
+    m.Begin();
+    m.Set(wall, "Name", "undone");
+    m.Delete(p);
+    m.Rollback();
+    Check(m.Count == n && m.Contains(p) && (string?)m.Get(wall, "Name") != "undone", "rollback");
+    Throws(6, () => m.Commit(), "commit without a transaction");
+    m.ReadOnly = true;
+    Check(m.ReadOnly, "read only");
+    Throws(6, () => m.Set(wall, "Name", "no"), "change refused");
+    m.ReadOnly = false;
+    ulong rel = m.InstancesOf("IfcRelContainedInSpatialStructure")[0];
+    long before = m.AggregateLength(rel, "RelatedElements");
+    m.Delete(wall);
+    Check(m.AggregateLength(rel, "RelatedElements") == before - 1, "delete removes references");
+    Check((bool)m.ValidateInstance(p)["valid"]!, "validate one instance");
+    Check(m.EntityInfo("IfcWall")["supertypes"]!.ToJsonString() == "[\"IfcBuildingElement\"]", "entity info");
+    Check((string)m.TypeInfo("IfcWallTypeEnum")["kind"]! == "enumeration", "type info");
+    Check(m.SchemaInfo()["entities"]!.AsArray().Any(e => (string)e! == "IfcWall"), "schema info");
+    using var streamed = new MemoryStream();
+    m.WriteTo(streamed, IfcFormat.IfcZip);
+    Check(streamed.ToArray().SequenceEqual(m.ToBytes(IfcFormat.IfcZip)), "streamed output");
+}
+
+using (var spilled = new Schemas(Path.Combine(root, "schemas")))
+{
+    string spillPath = Path.Combine(Path.GetTempPath(), $"ifcforge-dotnet-{Environment.ProcessId}.spill");
+    using (var device = new FileStream(spillPath, FileMode.Create, FileAccess.ReadWrite))
+    {
+        spilled.SetSpill(device);
+        using (var stream = File.OpenRead(sample))
+        using (var m = Model.FromStream(stream, spilled, strict: true, memoryBudget: 1))
+        {
+            ulong wall = m.InstancesOf("IfcWall")[0];
+            for (int i = 0; i < 2000; i++) m.Set(wall, "Name", $"edit {i}");
+            Check(device.Length > 0, "edits spilled to the device");
+            Check((string)m.Get(wall, "Name")! == "edit 1999", "spilled edit read back");
+            Check((bool)m.Validate()["valid"]!, "valid after spilled edits");
+        }
+    }
+    File.Delete(spillPath);
+}
+
+using (var fresh = Model.New(schemas, "IFC4X3_ADD2"))
+{
+    ulong p = fresh.Create("IfcCartesianPoint", new JsonObject { ["Coordinates"] = new JsonArray(0.0, 0.0, 0.0) });
+    ulong a = fresh.Create("IfcAxis2Placement3D", new JsonObject { ["Location"] = Ifc.Ref(p) });
+    Check((long)fresh.Get(a, "Dim")! == 3, "new model");
+    Check(Encoding.UTF8.GetString(fresh.ToBytes()).Contains("#2=IFCAXIS2PLACEMENT3D(#1,$,$);"), "new model written");
+}
+
+// Migration between schema versions.
+{
+    var preview = Ifc.MigrationPreview(schemas, "IFC4", "IFC2X3");
+    Check(preview.Any(c => (string)c!["kind"]! == "entity_dropped" && (bool)c!["loss"]!), "migration preview");
+    using var m = Model.Open(sample, schemas);
+    var steps = new List<string>();
+    var old = m.Migrate("IFC2X3", validate: true, progress: (s, d, t, x) => steps.Add(s));
+    using (old.Model)
+    {
+        Check(old.Model.Schema == "IFC2X3" && m.Schema == "IFC4", "migrated to IFC2X3");
+        Check(steps.Contains("converting instances"), "migration progress");
+        Check((string)old.Report["target_schema"]! == "IFC2X3", "migration report");
+        Check((bool)old.Report["validation"]!["valid"]!, "migrated model valid");
+        Check(old.Html.Contains("<html"), "migration report in HTML");
+        var back = old.Model.Migrate("IFC4X3");
+        using (back.Model) Check(back.Model.Schema == "IFC4X3_ADD2", "migrated to IFC4X3");
+    }
+    Throws(3, () => m.Migrate("IFC9"), "unknown migration target");
+}
+
+if (failures > 0)
+{
+    Console.Error.WriteLine($"{failures} checks failed");
+    return 1;
+}
+Console.WriteLine(".NET binding: every check passed");
+return 0;

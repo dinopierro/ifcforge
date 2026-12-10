@@ -67,6 +67,14 @@ impl InstanceBody {
             InstanceBody::Complex(v) => v,
         }
     }
+
+    /// The records, mutable.
+    pub fn records_mut(&mut self) -> &mut [Record] {
+        match self {
+            InstanceBody::Simple(r) => std::slice::from_mut(r),
+            InstanceBody::Complex(v) => v,
+        }
+    }
 }
 
 /// A problem met while decoding.

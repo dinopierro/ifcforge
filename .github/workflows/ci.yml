@@ -42,7 +42,7 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release --target wasm32-unknown-unknown -p ifcforge-express -p ifcforge-schema -p ifcforge-step -p ifcforge-eval -p ifcforge-check -p ifcforge-web
+      - run: cargo build --release --target wasm32-unknown-unknown -p ifcforge-express -p ifcforge-schema -p ifcforge-step -p ifcforge-eval -p ifcforge-check -p ifcforge-model -p ifcforge-ffi -p ifcforge-web
 
   console:
     name: console on ${{ matrix.os }}
@@ -62,3 +62,37 @@ jobs:
       - name: Check samples with several memory budgets
         shell: bash
         run: ./scripts/check-budgets.sh target/release/ifcforge samples/4.3.2.0__Simple-Scene__Building-Architecture.ifc samples/2.3.0.1__Simple-Scene__Building-Architecture.ifc
+
+  bindings:
+    name: C API and bindings on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-2022]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Fetch official schemas
+        run: ./scripts/fetch-schemas.sh
+      - name: Fetch sample files
+        run: ./scripts/fetch-samples.sh
+      - name: C API
+        run: ./scripts/test-c-api.sh
+      - name: Python, .NET and JavaScript bindings
+        run: ./scripts/test-bindings.sh

@@ -308,6 +308,27 @@ impl<T: Fixed> SpillVec<T> {
         Ok(())
     }
 
+    /// Appends a slice (as `push` for each item, page by page).
+    pub fn extend_from_slice(&mut self, items: &[T]) -> io::Result<()> {
+        let mut rest = items;
+        while !rest.is_empty() {
+            if self.len % PAGE == 0 {
+                self.push(rest[0])?;
+                rest = &rest[1..];
+                continue;
+            }
+            let n = (PAGE - self.len % PAGE).min(rest.len());
+            if let Some(Page::Resident(page)) = self.pages.last_mut() {
+                let before = page.capacity();
+                page.extend_from_slice(&rest[..n]);
+                self.resident += (page.capacity() - before) * std::mem::size_of::<T>();
+            }
+            self.len += n;
+            rest = &rest[n..];
+        }
+        Ok(())
+    }
+
     /// Changes the budget, spilling pages if needed.
     pub fn set_budget(&mut self, budget: Option<usize>) -> io::Result<()> {
         self.budget = budget.unwrap_or(usize::MAX);

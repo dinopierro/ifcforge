@@ -1,0 +1,89 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (C) 2026 Dino Pierro and ifcforge contributors
+#
+# Migration table IFC4-IFC2X3 (format: crates/ifcforge-model/src/migrate/table.rs).
+#
+# From IFC4 (ADD2 TC1) to IFC2X3 (TC1): the inverse of IFC2X3-IFC4, and
+# what IFC4 added that IFC2x3 can only approximate.
+
+entity IfcElectricDistributionBoard IfcElectricDistributionPoint
+entity IfcBurnerType IfcGasTerminalType
+entity IfcDoorType IfcDoorStyle
+entity IfcWindowType IfcWindowStyle
+
+attribute IfcExternalReference.Identification ItemReference
+attribute IfcPerson.Identification Id
+attribute IfcOrganization.Identification Id
+attribute IfcDocumentInformation.Identification DocumentId
+attribute IfcCostSchedule.Identification ID
+attribute IfcWorkPlan.Identification Identifier
+attribute IfcWorkSchedule.Identification Identifier
+attribute IfcRoof.PredefinedType ShapeType
+attribute IfcStair.PredefinedType ShapeType
+attribute IfcRamp.PredefinedType ShapeType
+attribute IfcStairFlight.NumberOfRisers NumberOfRiser
+attribute IfcBuildingElementProxy.PredefinedType CompositionType
+attribute IfcSpace.PredefinedType InteriorOrExteriorSpace
+attribute IfcRelCoversSpaces.RelatingSpace RelatedSpace
+attribute IfcAsymmetricIShapeProfileDef.BottomFlangeWidth OverallWidth
+attribute IfcAsymmetricIShapeProfileDef.BottomFlangeThickness FlangeThickness
+attribute IfcAsymmetricIShapeProfileDef.BottomFlangeFilletRadius FilletRadius
+attribute IfcWindowType.PartitioningType OperationType
+
+enum IfcChangeActionEnum.NOTDEFINED NOCHANGE
+
+# Mandatory in IFC2x3, optional in IFC4.
+default IfcRoot.OwnerHistory first:IfcOwnerHistory
+default IfcOwnerHistory.ChangeAction .NOCHANGE.
+default IfcSpatialStructureElement.CompositionType .ELEMENT.
+default IfcRoof.ShapeType .NOTDEFINED.
+default IfcStair.ShapeType .NOTDEFINED.
+default IfcRamp.ShapeType .NOTDEFINED.
+default IfcSpace.InteriorOrExteriorSpace .NOTDEFINED.
+default IfcDoorStyle.ConstructionType .NOTDEFINED.
+default IfcDoorStyle.OperationType .NOTDEFINED.
+default IfcDoorStyle.ParameterTakesPrecedence .F.
+default IfcDoorStyle.Sizeable .F.
+default IfcWindowStyle.ConstructionType .NOTDEFINED.
+default IfcWindowStyle.OperationType .NOTDEFINED.
+default IfcWindowStyle.ParameterTakesPrecedence .F.
+default IfcWindowStyle.Sizeable .F.
+default IfcProject.RepresentationContexts first:IfcGeometricRepresentationContext
+
+fallback IfcElement IfcBuildingElementProxy
+fallback IfcElementType IfcBuildingElementProxyType
+name-into IfcObject ObjectType
+name-into IfcElementType ElementType
+
+# Geometry of IFC4 that IFC2x3 does not have.
+transform IfcTriangulatedFaceSet faceted-brep
+transform IfcPolygonalFaceSet faceted-brep
+transform IfcIndexedPolyCurve polyline
+string IfcShapeRepresentation.RepresentationType Tessellation Brep
+
+# Styles: IFC2x3 assigns them through IfcPresentationStyleAssignment.
+wrap IfcStyledItem.Styles IfcPresentationStyleAssignment Styles
+
+# Constituent sets as material lists.
+transform IfcMaterialConstituentSet material-list
+
+# Identifiers and types that IFC2x3 names otherwise (and requires).
+attribute IfcActionRequest.Identification RequestID
+attribute IfcAsset.Identification AssetID
+attribute IfcPermit.Identification PermitID
+attribute IfcProcedure.Identification ProcedureID
+attribute IfcProcedure.PredefinedType ProcedureType
+attribute IfcProjectOrder.Identification ID
+attribute IfcTask.Identification TaskId
+attribute IfcInventory.PredefinedType InventoryType
+attribute IfcAppliedValue.Category CostType
+attribute IfcApproval.TimeOfApproval ApprovalDateTime
+default IfcBuildingElementProxyType.PredefinedType .NOTDEFINED.
+default IfcElectricDistributionPoint.DistributionPointFunction .NOTDEFINED.
+default IfcReinforcingBar.BarRole .NOTDEFINED.
+default IfcSurfaceTexture.TextureType .NOTDEFINED.
+absorbed IfcCartesianPointList2D
+absorbed IfcCartesianPointList3D
+absorbed IfcIndexedPolygonalFace
+absorbed IfcIndexedPolygonalFaceWithVoids
+absorbed IfcMaterialConstituent

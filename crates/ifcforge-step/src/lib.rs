@@ -15,9 +15,11 @@
 //! [`validate`] checks the instances against a compiled schema.
 
 mod codepages;
+pub mod deflate;
 mod header;
 pub mod inflate;
 mod lexer;
+mod population;
 mod reader;
 mod scan;
 mod source;
@@ -25,17 +27,23 @@ pub mod spill;
 mod strings;
 mod validate;
 mod value;
+mod writer;
 pub mod zip;
 
 pub use header::Header;
 pub use lexer::{LexError, Lexer, Token};
+pub use population::{DELETED, Population};
 pub use reader::{
     Anchor, COMPLEX, DataSection, Diagnostic, Diagnostics, ExternalReference, ReadError,
     ReadOptions, Severity, StepFile,
 };
 pub use source::{ByteSource, FileSource, Progress};
 pub use strings::{Decoded, decode_string};
-pub use validate::{Validation, validate, validate_with};
+pub use validate::{Validation, check_value, validate, validate_instance, validate_with};
 pub use value::{
     Binary, DecodeError, Instance, InstanceBody, MAX_DEPTH, Record, Value, decode_instance,
+};
+pub use writer::{
+    EncodeError, StepWriter, encode_binary, encode_instance, encode_real, encode_record,
+    encode_string, encode_value,
 };

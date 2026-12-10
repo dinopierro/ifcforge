@@ -6,12 +6,12 @@
 use std::rc::Rc;
 
 use ifcforge_schema::{EntityId, Underlying};
-use ifcforge_step::ByteSource;
+use ifcforge_step::Population;
 
 use crate::interp::{EResult, EvalError, Interp, err};
 use crate::val::{Agg, AggKind, Inst, Logical, Val};
 
-impl<S: ByteSource> Interp<'_, '_, S> {
+impl<S: Population + ?Sized> Interp<'_, '_, S> {
     pub(crate) fn builtin(&self, name: &str, args: Vec<Val>) -> EResult<Val> {
         let upper = name.to_ascii_uppercase();
         let arity = |n: usize| -> EResult<()> {

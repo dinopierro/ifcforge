@@ -19,7 +19,7 @@ Two numbers are independent of the product version:
 
 ## Publishing a release
 
-1. Raise `version` in the root `Cargo.toml`, with the `version` of the internal crates in `[workspace.dependencies]`, and run `cargo build` so that `Cargo.lock` follows. Update the version in the file names of the examples in `docs/console.md` and `docs/web.md`.
+1. Raise `version` in the root `Cargo.toml`, with the `version` of the internal crates in `[workspace.dependencies]`, and run `cargo build` so that `Cargo.lock` follows. Update the version in the file names of the examples in `docs/console.md` and `docs/web.md`, and the version of the bindings: `bindings/python/pyproject.toml`, `bindings/dotnet/Ifcforge/Ifcforge.csproj`, `bindings/javascript/package.json` (`scripts/test-bindings.sh` fails until they match).
 2. Rewrite [release-notes.md](release-notes.md) for the new version: it becomes the text of the GitHub release.
 3. Commit, push to `main` and wait for CI to pass on every job.
 4. Tag the commit and push the tag:
@@ -29,7 +29,7 @@ Two numbers are independent of the product version:
    git push origin v0.1.1
    ```
 
-   The tag starts `.github/workflows/release.yml`, which builds the console application for macOS, Linux and Windows and the web application, attaches them with `SHA256SUMS.txt` to the GitHub release and publishes the web application on GitHub Pages (when the repository variable `PAGES_ENABLED` is `true`).
+   The tag starts `.github/workflows/release.yml`, which builds the console application and the C library (with header and the Python and .NET bindings) for macOS, Linux and Windows, the JavaScript package and the web application, attaches them with `SHA256SUMS.txt` to the GitHub release and publishes the web application on GitHub Pages (when the repository variable `PAGES_ENABLED` is `true`).
 5. Check the release page and the checksums: `shasum -a 256 -c SHA256SUMS.txt` in a folder with the downloaded files.
 
 The tag must match the `version` of `Cargo.toml` (`v` followed by the version): the package names and the version printed by `ifcforge --version` come from `Cargo.toml`.

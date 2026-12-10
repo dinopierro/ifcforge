@@ -1,0 +1,649 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 Dino Pierro and ifcforge contributors
+
+/**
+ * ifcforge for JavaScript: open, navigate, edit, validate and write IFC
+ * models (STEP, ifcXML, ifcZIP) with the ifcforge WebAssembly module, in
+ * Node and in browsers, without dependencies.
+ *
+ *   import { load } from "ifcforge";
+ *   const ifc = await load();                      // ifcforge.wasm next to this file
+ *   const schemas = ifc.schemas();
+ *   schemas.addText("IFC4_ADD2_TC1", expressText); // see detectSchema
+ *   const model = ifc.open(file, schemas);         // a File, Blob, path or bytes
+ *   for (const wall of model.instancesOf("IfcWall")) console.log(model.get(wall, "Name"));
+ *
+ * Files of any size: a File or Blob (in a worker) or a path (Node) is read
+ * a slice at a time and never copied whole into the module's memory; with
+ * a memory budget, what exceeds it goes to a spill device (OPFS in
+ * browsers, a temporary file in Node, see openSpill), and writing streams
+ * to a sink (writeTo, toBlob, save).
+ *
+ * Values follow the JSON form of the C API (ifcforge.h): null for `$`,
+ * numbers, strings, arrays, {ref: 12}, {enum: "ELEMENT"},
+ * {type: "IFCLABEL", value: "a"}. Ids are numbers.
+ */
+
+export const STEP = 0;
+export const IFCXML = 1;
+export const IFCZIP = 2;
+export const IFCZIP_XML = 3;
+
+const KINDS = ["", "io", "read", "schema", "not found", "decode", "value", "evaluation", "argument", "internal"];
+
+/** An error of the library; `code` is one of the IFC_ERR_* codes. */
+export class IfcError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.name = "IfcError";
+    this.code = code;
+    this.kind = KINDS[code] ?? "unknown";
+  }
+}
+
+export const ref = (id) => ({ ref: id });
+export const enumItem = (item) => ({ enum: item });
+export const typed = (type, value) => ({ type, value });
+
+const isNode = typeof process !== "undefined" && !!process.versions?.node;
+
+async function nodeFs() {
+  return import("node:fs");
+}
+
+async function wasmBytes(source) {
+  if (source instanceof Uint8Array || source instanceof ArrayBuffer) return source;
+  const url = source ?? new URL("./ifcforge.wasm", import.meta.url);
+  if (isNode && String(url).startsWith("file:")) {
+    const { readFile } = await import("node:fs/promises");
+    return readFile(url);
+  }
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`cannot load ${url}: ${r.status}`);
+  return new Uint8Array(await r.arrayBuffer());
+}
+
+/**
+ * A spill device for models that exceed their memory budget, to give to
+ * `schemas.setSpill`: in a browser worker, an OPFS file (`name` in the
+ * origin's private file system); in Node, a temporary file (or `name`).
+ * Call `close()` when the models using it are freed.
+ */
+export async function openSpill(name) {
+  if (isNode) {
+    const fs = await nodeFs();
+    const os = await import("node:os");
+    const path = await import("node:path");
+    const file = name ?? path.join(os.tmpdir(), `ifcforge-${process.pid}-${Date.now()}.spill`);
+    const fd = fs.openSync(file, "w+");
+    return {
+      write(offset, bytes) {
+        let done = 0;
+        while (done < bytes.length) done += fs.writeSync(fd, bytes, done, bytes.length - done, offset + done);
+      },
+      read(offset, bytes) {
+        let done = 0;
+        while (done < bytes.length) {
+          const n = fs.readSync(fd, bytes, done, bytes.length - done, offset + done);
+          if (n === 0) throw new Error("the spill file is shorter than expected");
+          done += n;
+        }
+      },
+      close() {
+        fs.closeSync(fd);
+        fs.rmSync(file, { force: true });
+      },
+    };
+  }
+  const root = await navigator.storage.getDirectory();
+  const fileName = name ?? `ifcforge-${Date.now()}-${Math.random().toString(36).slice(2)}.spill`;
+  const handle = await root.getFileHandle(fileName, { create: true });
+  // Synchronous access handles exist in dedicated workers only.
+  const sync = await handle.createSyncAccessHandle();
+  return {
+    write(offset, bytes) {
+      let done = 0;
+      while (done < bytes.length) done += sync.write(bytes.subarray(done), { at: offset + done });
+    },
+    read(offset, bytes) {
+      let done = 0;
+      while (done < bytes.length) {
+        const n = sync.read(bytes.subarray(done), { at: offset + done });
+        if (n === 0) throw new Error("the spill file is shorter than expected");
+        done += n;
+      }
+    },
+    async close() {
+      sync.close();
+      await root.removeEntry(fileName).catch(() => {});
+    },
+  };
+}
+
+/**
+ * Loads the WebAssembly module: from `source` (bytes, or a URL), else
+ * `ifcforge.wasm` next to this file.
+ */
+export async function load(source) {
+  const fs = isNode ? await nodeFs() : null;
+  // Host objects reached by the module through a token.
+  const hosts = new Map();
+  let nextToken = 1;
+  const withHost = (object, f) => {
+    if (!object) return f(0);
+    const token = nextToken++;
+    hosts.set(token, object);
+    try {
+      return f(token);
+    } finally {
+      hosts.delete(token);
+    }
+  };
+  const keepHost = (object) => {
+    const token = nextToken++;
+    hosts.set(token, object);
+    return token;
+  };
+  let exports;
+  const decoder = new TextDecoder();
+  const encoder = new TextEncoder();
+  const view = () => new Uint8Array(exports.memory.buffer);
+  const readBytes = (p, n) => view().slice(p, p + n);
+  const imports = {
+    ifcforge: {
+      progress(stage, stageLen, done, total, detail, detailLen, user) {
+        const cb = hosts.get(user)?.progress;
+        if (!cb) return;
+        try {
+          cb(decoder.decode(readBytes(stage, stageLen)), done, total, decoder.decode(readBytes(detail, detailLen)));
+        } catch {
+          // Never throw into the module.
+        }
+      },
+      read(user, offset, ptr, len) {
+        try {
+          const bytes = hosts.get(user).read(offset, len);
+          view().set(bytes, ptr);
+          return bytes.length;
+        } catch {
+          return -1;
+        }
+      },
+      spill_write(user, offset, ptr, len) {
+        try {
+          hosts.get(user).write(offset, new Uint8Array(exports.memory.buffer, ptr, len));
+          return 0;
+        } catch {
+          return -1;
+        }
+      },
+      spill_read(user, offset, ptr, len) {
+        try {
+          hosts.get(user).read(offset, new Uint8Array(exports.memory.buffer, ptr, len));
+          return 0;
+        } catch {
+          return -1;
+        }
+      },
+      write(user, ptr, len) {
+        try {
+          hosts.get(user).sink(readBytes(ptr, len));
+          return 0;
+        } catch {
+          return -1;
+        }
+      },
+    },
+  };
+  const { instance } = await WebAssembly.instantiate(await wasmBytes(source), imports);
+  exports = instance.exports;
+  const x = exports;
+
+  const cString = (p) => {
+    const m = view();
+    let e = p;
+    while (m[e] !== 0) e++;
+    return decoder.decode(m.subarray(p, e));
+  };
+  const lastError = () => new IfcError(x.ifc_last_error_code(), cString(x.ifc_last_error()));
+  const check = (status) => {
+    if (status !== 0) throw lastError();
+  };
+  /** Runs `f` with byte buffers placed in the module's memory. */
+  const withBytes = (list, f) => {
+    const placed = [];
+    try {
+      for (const b of list) {
+        const n = b.length;
+        const p = x.ifc_alloc(n);
+        if (p === 0) throw lastError();
+        view().set(b, p);
+        placed.push([p, n]);
+      }
+      return f(...placed);
+    } finally {
+      for (const [p, n] of placed) x.ifc_dealloc(p, n);
+    }
+  };
+  const cstr = (s) => {
+    const b = encoder.encode(s);
+    const z = new Uint8Array(b.length + 1);
+    z.set(b);
+    return z;
+  };
+  /** Calls `f` with each string given as a C string pointer. */
+  const withStrings = (strings, f) => withBytes(strings.map(cstr), (...placed) => f(...placed.map(([p]) => p)));
+  /** A string returned by the module, freed. */
+  const text = (p) => {
+    if (p === 0) throw lastError();
+    try {
+      return cString(p);
+    } finally {
+      x.ifc_string_free(p);
+    }
+  };
+  const json = (p) => JSON.parse(text(p));
+  /** Calls `f(out, cap)` for the size, then for the ids. */
+  const ids = (f) => {
+    const n = Number(f(0, 0));
+    if (n < 0) throw lastError();
+    if (n === 0) return [];
+    const p = x.ifc_alloc(n * 8);
+    try {
+      const m = Number(f(p, n));
+      if (m < 0) throw lastError();
+      return Array.from(new BigUint64Array(exports.memory.buffer, p, Math.min(n, m)), Number);
+    } finally {
+      x.ifc_dealloc(p, n * 8);
+    }
+  };
+  const big = (id) => BigInt(id);
+
+  /** What `open` reads: a host reader, or bytes. */
+  const readerOf = (source) => {
+    if (source instanceof ArrayBuffer) return { bytes: new Uint8Array(source) };
+    if (ArrayBuffer.isView(source)) return { bytes: new Uint8Array(source.buffer, source.byteOffset, source.byteLength) };
+    if (typeof source === "string" || source instanceof URL) {
+      if (!fs) throw new Error("paths can be opened in Node only: give a File or Blob");
+      const fd = fs.openSync(source, "r");
+      const size = fs.fstatSync(fd).size;
+      return {
+        size,
+        read(offset, len) {
+          const buf = new Uint8Array(len);
+          const n = fs.readSync(fd, buf, 0, len, offset);
+          return n === len ? buf : buf.subarray(0, n);
+        },
+        close: () => fs.closeSync(fd),
+        own: true,
+      };
+    }
+    if (typeof Blob !== "undefined" && source instanceof Blob) {
+      if (typeof FileReaderSync === "undefined") {
+        throw new Error("a File or Blob is read synchronously, in a worker: open it in a Web Worker");
+      }
+      const reader = new FileReaderSync();
+      return {
+        size: source.size,
+        read: (offset, len) => new Uint8Array(reader.readAsArrayBuffer(source.slice(offset, offset + len))),
+      };
+    }
+    if (source && typeof source.size === "number" && typeof source.read === "function") return source;
+    throw new TypeError("open: give bytes, a File or Blob, a path (Node), or {size, read(offset, length)}");
+  };
+
+  class Schemas {
+    constructor() {
+      this.handle = x.ifc_schemas_new(0);
+      if (this.handle === 0) throw lastError();
+      this.spillToken = 0;
+    }
+
+    /** Gives the EXPRESS text of registered schema `id`. */
+    addText(id, express) {
+      const b = typeof express === "string" ? encoder.encode(express) : express;
+      withStrings([id], (pid) => withBytes([b], ([p, n]) => check(x.ifc_schemas_add_text(this.handle, pid, p, n))));
+    }
+
+    /**
+     * Where the models opened or created from now on spill beyond their
+     * memory budget: `{write(offset, bytes), read(offset, bytes)}`, both
+     * synchronous (see openSpill); null: nowhere (everything in memory).
+     */
+    setSpill(device) {
+      // A device given earlier stays registered: models opened with it
+      // keep using it.
+      this.spillToken = device ? keepHost(device) : 0;
+      check(x.ifc_schemas_set_spill(this.handle, 0, 0, this.spillToken));
+    }
+
+    free() {
+      if (this.handle) x.ifc_schemas_free(this.handle);
+      this.handle = 0;
+    }
+  }
+
+  class Model {
+    constructor(handle, schemas, reader) {
+      if (handle === 0) {
+        const e = lastError();
+        reader?.release?.();
+        throw e;
+      }
+      this.handle = handle;
+      this.schemas = schemas;
+      this.reader = reader;
+    }
+
+    get info() {
+      return json(x.ifc_model_info_json(this.handle));
+    }
+
+    get schema() {
+      return this.info.schema;
+    }
+
+    setHeader(records) {
+      withStrings([JSON.stringify(records)], (p) => check(x.ifc_model_set_header_json(this.handle, p)));
+    }
+
+    get count() {
+      const n = Number(x.ifc_model_count(this.handle));
+      if (n < 0) throw lastError();
+      return n;
+    }
+
+    ids() {
+      return ids((o, c) => x.ifc_model_ids(this.handle, o, c));
+    }
+
+    instancesOf(entity, subtypes = true) {
+      return withStrings([entity], (e) => ids((o, c) => x.ifc_model_instances_of(this.handle, e, subtypes ? 1 : 0, o, c)));
+    }
+
+    contains(id) {
+      const r = x.ifc_model_contains(this.handle, big(id));
+      if (r < 0) throw lastError();
+      return r === 1;
+    }
+
+    entityName(id) {
+      return text(x.ifc_model_entity_name(this.handle, big(id)));
+    }
+
+    isKindOf(id, entity) {
+      const r = withStrings([entity], (e) => x.ifc_model_is_kind_of(this.handle, big(id), e));
+      if (r < 0) throw lastError();
+      return r === 1;
+    }
+
+    attributes(entity) {
+      return withStrings([entity], (e) => json(x.ifc_model_attributes_json(this.handle, e)));
+    }
+
+    instance(id) {
+      return json(x.ifc_model_instance_json(this.handle, big(id)));
+    }
+
+    /** Any attribute: explicit, derived or inverse (`ENTITY.name` allowed). */
+    get(id, attribute) {
+      return withStrings([attribute], (a) => json(x.ifc_model_get_json(this.handle, big(id), a)));
+    }
+
+    /** Sets an explicit attribute (null unsets it), checked against the schema. */
+    set(id, attribute, value) {
+      withStrings([attribute, JSON.stringify(value ?? null)], (a, v) =>
+        check(x.ifc_model_set_json(this.handle, big(id), a, v)),
+      );
+    }
+
+    unset(id, attribute) {
+      withStrings([attribute], (a) => check(x.ifc_model_unset(this.handle, big(id), a)));
+    }
+
+    /** Elements of an aggregate attribute (0 when unset). */
+    aggregateLength(id, attribute) {
+      const n = Number(withStrings([attribute], (a) => x.ifc_model_aggregate_len(this.handle, big(id), a)));
+      if (n < 0) throw lastError();
+      return n;
+    }
+
+    /** Element `index` (from 0) of an aggregate attribute. */
+    aggregateGet(id, attribute, index) {
+      return withStrings([attribute], (a) => json(x.ifc_model_aggregate_get_json(this.handle, big(id), a, index)));
+    }
+
+    /** Appends an element (checked against the element type). */
+    aggregateAdd(id, attribute, value) {
+      withStrings([attribute, JSON.stringify(value)], (a, v) =>
+        check(x.ifc_model_aggregate_add_json(this.handle, big(id), a, v)),
+      );
+    }
+
+    /** Inserts an element before `index`. */
+    aggregateInsert(id, attribute, index, value) {
+      withStrings([attribute, JSON.stringify(value)], (a, v) =>
+        check(x.ifc_model_aggregate_insert_json(this.handle, big(id), a, index, v)),
+      );
+    }
+
+    /** Replaces element `index`. */
+    aggregateSet(id, attribute, index, value) {
+      withStrings([attribute, JSON.stringify(value)], (a, v) =>
+        check(x.ifc_model_aggregate_set_json(this.handle, big(id), a, index, v)),
+      );
+    }
+
+    aggregateRemove(id, attribute, index) {
+      withStrings([attribute], (a) => check(x.ifc_model_aggregate_remove(this.handle, big(id), a, index)));
+    }
+
+    /** Creates an instance; returns its id. */
+    create(entity, attributes = {}) {
+      const id = withStrings([entity, JSON.stringify(attributes)], (e, a) => x.ifc_model_create_json(this.handle, e, a));
+      if (id === 0n) throw lastError();
+      return Number(id);
+    }
+
+    /** Deletes an instance and removes the references to it. */
+    delete(id) {
+      check(x.ifc_model_delete(this.handle, big(id)));
+    }
+
+    usedIn(id, role = "") {
+      return withStrings([role], (r) => ids((o, c) => x.ifc_model_used_in(this.handle, big(id), r, o, c)));
+    }
+
+    /** Refuses (true) or allows (false) every change. */
+    set readOnly(value) {
+      check(x.ifc_model_set_read_only(this.handle, value ? 1 : 0));
+    }
+
+    get readOnly() {
+      return this.info.read_only;
+    }
+
+    /** Starts a transaction, undone as a whole by rollback(). */
+    begin() {
+      check(x.ifc_model_begin(this.handle));
+    }
+
+    commit() {
+      check(x.ifc_model_commit(this.handle));
+    }
+
+    rollback() {
+      check(x.ifc_model_rollback(this.handle));
+    }
+
+    validate({ rules = true, maxItems = 1000, progress } = {}) {
+      return withHost(progress && { progress }, (token) =>
+        json(x.ifc_model_validate_json(this.handle, rules ? 1 : 0, maxItems, 0, token)),
+      );
+    }
+
+    /**
+     * The model migrated to another schema version ("IFC2X3", "IFC4",
+     * "IFC4X3" or a registry id): `{model, report, html}`, the report
+     * saying what changed and what was lost. This model is unchanged.
+     */
+    migrate(target, { tables = true, memoryBudget = 0, validate = false, progress } = {}) {
+      const out = x.ifc_alloc(8);
+      if (out === 0) throw lastError();
+      try {
+        new Uint32Array(exports.memory.buffer, out, 2).fill(0);
+        const handle = withHost(progress && { progress }, (token) =>
+          withStrings([target], (t) =>
+            x.ifc_model_migrate(
+              this.handle,
+              this.schemas.handle,
+              t,
+              tables ? 1 : 0,
+              BigInt(memoryBudget),
+              validate ? 1 : 0,
+              0,
+              token,
+              out,
+              out + 4,
+            ),
+          ),
+        );
+        if (handle === 0) throw lastError();
+        const [pj, ph] = new Uint32Array(exports.memory.buffer, out, 2);
+        const model = new Model(handle, this.schemas);
+        return { model, report: json(pj), html: text(ph) };
+      } finally {
+        x.ifc_dealloc(out, 8);
+      }
+    }
+
+    /** One instance alone: schema, WHERE rules, inverse cardinalities... */
+    validateInstance(id, { maxItems = 1000 } = {}) {
+      return json(x.ifc_model_validate_instance_json(this.handle, big(id), maxItems));
+    }
+
+    /** The schema: name, entities, types, global rules. */
+    schemaInfo() {
+      return json(x.ifc_model_schema_json(this.handle));
+    }
+
+    entityInfo(entity) {
+      return withStrings([entity], (e) => json(x.ifc_model_entity_info_json(this.handle, e)));
+    }
+
+    typeInfo(name) {
+      return withStrings([name], (n) => json(x.ifc_model_type_info_json(this.handle, n)));
+    }
+
+    /**
+     * Streams the model in `format` to `sink(chunk)`, a piece at a time;
+     * `progress("writing", done, total)` counts the instances written.
+     */
+    writeTo(format, sink, { progress } = {}) {
+      withHost({ sink, progress }, (token) =>
+        check(x.ifc_model_write_to(this.handle, format, 0, token, 0, progress ? token : 0)),
+      );
+    }
+
+    /** The model in `format` as a Blob, built a piece at a time. */
+    toBlob(format = STEP, options = {}) {
+      const parts = [];
+      this.writeTo(format, (chunk) => parts.push(chunk), options);
+      const types = ["application/x-step", "application/xml", "application/zip", "application/zip"];
+      return new Blob(parts, { type: types[format] });
+    }
+
+    /** The model in `format` as bytes (held whole in memory: prefer writeTo). */
+    toBytes(format = STEP) {
+      const parts = [];
+      let size = 0;
+      this.writeTo(format, (chunk) => {
+        parts.push(chunk);
+        size += chunk.length;
+      });
+      const out = new Uint8Array(size);
+      let at = 0;
+      for (const p of parts) {
+        out.set(p, at);
+        at += p.length;
+      }
+      return out;
+    }
+
+    /** Writes the model to a file (Node). */
+    save(path, format = STEP, options = {}) {
+      if (!fs) throw new Error("save works in Node: use writeTo or toBlob in browsers");
+      const fd = fs.openSync(path, "w");
+      try {
+        this.writeTo(format, (chunk) => {
+          let done = 0;
+          while (done < chunk.length) done += fs.writeSync(fd, chunk, done);
+        }, options);
+      } finally {
+        fs.closeSync(fd);
+      }
+    }
+
+    free() {
+      if (this.handle) x.ifc_model_free(this.handle);
+      this.handle = 0;
+      this.reader?.release?.();
+      this.reader = null;
+    }
+  }
+
+  return {
+    version: cString(x.ifc_version()),
+    registry: () => json(x.ifc_schema_registry_json()),
+    /** The registry id of the schema a file declares (bytes, or the first MiB of a file). */
+    detectSchema(source) {
+      const r = readerOf(source);
+      try {
+        const bytes = r.bytes ?? r.read(0, Math.min(r.size, 1 << 20));
+        return withBytes([bytes], ([p, n]) => text(x.ifc_detect_schema(p, n)));
+      } finally {
+        // A reader given by the caller stays open for open().
+        if (r.own) r.close();
+      }
+    },
+    schemas: () => new Schemas(),
+    /**
+     * Opens STEP, ifcXML or ifcZIP: bytes, a File or Blob (read a slice at
+     * a time, in a worker), a path (Node), or {size, read(offset, length)}.
+     */
+    open(source, schemas, { strict = false, memoryBudget = 0, progress } = {}) {
+      const r = readerOf(source);
+      const budget = BigInt(memoryBudget);
+      return withHost(progress && { progress }, (token) => {
+        if (r.bytes) {
+          // Placed once in the module's memory, which the model then owns.
+          const n = r.bytes.length;
+          const p = x.ifc_alloc(n);
+          if (p === 0) throw lastError();
+          view().set(r.bytes, p);
+          return new Model(x.ifc_model_open_buffer(schemas.handle, p, n, strict ? 1 : 0, budget, 0, token), schemas);
+        }
+        // Read while the model lives: the reader stays registered until free().
+        const readToken = keepHost(r);
+        const handle = x.ifc_model_open_reader(schemas.handle, BigInt(r.size), 0, readToken, strict ? 1 : 0, budget, 0, token);
+        return new Model(handle, schemas, {
+          release() {
+            hosts.delete(readToken);
+            r.close?.();
+          },
+        });
+      });
+    },
+    /**
+     * What migrating a model of schema `source` to `target` changes, from
+     * the schemas alone: a list of changes.
+     */
+    migrationPreview: (schemas, source, target, { tables = true } = {}) =>
+      withStrings([source, target], (a, b) =>
+        json(x.ifc_migration_preview_json(schemas.handle, a, b, tables ? 1 : 0)),
+      ),
+    /** An empty model of `schema` ("IFC4X3_ADD2", "IFC4"...). */
+    create: (schemas, schema, { memoryBudget = 0 } = {}) =>
+      withStrings([schema], (s) => new Model(x.ifc_model_new(schemas.handle, s, BigInt(memoryBudget)), schemas)),
+  };
+}

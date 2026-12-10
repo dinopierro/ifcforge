@@ -21,8 +21,8 @@ use std::rc::Rc;
 
 use ifcforge_express::ast;
 use ifcforge_schema::{Bound, EntityId, SchemaIr, TypeId, TypeRef, Underlying};
+use ifcforge_step::Population;
 use ifcforge_step::spill::{SpillFactory, Stash};
-use ifcforge_step::{ByteSource, StepFile};
 
 use crate::fast::FxMap;
 use crate::interp::{DEFAULT_FUEL, DEFAULT_STACK, Env, Interp};
@@ -247,8 +247,8 @@ impl RuleReport {
 
 /// Checks every rule of `ir` on the population of `file`: one pass in
 /// file order, then the global rules.
-pub fn check_rules<S: ByteSource>(
-    file: &StepFile<S>,
+pub fn check_rules<S: Population + ?Sized>(
+    file: &S,
     ir: &SchemaIr,
     options: &RuleOptions,
 ) -> io::Result<RuleReport> {
@@ -264,7 +264,7 @@ pub fn check_rules<S: ByteSource>(
     let mut checker = Checker::new(&model, options, true);
     let mut io_err = None;
     let mut done = 0u64;
-    file.for_each(|pos, inst| {
+    file.for_each_instance(&mut |pos, inst| {
         if let Ok(inst) = inst {
             let id = inst.id;
             if let Ok(r) = model.insert(pos, inst) {
@@ -304,8 +304,8 @@ pub fn check_rules<S: ByteSource>(
 /// Checks the rules that concern one instance alone: WHERE rules, inverse
 /// cardinalities and unique aggregate elements (UNIQUE and global rules
 /// need the whole population).
-pub fn check_instance<S: ByteSource>(
-    file: &StepFile<S>,
+pub fn check_instance<S: Population + ?Sized>(
+    file: &S,
     ir: &SchemaIr,
     id: u64,
     options: &RuleOptions,
@@ -328,7 +328,7 @@ pub fn check_instance<S: ByteSource>(
     checker.report
 }
 
-struct Checker<'m, 'a, S> {
+struct Checker<'m, 'a, S: ?Sized> {
     interp: Interp<'m, 'a, S>,
     ir: &'a SchemaIr,
     options: &'m RuleOptions,
@@ -372,7 +372,7 @@ struct Checker<'m, 'a, S> {
     by_rule: FxMap<(RuleKind, String, String), (u64, u64)>,
 }
 
-impl<'m, 'a, S: ByteSource> Checker<'m, 'a, S> {
+impl<'m, 'a, S: Population + ?Sized> Checker<'m, 'a, S> {
     fn new(model: &'m Model<'a, S>, options: &'m RuleOptions, population: bool) -> Self {
         let ir = model.ir;
         let type_has_rules = (0..ir.types.len())
@@ -1430,7 +1430,7 @@ fn label(l: Option<&ast::Ident>, k: usize) -> String {
     }
 }
 
-impl<S> Checker<'_, '_, S> {
+impl<S: ?Sized> Checker<'_, '_, S> {
     /// `None` when the rule holds (TRUE or UNKNOWN).
     fn verdict(&mut self, v: &Val) -> Option<Outcome> {
         match v.base() {

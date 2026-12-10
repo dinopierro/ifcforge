@@ -1,0 +1,78 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (C) 2026 Dino Pierro and ifcforge contributors
+#
+# Migration table IFC2X3-IFC4 (format: crates/ifcforge-model/src/migrate/table.rs).
+#
+# From IFC2X3 (TC1) to IFC4 (ADD2 TC1). Sources: the IFC4 change log of
+# buildingSMART and `ifcforge schema diff IFC2X3_TC1 IFC4_ADD2_TC1`.
+
+# Renamed entities.
+entity Ifc2DCompositeCurve IfcCompositeCurve
+entity IfcElectricDistributionPoint IfcElectricDistributionBoard
+entity IfcGasTerminalType IfcBurnerType
+entity IfcElectricHeaterType IfcSpaceHeaterType
+
+# Renamed attributes.
+attribute IfcExternalReference.ItemReference Identification
+attribute IfcPerson.Id Identification
+attribute IfcOrganization.Id Identification
+attribute IfcDocumentInformation.DocumentId Identification
+attribute IfcCostSchedule.ID Identification
+attribute IfcProjectOrder.ID Identification
+attribute IfcWorkPlan.Identifier Identification
+attribute IfcWorkSchedule.Identifier Identification
+attribute IfcRoof.ShapeType PredefinedType
+attribute IfcStair.ShapeType PredefinedType
+attribute IfcRamp.ShapeType PredefinedType
+attribute IfcStairFlight.NumberOfRiser NumberOfRisers
+attribute IfcBuildingElementProxy.CompositionType PredefinedType
+attribute IfcSpace.InteriorOrExteriorSpace PredefinedType
+attribute IfcRelCoversSpaces.RelatedSpace RelatingSpace
+attribute IfcAsymmetricIShapeProfileDef.OverallWidth BottomFlangeWidth
+attribute IfcAsymmetricIShapeProfileDef.FlangeThickness BottomFlangeThickness
+attribute IfcAsymmetricIShapeProfileDef.FilletRadius BottomFlangeFilletRadius
+
+# Enumeration items that changed.
+enum IfcChangeActionEnum.MODIFIEDADDED MODIFIED
+enum IfcChangeActionEnum.MODIFIEDDELETED DELETED
+
+# New mandatory attributes.
+default IfcDiscreteAccessoryType.PredefinedType .NOTDEFINED.
+default IfcFastenerType.PredefinedType .NOTDEFINED.
+default IfcMechanicalFastenerType.PredefinedType .NOTDEFINED.
+default IfcStructuralLinearAction.PredefinedType .NOTDEFINED.
+default IfcStructuralPlanarAction.PredefinedType .NOTDEFINED.
+
+# Entities with no counterpart: the nearest kind of element or type, with
+# the original name kept.
+fallback IfcElement IfcBuildingElementProxy
+fallback IfcElementType IfcBuildingElementProxyType
+name-into IfcObject ObjectType
+name-into IfcElementType ElementType
+
+# Material and profile properties of IFC2x3 become property sets of IFC4.
+transform IfcExtendedMaterialProperties material-properties
+transform IfcFuelProperties material-properties
+transform IfcGeneralMaterialProperties material-properties
+transform IfcHygroscopicMaterialProperties material-properties
+transform IfcMechanicalConcreteMaterialProperties material-properties
+transform IfcMechanicalMaterialProperties material-properties
+transform IfcMechanicalSteelMaterialProperties material-properties
+transform IfcOpticalMaterialProperties material-properties
+transform IfcProductsOfCombustionProperties material-properties
+transform IfcThermalMaterialProperties material-properties
+transform IfcWaterProperties material-properties
+transform IfcGeneralProfileProperties profile-properties
+transform IfcRibPlateProfileProperties profile-properties
+transform IfcStructuralProfileProperties profile-properties
+transform IfcStructuralSteelProfileProperties profile-properties
+
+# Classification notations become classification references.
+transform IfcClassificationNotation classification-reference
+
+# Dates and times are ISO 8601 strings in IFC4: written into the attributes.
+absorbed IfcCalendarDate
+absorbed IfcLocalTime
+absorbed IfcDateAndTime
+absorbed IfcCoordinatedUniversalTimeOffset
+absorbed IfcClassificationNotationFacet

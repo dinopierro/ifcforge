@@ -1,0 +1,21 @@
+[package]
+name = "ifcforge-model"
+description = "Schema-driven IFC model runtime with an SDAI-style API (ISO 10303-22): open, navigate, edit, validate and write IFC files"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+ifcforge-express.workspace = true
+ifcforge-schema.workspace = true
+ifcforge-step.workspace = true
+ifcforge-eval.workspace = true
+ifcforge-check.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

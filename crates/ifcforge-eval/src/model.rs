@@ -12,7 +12,7 @@ use std::rc::Rc;
 
 use ifcforge_schema::{Bound, EntityId, SchemaIr, TypeRef, Underlying};
 use ifcforge_step::spill::{PAGE, SpillVec};
-use ifcforge_step::{ByteSource, COMPLEX, InstanceBody, StepFile, Value};
+use ifcforge_step::{COMPLEX, InstanceBody, Population, Value};
 
 use crate::fast::FxMap;
 use crate::val::{Agg, AggKind, Val};
@@ -65,6 +65,12 @@ struct Reverse {
     slots: SpillVec<u8>,
 }
 
+/// The reverse reference index of a population, kept between models over
+/// the same unchanged population ([`Model::take_reverse`],
+/// [`Model::set_reverse`]).
+#[derive(Debug)]
+pub struct ReverseIndex(Reverse);
+
 /// Receives an instance position and the positions it references, with
 /// the parameter holding each reference.
 type Targets<'f> = dyn FnMut(usize, &[(usize, u8)]) + 'f;
@@ -77,8 +83,8 @@ type CacheSlot = Option<(usize, Rc<Resolved>)>;
 
 /// A file and its schema, as the evaluator sees them.
 #[derive(Debug)]
-pub struct Model<'a, S> {
-    pub file: &'a StepFile<S>,
+pub struct Model<'a, S: ?Sized> {
+    pub file: &'a S,
     pub ir: &'a SchemaIr,
     entity_of_type: Vec<Option<EntityId>>,
     closures: Vec<Rc<[EntityId]>>,
@@ -98,15 +104,30 @@ pub struct Model<'a, S> {
     progress: Option<crate::RuleProgress>,
 }
 
-impl<'a, S: ByteSource> Model<'a, S> {
-    pub fn new(file: &'a StepFile<S>, ir: &'a SchemaIr) -> Self {
+impl<'a, S: Population + ?Sized> Model<'a, S> {
+    pub fn new(file: &'a S, ir: &'a SchemaIr) -> Self {
         Self::with_budget(file, ir, None)
+    }
+
+    /// The reverse reference index, if it was built, for a later model
+    /// over the same population.
+    pub fn take_reverse(&mut self) -> Option<ReverseIndex> {
+        match self.reverse.take() {
+            Some(Ok(r)) => Some(ReverseIndex(r)),
+            _ => None,
+        }
+    }
+
+    /// Uses an index built by a model over the same, unchanged population.
+    pub fn set_reverse(&mut self, index: ReverseIndex) {
+        self.reverse = OnceCell::new();
+        let _ = self.reverse.set(Ok(index.0));
     }
 
     /// A model whose reverse reference index keeps at most `budget` bytes
     /// in memory (`None`: no limit), spilling the rest to a store made as
     /// the file's options say.
-    pub fn with_budget(file: &'a StepFile<S>, ir: &'a SchemaIr, budget: Option<usize>) -> Self {
+    pub fn with_budget(file: &'a S, ir: &'a SchemaIr, budget: Option<usize>) -> Self {
         let entity_of_type = file
             .type_names()
             .iter()
@@ -124,7 +145,7 @@ impl<'a, S: ByteSource> Model<'a, S> {
             reverse: OnceCell::new(),
             strings: RefCell::new(HashMap::new()),
             external: file
-                .references
+                .references()
                 .iter()
                 .filter_map(|r| match r.name {
                     Value::Ref(id) if file.position(id).is_none() => Some(id),
@@ -441,7 +462,7 @@ impl<'a, S: ByteSource> Model<'a, S> {
             report(0, &detail);
             let result = self
                 .file
-                .for_each_raw(|u, bytes| {
+                .for_each_raw_instance(&mut |u, bytes| {
                     if u & 0xfff == 0 {
                         report(u as u64, &detail);
                     }

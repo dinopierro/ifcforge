@@ -4,6 +4,7 @@
 //! `ifcforge` command-line tool.
 
 mod check;
+mod convert;
 mod live;
 mod step;
 
@@ -34,6 +35,12 @@ USAGE:
 
     ifcforge schema info <SCHEMA> [--lenient] [--schema NAME]
         Compile a schema and print statistics and timings.
+
+    ifcforge schema diff <FROM> <TO> [--no-tables]
+        What migrating a model from schema FROM to schema TO changes, by
+        entity and attribute: renamed, generalized, removed, new mandatory
+        attributes, changed types. Consecutive IFC generations (IFC2X3,
+        IFC4, IFC4X3) use the built-in migration table between them.
 
     <SCHEMA> is a registry id (e.g. IFC4X3_ADD2, see `schema list`) or the path
     of an .exp file. Registry schemas are read from ./schemas, or from the
@@ -70,7 +77,12 @@ USAGE:
 ";
 
 fn usage() -> String {
-    USAGE_REST.replace("{CHECK}", check::USAGE.trim_end_matches('\n'))
+    let commands = format!(
+        "{}\n\n{}",
+        check::USAGE.trim_end_matches('\n'),
+        convert::USAGE.trim_end_matches('\n')
+    );
+    USAGE_REST.replace("{CHECK}", &commands)
 }
 
 fn main() -> ExitCode {
@@ -98,11 +110,25 @@ fn main() -> ExitCode {
                 }
             };
         }
+        ["convert", rest @ ..] => {
+            return match convert::run(rest) {
+                Ok(code) => code,
+                Err(Failure::Usage) => {
+                    eprint!("invalid arguments\n\n{}", usage());
+                    ExitCode::from(3)
+                }
+                Err(Failure::Message(m)) => {
+                    eprintln!("error: {m}");
+                    ExitCode::from(2)
+                }
+            };
+        }
         ["schema", "list"] => schema_list(),
         ["schema", "resolve", name] => schema_resolve(name),
         ["schema", "compile", rest @ ..] => schema_compile(rest),
         ["schema", "compile-all", rest @ ..] => schema_compile_all(rest),
         ["schema", "info", rest @ ..] => schema_info(rest),
+        ["schema", "diff", from, to, rest @ ..] => schema_diff(from, to, rest),
         ["step", "info", rest @ ..] => step::info(rest),
         ["step", "check", rest @ ..] => step::check(rest),
         ["step", "get", rest @ ..] => step::get(rest),
@@ -457,6 +483,48 @@ fn schema_info(args: &[&str]) -> Result<(), Failure> {
         for w in &c.warnings {
             println!("  {w}");
         }
+    }
+    Ok(())
+}
+
+fn schema_diff(from: &str, to: &str, rest: &[&str]) -> Result<(), Failure> {
+    let tables = match rest {
+        [] => true,
+        ["--no-tables"] => false,
+        _ => return Err(Failure::Usage),
+    };
+    let a = compile(&locate(from)?, false, None)?.ir;
+    let b = compile(&locate(to)?, false, None)?.ir;
+    let table = if tables {
+        match (
+            ifcforge_model::migrate::Generation::of(&a.name),
+            ifcforge_model::migrate::Generation::of(&b.name),
+        ) {
+            (Some(x), Some(y)) => ifcforge_model::migrate::table::builtin(x, y),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    let table = table.unwrap_or_default();
+    let changes = ifcforge_model::migrate::compare(&a, &b, &table);
+    println!(
+        "{} -> {}{}: {} changes",
+        a.name,
+        b.name,
+        if table.name.is_empty() {
+            String::new()
+        } else {
+            format!(" (table {})", table.name)
+        },
+        changes.len()
+    );
+    for c in &changes {
+        let mut line = c.line();
+        if let Some(i) = line.rfind(" (0x") {
+            line.truncate(i);
+        }
+        println!("{}{line}", if c.loss { "  LOSS " } else { "       " });
     }
     Ok(())
 }

@@ -7,6 +7,7 @@
 //! aggregate elements, global rules), run on a Part 21
 //! population read by `ifcforge-step` and typed by the Schema IR.
 
+mod api;
 mod builtins;
 mod fast;
 mod interp;
@@ -15,9 +16,10 @@ mod model;
 mod rules;
 mod val;
 
+pub use api::{attribute, used_in};
 pub use interp::{DEFAULT_FUEL, DEFAULT_STACK, EvalError};
 pub use like::like;
-pub use model::Model;
+pub use model::{Model, ReverseIndex};
 pub use rules::{
     Outcome, RuleFailure, RuleKind, RuleOptions, RulePhase, RuleProgress, RuleReport,
     check_instance, check_rules,

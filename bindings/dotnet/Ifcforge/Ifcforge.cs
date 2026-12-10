@@ -1,0 +1,636 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 Dino Pierro and ifcforge contributors
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Ifcforge;
+
+/// <summary>Output formats of <see cref="Model.ToBytes"/>.</summary>
+public enum IfcFormat
+{
+    /// <summary>STEP (ISO 10303-21).</summary>
+    Step = 0,
+    /// <summary>ifcXML (ISO 10303-28).</summary>
+    IfcXml = 1,
+    /// <summary>ifcZIP holding STEP.</summary>
+    IfcZip = 2,
+    /// <summary>ifcZIP holding ifcXML.</summary>
+    IfcZipXml = 3,
+}
+
+/// <summary>An error of the library; <see cref="Code"/> is one of the IFC_ERR_* codes.</summary>
+public sealed class IfcException : Exception
+{
+    /// <summary>The IFC_ERR_* code.</summary>
+    public int Code { get; }
+
+    /// <summary>io, read, schema, not found, decode, value, evaluation, argument, internal.</summary>
+    public string Kind => Code switch
+    {
+        1 => "io",
+        2 => "read",
+        3 => "schema",
+        4 => "not found",
+        5 => "decode",
+        6 => "value",
+        7 => "evaluation",
+        8 => "argument",
+        9 => "internal",
+        _ => "unknown",
+    };
+
+    internal IfcException(int code, string message) : base(message) => Code = code;
+}
+
+/// <summary>Reports progress: stage, work done, total (0 when unknown), detail.</summary>
+public delegate void IfcProgress(string stage, ulong done, ulong total, string detail);
+
+internal static class Native
+{
+    const string Lib = "ifcforge";
+
+    static Native()
+    {
+        NativeLibrary.SetDllImportResolver(typeof(Native).Assembly, Resolve);
+    }
+
+    static IntPtr Resolve(string name, Assembly assembly, DllImportSearchPath? path)
+    {
+        if (name != Lib) return IntPtr.Zero;
+        var env = Environment.GetEnvironmentVariable("IFCFORGE_LIBRARY");
+        if (!string.IsNullOrEmpty(env) && NativeLibrary.TryLoad(env, out var h)) return h;
+        return NativeLibrary.TryLoad(name, assembly, path, out var d) ? d : IntPtr.Zero;
+    }
+
+    internal static void Init() { }
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate void Progress(IntPtr stage, ulong done, ulong total, IntPtr detail, IntPtr user);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate long Read(IntPtr user, ulong offset, IntPtr buf, nuint len);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate int SpillWrite(IntPtr user, ulong offset, IntPtr data, nuint len);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate int SpillRead(IntPtr user, ulong offset, IntPtr buf, nuint len);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate int Write(IntPtr user, IntPtr data, nuint len);
+
+    [DllImport(Lib)] internal static extern IntPtr ifc_version();
+    [DllImport(Lib)] internal static extern int ifc_last_error_code();
+    [DllImport(Lib)] internal static extern IntPtr ifc_last_error();
+    [DllImport(Lib)] internal static extern void ifc_string_free(IntPtr s);
+    [DllImport(Lib)] internal static extern void ifc_bytes_free(IntPtr p, nuint len);
+    [DllImport(Lib)] internal static extern IntPtr ifc_schema_registry_json();
+    [DllImport(Lib)] internal static extern IntPtr ifc_detect_schema(byte[] data, nuint len);
+    [DllImport(Lib)] internal static extern IntPtr ifc_detect_schema_file([MarshalAs(UnmanagedType.LPUTF8Str)] string path);
+    [DllImport(Lib)] internal static extern IntPtr ifc_schemas_new([MarshalAs(UnmanagedType.LPUTF8Str)] string? dir);
+    [DllImport(Lib)] internal static extern int ifc_schemas_add_dir(IntPtr s, [MarshalAs(UnmanagedType.LPUTF8Str)] string dir);
+    [DllImport(Lib)] internal static extern int ifc_schemas_add_text(IntPtr s, [MarshalAs(UnmanagedType.LPUTF8Str)] string id, byte[] text, nuint len);
+    [DllImport(Lib)] internal static extern void ifc_schemas_free(IntPtr s);
+    [DllImport(Lib)] internal static extern int ifc_schemas_set_spill(IntPtr s, SpillWrite? write, SpillRead? read, IntPtr user);
+    [DllImport(Lib)] internal static extern IntPtr ifc_model_open_reader(IntPtr s, ulong len, Read read, IntPtr readUser, int strict, ulong budget, Progress? progress, IntPtr user);
+    [DllImport(Lib)] internal static extern IntPtr ifc_model_open(IntPtr s, [MarshalAs(UnmanagedType.LPUTF8Str)] string path, int strict, ulong budget, Progress? progress, IntPtr user);
+    [DllImport(Lib)] internal static extern IntPtr ifc_model_open_memory(IntPtr s, byte[] data, nuint len, int strict, ulong budget, Progress? progress, IntPtr user);
+    [DllImport(Lib)] internal static extern IntPtr ifc_model_new(IntPtr s, [MarshalAs(UnmanagedType.LPUTF8Str)] string schema, ulong budget);
+    [DllImport(Lib)] internal static extern void ifc_model_free(IntPtr m);
+    [DllImport(Lib)] internal static extern IntPtr ifc_model_migrate(IntPtr m, IntPtr s, [MarshalAs(UnmanagedType.LPUTF8Str)] string target, int tables, ulong budget, int validate, Progress? progress, IntPtr user, out IntPtr reportJson, out IntPtr reportHtml);
+    [DllImport(Lib)] internal static extern IntPtr ifc_migration_preview_json(IntPtr s, [MarshalAs(UnmanagedType.LPUTF8Str)] string from, [MarshalAs(UnmanagedType.LPUTF8Str)] string to, int tables);
+    [DllImport(Lib)] internal static extern IntPtr ifc_model_info_json(IntPtr m);
+    [DllImport(Lib)] internal static extern int ifc_model_set_header_json(IntPtr m, [MarshalAs(UnmanagedType.LPUTF8Str)] string json);
+    [DllImport(Lib)] internal static extern long ifc_model_count(IntPtr m);
+    [DllImport(Lib)] internal static extern long ifc_model_ids(IntPtr m, ulong[]? output, nuint cap);
+    [DllImport(Lib)] internal static extern long ifc_model_instances_of(IntPtr m, [MarshalAs(UnmanagedType.LPUTF8Str)] string entity, int subtypes, ulong[]? output, nuint cap);
+    [DllImport(Lib)] internal static extern int ifc_model_contains(IntPtr m, ulong id);
+    [DllImport(Lib)] internal static extern IntPtr ifc_model_entity_name(IntPtr m, ulong id);
+    [DllImport(Lib)] internal static extern int ifc_model_is_kind_of(IntPtr m, ulong id, [MarshalAs(UnmanagedType.LPUTF8Str)] string entity);
+    [DllImport(Lib)] internal static extern IntPtr ifc_model_attributes_json(IntPtr m, [MarshalAs(UnmanagedType.LPUTF8Str)] string entity);
+    [DllImport(Lib)] internal static extern IntPtr ifc_model_instance_json(IntPtr m, ulong id);
+    [DllImport(Lib)] internal static extern IntPtr ifc_model_get_json(IntPtr m, ulong id, [MarshalAs(UnmanagedType.LPUTF8Str)] string attribute);
+    [DllImport(Lib)] internal static extern int ifc_model_set_json(IntPtr m, ulong id, [MarshalAs(UnmanagedType.LPUTF8Str)] string attribute, [MarshalAs(UnmanagedType.LPUTF8Str)] string json);
+    [DllImport(Lib)] internal static extern int ifc_model_unset(IntPtr m, ulong id, [MarshalAs(UnmanagedType.LPUTF8Str)] string attribute);
+    [DllImport(Lib)] internal static extern ulong ifc_model_create_json(IntPtr m, [MarshalAs(UnmanagedType.LPUTF8Str)] string entity, [MarshalAs(UnmanagedType.LPUTF8Str)] string? json);
+    [DllImport(Lib)] internal static extern int ifc_model_delete(IntPtr m, ulong id);
+    [DllImport(Lib)] internal static extern long ifc_model_used_in(IntPtr m, ulong id, [MarshalAs(UnmanagedType.LPUTF8Str)] string role, ulong[]? output, nuint cap);
+    [DllImport(Lib)] internal static extern IntPtr ifc_model_validate_json(IntPtr m, int rules, uint maxItems, Progress? progress, IntPtr user);
+    [DllImport(Lib)] internal static extern int ifc_model_write(IntPtr m, int format, out IntPtr data, out nuint len);
+    [DllImport(Lib)] internal static extern int ifc_model_save(IntPtr m, [MarshalAs(UnmanagedType.LPUTF8Str)] string path, Progress? progress, IntPtr user);
+    [DllImport(Lib)] internal static extern int ifc_model_write_to(IntPtr m, int format, Write write, IntPtr user, Progress? progress, IntPtr progressUser);
+    [DllImport(Lib)] internal static extern int ifc_model_set_read_only(IntPtr m, int readOnly);
+    [DllImport(Lib)] internal static extern int ifc_model_begin(IntPtr m);
+    [DllImport(Lib)] internal static extern int ifc_model_commit(IntPtr m);
+    [DllImport(Lib)] internal static extern int ifc_model_rollback(IntPtr m);
+    [DllImport(Lib)] internal static extern long ifc_model_aggregate_len(IntPtr m, ulong id, [MarshalAs(UnmanagedType.LPUTF8Str)] string attribute);
+    [DllImport(Lib)] internal static extern IntPtr ifc_model_aggregate_get_json(IntPtr m, ulong id, [MarshalAs(UnmanagedType.LPUTF8Str)] string attribute, nuint index);
+    [DllImport(Lib)] internal static extern int ifc_model_aggregate_add_json(IntPtr m, ulong id, [MarshalAs(UnmanagedType.LPUTF8Str)] string attribute, [MarshalAs(UnmanagedType.LPUTF8Str)] string json);
+    [DllImport(Lib)] internal static extern int ifc_model_aggregate_insert_json(IntPtr m, ulong id, [MarshalAs(UnmanagedType.LPUTF8Str)] string attribute, nuint index, [MarshalAs(UnmanagedType.LPUTF8Str)] string json);
+    [DllImport(Lib)] internal static extern int ifc_model_aggregate_set_json(IntPtr m, ulong id, [MarshalAs(UnmanagedType.LPUTF8Str)] string attribute, nuint index, [MarshalAs(UnmanagedType.LPUTF8Str)] string json);
+    [DllImport(Lib)] internal static extern int ifc_model_aggregate_remove(IntPtr m, ulong id, [MarshalAs(UnmanagedType.LPUTF8Str)] string attribute, nuint index);
+    [DllImport(Lib)] internal static extern IntPtr ifc_model_validate_instance_json(IntPtr m, ulong id, uint maxItems);
+    [DllImport(Lib)] internal static extern IntPtr ifc_model_schema_json(IntPtr m);
+    [DllImport(Lib)] internal static extern IntPtr ifc_model_entity_info_json(IntPtr m, [MarshalAs(UnmanagedType.LPUTF8Str)] string entity);
+    [DllImport(Lib)] internal static extern IntPtr ifc_model_type_info_json(IntPtr m, [MarshalAs(UnmanagedType.LPUTF8Str)] string name);
+
+    internal static IfcException Error() =>
+        new(ifc_last_error_code(), Marshal.PtrToStringUTF8(ifc_last_error()) ?? "");
+
+    internal static void Check(int status)
+    {
+        if (status != 0) throw Error();
+    }
+
+    /// <summary>A string returned by the library, freed.</summary>
+    internal static string Text(IntPtr p)
+    {
+        if (p == IntPtr.Zero) throw Error();
+        try { return Marshal.PtrToStringUTF8(p) ?? ""; }
+        finally { ifc_string_free(p); }
+    }
+
+    internal static JsonNode? Json(IntPtr p) => JsonNode.Parse(Text(p));
+
+    internal delegate long IdCall(ulong[]? output, nuint cap);
+
+    internal static ulong[] Ids(IdCall call)
+    {
+        long n = call(null, 0);
+        if (n < 0) throw Error();
+        var buf = new ulong[n];
+        long m = call(buf, (nuint)n);
+        if (m < 0) throw Error();
+        return m == n ? buf : buf[..(int)Math.Min(n, m)];
+    }
+
+    internal static Progress? Wrap(IfcProgress? p)
+    {
+        if (p is null) return null;
+        return (stage, done, total, detail, _) =>
+        {
+            try
+            {
+                p(Marshal.PtrToStringUTF8(stage) ?? "", done, total, Marshal.PtrToStringUTF8(detail) ?? "");
+            }
+            catch
+            {
+                // Never let an exception unwind into native code.
+            }
+        };
+    }
+}
+
+/// <summary>Library-wide functions and value builders.</summary>
+public static class Ifc
+{
+    static Ifc() => Native.Init();
+
+    /// <summary>The library version.</summary>
+    public static string Version => Marshal.PtrToStringUTF8(Native.ifc_version()) ?? "";
+
+    /// <summary>The registered IFC schemas: id, FILE_SCHEMA names, release, URL, sha256.</summary>
+    public static JsonArray Registry() => (JsonArray)Native.Json(Native.ifc_schema_registry_json())!;
+
+    /// <summary>The registry id of the schema a file declares (inside ifcZIP too).</summary>
+    public static string DetectSchema(string path) => Native.Text(Native.ifc_detect_schema_file(path));
+
+    /// <summary>
+    /// What migrating a model of schema <paramref name="source"/> to
+    /// <paramref name="target"/> changes, from the schemas alone: a list of
+    /// changes (<c>kind</c>, <c>loss</c>, <c>entity</c>, <c>attribute</c>,
+    /// <c>from</c>, <c>to</c>, <c>step</c>...).
+    /// </summary>
+    public static JsonArray MigrationPreview(Schemas schemas, string source, string target, bool tables = true) =>
+        (JsonArray)Native.Json(Native.ifc_migration_preview_json(schemas.Live, source, target, tables ? 1 : 0))!;
+
+    /// <summary>The registry id of the schema of a file in memory.</summary>
+    public static string DetectSchema(byte[] data) => Native.Text(Native.ifc_detect_schema(data, (nuint)data.Length));
+
+    /// <summary>A reference to an instance: <c>{"ref": id}</c>.</summary>
+    public static JsonNode Ref(ulong id) => new JsonObject { ["ref"] = id };
+
+    /// <summary>An enumeration item: <c>{"enum": item}</c>.</summary>
+    public static JsonNode Enum(string item) => new JsonObject { ["enum"] = item };
+
+    /// <summary>A SELECT value of a defined type: <c>{"type": name, "value": value}</c>.</summary>
+    public static JsonNode Typed(string type, JsonNode? value) => new JsonObject { ["type"] = type, ["value"] = value };
+}
+
+/// <summary>A migrated model and the migration report (JSON and HTML).</summary>
+/// <param name="Model">The migrated model.</param>
+/// <param name="Report">The report: every change, and whether it loses information.</param>
+/// <param name="Html">The report as a self-contained HTML page.</param>
+public sealed record Migration(Model Model, JsonObject Report, string Html);
+
+/// <summary>
+/// The EXPRESS schemas available to models: <c>&lt;dir&gt;/&lt;id&gt;.exp</c> files
+/// (scripts/fetch-schemas.sh) or texts given with <see cref="AddText"/>.
+/// A library and its models must be used by one thread at a time.
+/// </summary>
+public sealed class Schemas : IDisposable
+{
+    internal IntPtr Handle;
+
+    /// <summary>A library reading <paramref name="directory"/> (may be null).</summary>
+    public Schemas(string? directory = null)
+    {
+        Native.Init();
+        Handle = Native.ifc_schemas_new(directory);
+        if (Handle == IntPtr.Zero) throw Native.Error();
+    }
+
+    /// <summary>Also looks in <paramref name="directory"/>.</summary>
+    public void AddDirectory(string directory) => Native.Check(Native.ifc_schemas_add_dir(Live, directory));
+
+    /// <summary>Gives the EXPRESS text of registered schema <paramref name="id"/>.</summary>
+    public void AddText(string id, string express)
+    {
+        var b = Encoding.UTF8.GetBytes(express);
+        Native.Check(Native.ifc_schemas_add_text(Live, id, b, (nuint)b.Length));
+    }
+
+    internal IntPtr Live => Handle != IntPtr.Zero ? Handle : throw new ObjectDisposedException(nameof(Schemas));
+
+    // Every device given stays referenced: the models opened with it keep calling it.
+    readonly List<object> spills = new();
+
+    /// <summary>
+    /// Where the models opened or created from now on spill beyond their memory
+    /// budget: a seekable, readable and writable stream (a file); null for
+    /// temporary files (the default).
+    /// </summary>
+    public void SetSpill(Stream? device)
+    {
+        if (device is null)
+        {
+            Native.Check(Native.ifc_schemas_set_spill(Live, null, null, IntPtr.Zero));
+            return;
+        }
+        if (!device.CanSeek || !device.CanRead || !device.CanWrite)
+            throw new ArgumentException("the spill device must be seekable, readable and writable", nameof(device));
+        Native.SpillWrite write = (_, offset, data, len) =>
+        {
+            try
+            {
+                var buf = new byte[(int)len];
+                Marshal.Copy(data, buf, 0, buf.Length);
+                lock (device)
+                {
+                    device.Seek((long)offset, SeekOrigin.Begin);
+                    device.Write(buf, 0, buf.Length);
+                }
+                return 0;
+            }
+            catch
+            {
+                return -1;
+            }
+        };
+        Native.SpillRead read = (_, offset, target, len) =>
+        {
+            try
+            {
+                var buf = new byte[(int)len];
+                lock (device)
+                {
+                    device.Seek((long)offset, SeekOrigin.Begin);
+                    device.ReadExactly(buf, 0, buf.Length);
+                }
+                Marshal.Copy(buf, 0, target, buf.Length);
+                return 0;
+            }
+            catch
+            {
+                return -1;
+            }
+        };
+        spills.Add((write, read, device));
+        Native.Check(Native.ifc_schemas_set_spill(Live, write, read, IntPtr.Zero));
+    }
+
+    /// <inheritdoc/>
+    public void Dispose()
+    {
+        if (Handle != IntPtr.Zero)
+        {
+            Native.ifc_schemas_free(Handle);
+            Handle = IntPtr.Zero;
+        }
+        GC.SuppressFinalize(this);
+    }
+
+    /// <summary>Frees the library if not disposed.</summary>
+    ~Schemas() => Dispose();
+}
+
+/// <summary>
+/// An IFC population: <see cref="Open"/>, <see cref="FromBytes"/> or <see cref="New"/>.
+/// Values are JSON nodes (see ifcforge.h): null for <c>$</c>, numbers, strings,
+/// arrays, <c>{"ref": id}</c>, <c>{"enum": item}</c>, <c>{"type": ..., "value": ...}</c>.
+/// </summary>
+public sealed class Model : IDisposable
+{
+    IntPtr handle;
+    readonly Schemas schemas;
+    object? reader;
+
+    Model(IntPtr h, Schemas s)
+    {
+        if (h == IntPtr.Zero) throw Native.Error();
+        handle = h;
+        schemas = s;
+    }
+
+    IntPtr H => handle != IntPtr.Zero ? handle : throw new ObjectDisposedException(nameof(Model));
+
+    /// <summary>Opens STEP, ifcXML or ifcZIP. <paramref name="memoryBudget"/> in bytes (0: no limit).</summary>
+    public static Model Open(string path, Schemas schemas, bool strict = false, ulong memoryBudget = 0, IfcProgress? progress = null)
+    {
+        var cb = Native.Wrap(progress);
+        var h = Native.ifc_model_open(schemas.Live, path, strict ? 1 : 0, memoryBudget, cb, IntPtr.Zero);
+        GC.KeepAlive(cb);
+        return new Model(h, schemas);
+    }
+
+    /// <summary>Opens a file held in memory.</summary>
+    public static Model FromBytes(byte[] data, Schemas schemas, bool strict = false, ulong memoryBudget = 0, IfcProgress? progress = null)
+    {
+        var cb = Native.Wrap(progress);
+        var h = Native.ifc_model_open_memory(schemas.Live, data, (nuint)data.Length, strict ? 1 : 0, memoryBudget, cb, IntPtr.Zero);
+        GC.KeepAlive(cb);
+        return new Model(h, schemas);
+    }
+
+    /// <summary>
+    /// Opens a seekable stream (an archive entry, a network stream...), read a
+    /// slice at a time while the model lives.
+    /// </summary>
+    public static Model FromStream(Stream stream, Schemas schemas, bool strict = false, ulong memoryBudget = 0, IfcProgress? progress = null)
+    {
+        if (!stream.CanSeek || !stream.CanRead)
+            throw new ArgumentException("the stream must be seekable and readable", nameof(stream));
+        Native.Read read = (_, offset, buf, len) =>
+        {
+            try
+            {
+                var tmp = new byte[(int)len];
+                int n;
+                lock (stream)
+                {
+                    stream.Seek((long)offset, SeekOrigin.Begin);
+                    n = stream.ReadAtLeast(tmp, tmp.Length, throwOnEndOfStream: false);
+                }
+                Marshal.Copy(tmp, 0, buf, n);
+                return n;
+            }
+            catch
+            {
+                return -1;
+            }
+        };
+        var cb = Native.Wrap(progress);
+        var h = Native.ifc_model_open_reader(schemas.Live, (ulong)stream.Length, read, IntPtr.Zero, strict ? 1 : 0, memoryBudget, cb, IntPtr.Zero);
+        GC.KeepAlive(cb);
+        return new Model(h, schemas) { reader = (read, stream) };
+    }
+
+    /// <summary>An empty model of <paramref name="schema"/> ("IFC4X3_ADD2", "IFC4"...).</summary>
+    public static Model New(Schemas schemas, string schema, ulong memoryBudget = 0) =>
+        new(Native.ifc_model_new(schemas.Live, schema, memoryBudget), schemas);
+
+    /// <summary>Schema, format, number of instances, header and sections.</summary>
+    public JsonObject Info => (JsonObject)Native.Json(Native.ifc_model_info_json(H))!;
+
+    /// <summary>The schema name.</summary>
+    public string Schema => (string)Info["schema"]!;
+
+    /// <summary>Replaces the header: <c>[{"name": "FILE_NAME", "params": [...]}, ...]</c>.</summary>
+    public void SetHeader(JsonArray records) => Native.Check(Native.ifc_model_set_header_json(H, records.ToJsonString()));
+
+    /// <summary>Number of instances.</summary>
+    public long Count
+    {
+        get
+        {
+            long n = Native.ifc_model_count(H);
+            return n >= 0 ? n : throw Native.Error();
+        }
+    }
+
+    /// <summary>Every instance id, in file order.</summary>
+    public ulong[] Ids() => Native.Ids((o, c) => Native.ifc_model_ids(H, o, c));
+
+    /// <summary>The instances of <paramref name="entity"/> (and its subtypes).</summary>
+    public ulong[] InstancesOf(string entity, bool subtypes = true) =>
+        Native.Ids((o, c) => Native.ifc_model_instances_of(H, entity, subtypes ? 1 : 0, o, c));
+
+    /// <summary>Whether instance <paramref name="id"/> exists.</summary>
+    public bool Contains(ulong id)
+    {
+        int r = Native.ifc_model_contains(H, id);
+        return r >= 0 ? r == 1 : throw Native.Error();
+    }
+
+    /// <summary>The entity of an instance (<c>A+B</c> for a complex one).</summary>
+    public string EntityName(ulong id) => Native.Text(Native.ifc_model_entity_name(H, id));
+
+    /// <summary>Whether an instance is an <paramref name="entity"/> or a subtype.</summary>
+    public bool IsKindOf(ulong id, string entity)
+    {
+        int r = Native.ifc_model_is_kind_of(H, id, entity);
+        return r >= 0 ? r == 1 : throw Native.Error();
+    }
+
+    /// <summary>The attributes of an entity: name, entity, kind, index, type, optional.</summary>
+    public JsonArray Attributes(string entity) => (JsonArray)Native.Json(Native.ifc_model_attributes_json(H, entity))!;
+
+    /// <summary><c>{"id", "type", "attributes": {name: value}}</c>.</summary>
+    public JsonObject Instance(ulong id) => (JsonObject)Native.Json(Native.ifc_model_instance_json(H, id))!;
+
+    /// <summary>Any attribute: explicit, derived or inverse (<c>ENTITY.name</c> allowed).</summary>
+    public JsonNode? Get(ulong id, string attribute) => Native.Json(Native.ifc_model_get_json(H, id, attribute));
+
+    /// <summary>Sets an explicit attribute (null unsets it), checked against the schema.</summary>
+    public void Set(ulong id, string attribute, JsonNode? value) =>
+        Native.Check(Native.ifc_model_set_json(H, id, attribute, value?.ToJsonString() ?? "null"));
+
+    /// <summary>Sets a string attribute.</summary>
+    public void Set(ulong id, string attribute, string value) => Set(id, attribute, JsonValue.Create(value));
+
+    /// <summary>Sets an integer attribute.</summary>
+    public void Set(ulong id, string attribute, long value) => Set(id, attribute, JsonValue.Create(value));
+
+    /// <summary>Sets a real attribute.</summary>
+    public void Set(ulong id, string attribute, double value) => Set(id, attribute, JsonValue.Create(value));
+
+    /// <summary>Unsets an attribute (<c>$</c>).</summary>
+    public void Unset(ulong id, string attribute) => Native.Check(Native.ifc_model_unset(H, id, attribute));
+
+    /// <summary>Creates an instance with the given attributes; returns its id.</summary>
+    public ulong Create(string entity, JsonObject? attributes = null)
+    {
+        ulong id = Native.ifc_model_create_json(H, entity, attributes?.ToJsonString());
+        return id != 0 ? id : throw Native.Error();
+    }
+
+    /// <summary>Deletes an instance and removes the references to it (attributes become $, aggregates lose the elements).</summary>
+    public void Delete(ulong id) => Native.Check(Native.ifc_model_delete(H, id));
+
+    /// <summary>Elements of an aggregate attribute (0 when unset).</summary>
+    public long AggregateLength(ulong id, string attribute)
+    {
+        long n = Native.ifc_model_aggregate_len(H, id, attribute);
+        return n >= 0 ? n : throw Native.Error();
+    }
+
+    /// <summary>Element <paramref name="index"/> (from 0) of an aggregate attribute.</summary>
+    public JsonNode? AggregateGet(ulong id, string attribute, int index) =>
+        Native.Json(Native.ifc_model_aggregate_get_json(H, id, attribute, (nuint)index));
+
+    /// <summary>Appends an element, checked against the element type (size bounds are left to validation).</summary>
+    public void AggregateAdd(ulong id, string attribute, JsonNode? value) =>
+        Native.Check(Native.ifc_model_aggregate_add_json(H, id, attribute, value?.ToJsonString() ?? "null"));
+
+    /// <summary>Inserts an element before <paramref name="index"/>.</summary>
+    public void AggregateInsert(ulong id, string attribute, int index, JsonNode? value) =>
+        Native.Check(Native.ifc_model_aggregate_insert_json(H, id, attribute, (nuint)index, value?.ToJsonString() ?? "null"));
+
+    /// <summary>Replaces element <paramref name="index"/>.</summary>
+    public void AggregateSet(ulong id, string attribute, int index, JsonNode? value) =>
+        Native.Check(Native.ifc_model_aggregate_set_json(H, id, attribute, (nuint)index, value?.ToJsonString() ?? "null"));
+
+    /// <summary>Removes element <paramref name="index"/>.</summary>
+    public void AggregateRemove(ulong id, string attribute, int index) =>
+        Native.Check(Native.ifc_model_aggregate_remove(H, id, attribute, (nuint)index));
+
+    /// <summary>Whether every change is refused (SDAI read-only access).</summary>
+    public bool ReadOnly
+    {
+        get => (bool)Info["read_only"]!;
+        set => Native.Check(Native.ifc_model_set_read_only(H, value ? 1 : 0));
+    }
+
+    /// <summary>Starts a transaction, undone as a whole by <see cref="Rollback"/>.</summary>
+    public void Begin() => Native.Check(Native.ifc_model_begin(H));
+
+    /// <summary>Keeps the changes of the transaction.</summary>
+    public void Commit() => Native.Check(Native.ifc_model_commit(H));
+
+    /// <summary>Undoes every change of the transaction.</summary>
+    public void Rollback() => Native.Check(Native.ifc_model_rollback(H));
+
+    /// <summary>One instance alone: schema, WHERE rules, inverse cardinalities...</summary>
+    public JsonObject ValidateInstance(ulong id, uint maxItems = 1000) =>
+        (JsonObject)Native.Json(Native.ifc_model_validate_instance_json(H, id, maxItems))!;
+
+    /// <summary>The schema: name, entities, types, global rules.</summary>
+    public JsonObject SchemaInfo() => (JsonObject)Native.Json(Native.ifc_model_schema_json(H))!;
+
+    /// <summary>An entity: supertypes, subtypes, abstract, attributes, rules.</summary>
+    public JsonObject EntityInfo(string entity) => (JsonObject)Native.Json(Native.ifc_model_entity_info_json(H, entity))!;
+
+    /// <summary>A defined type, enumeration or select.</summary>
+    public JsonObject TypeInfo(string name) => (JsonObject)Native.Json(Native.ifc_model_type_info_json(H, name))!;
+
+    /// <summary>Streams the model in <paramref name="format"/> to <paramref name="output"/>, a piece at a time.</summary>
+    public void WriteTo(Stream output, IfcFormat format = IfcFormat.Step, IfcProgress? progress = null)
+    {
+        var cb = Native.Wrap(progress);
+        Exception? failure = null;
+        Native.Write write = (_, data, len) =>
+        {
+            try
+            {
+                var buf = new byte[(int)len];
+                Marshal.Copy(data, buf, 0, buf.Length);
+                output.Write(buf, 0, buf.Length);
+                return 0;
+            }
+            catch (Exception e)
+            {
+                failure = e;
+                return -1;
+            }
+        };
+        int status = Native.ifc_model_write_to(H, (int)format, write, IntPtr.Zero, cb, IntPtr.Zero);
+        GC.KeepAlive(write);
+        GC.KeepAlive(cb);
+        if (failure is not null) throw new IOException("writing the model failed", failure);
+        Native.Check(status);
+    }
+
+    /// <summary>The instances referencing <paramref name="id"/> (through <paramref name="role"/>, <c>ENTITY.attribute</c>).</summary>
+    public ulong[] UsedIn(ulong id, string role = "") => Native.Ids((o, c) => Native.ifc_model_used_in(H, id, role, o, c));
+
+    /// <summary>
+    /// The model migrated to another schema version ("IFC2X3", "IFC4",
+    /// "IFC4X3" or a registry id), with the report of every change, saying
+    /// what was lost (JSON, and HTML in <see cref="Migration.Html"/>). This
+    /// model is unchanged. <paramref name="validate"/> also validates the
+    /// result into the report.
+    /// </summary>
+    public Migration Migrate(string target, bool tables = true, ulong memoryBudget = 0, bool validate = false, IfcProgress? progress = null)
+    {
+        var cb = Native.Wrap(progress);
+        var h = Native.ifc_model_migrate(H, schemas.Live, target, tables ? 1 : 0, memoryBudget, validate ? 1 : 0, cb, IntPtr.Zero, out var json, out var html);
+        GC.KeepAlive(cb);
+        if (h == IntPtr.Zero) throw Native.Error();
+        var model = new Model(h, schemas);
+        return new Migration(model, (JsonObject)Native.Json(json)!, Native.Text(html));
+    }
+
+    /// <summary>The validation report: instances against the schema and, when <paramref name="rules"/>, every rule.</summary>
+    public JsonObject Validate(bool rules = true, uint maxItems = 1000, IfcProgress? progress = null)
+    {
+        var cb = Native.Wrap(progress);
+        var p = Native.ifc_model_validate_json(H, rules ? 1 : 0, maxItems, cb, IntPtr.Zero);
+        GC.KeepAlive(cb);
+        return (JsonObject)Native.Json(p)!;
+    }
+
+    /// <summary>The model in <paramref name="format"/>.</summary>
+    public byte[] ToBytes(IfcFormat format = IfcFormat.Step)
+    {
+        Native.Check(Native.ifc_model_write(H, (int)format, out var data, out var len));
+        try
+        {
+            var bytes = new byte[(int)len];
+            Marshal.Copy(data, bytes, 0, (int)len);
+            return bytes;
+        }
+        finally
+        {
+            Native.ifc_bytes_free(data, len);
+        }
+    }
+
+    /// <summary>Writes the model; the extension gives the format (.ifc, .ifcXML, .ifcZIP).</summary>
+    public void Save(string path, IfcProgress? progress = null)
+    {
+        var cb = Native.Wrap(progress);
+        int status = Native.ifc_model_save(H, path, cb, IntPtr.Zero);
+        GC.KeepAlive(cb);
+        Native.Check(status);
+    }
+
+    /// <inheritdoc/>
+    public void Dispose()
+    {
+        if (handle != IntPtr.Zero)
+        {
+            Native.ifc_model_free(handle);
+            handle = IntPtr.Zero;
+        }
+        GC.KeepAlive(schemas);
+        GC.KeepAlive(reader);
+        reader = null;
+        GC.SuppressFinalize(this);
+    }
+
+    /// <summary>Frees the model if not disposed.</summary>
+    ~Model() => Dispose();
+}

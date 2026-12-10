@@ -1,0 +1,30 @@
+[package]
+name = "ifcforge-ffi"
+description = "C API of ifcforge (also the WebAssembly module of the JavaScript binding): open, navigate, edit, validate and write IFC models"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lib]
+name = "ifcforge"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+ifcforge-schema.workspace = true
+ifcforge-step.workspace = true
+ifcforge-check.workspace = true
+ifcforge-model.workspace = true
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+
+# Not the workspace lints: the C boundary (src/ffi.rs) needs `unsafe` for
+# exported functions and the pointers they receive; everything else
+# denies it.
+[lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

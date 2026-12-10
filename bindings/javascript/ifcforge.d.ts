@@ -1,0 +1,246 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 Dino Pierro and ifcforge contributors
+
+/** A value in the JSON form of the C API (see ifcforge.h). */
+export type IfcValue =
+  | null
+  | number
+  | string
+  | IfcValue[]
+  | { ref: number }
+  | { enum: string }
+  | { type: string; value: IfcValue }
+  | { binary: string; bits: number }
+  | { derived: true }
+  | { constant: string }
+  | { value_ref: number }
+  | { constant_value: string };
+
+/** Receives the stage, work done, total (0 when unknown) and a detail. */
+export type IfcProgress = (stage: string, done: number, total: number, detail: string) => void;
+
+export const STEP: 0;
+export const IFCXML: 1;
+export const IFCZIP: 2;
+export const IFCZIP_XML: 3;
+export type IfcFormat = 0 | 1 | 2 | 3;
+
+export class IfcError extends Error {
+  /** One of the IFC_ERR_* codes. */
+  code: number;
+  /** io, read, schema, not found, decode, value, evaluation, argument, internal. */
+  kind: string;
+}
+
+export function ref(id: number): { ref: number };
+export function enumItem(item: string): { enum: string };
+export function typed(type: string, value: IfcValue): { type: string; value: IfcValue };
+
+export interface AttributeInfo {
+  name: string;
+  entity: string;
+  kind: "explicit" | "derived" | "inverse";
+  index: number | null;
+  type: string;
+  optional: boolean;
+}
+
+/** Where models put what exceeds their memory budget (see openSpill). */
+export interface SpillDevice {
+  /** Writes `bytes` at `offset`. */
+  write(offset: number, bytes: Uint8Array): void;
+  /** Fills `bytes` with what was written at `offset`. */
+  read(offset: number, bytes: Uint8Array): void;
+}
+
+/** A spill device backed by a file; `close` removes it. */
+export interface SpillFile extends SpillDevice {
+  close(): void | Promise<void>;
+}
+
+/**
+ * A spill device: an OPFS file in a browser worker (synchronous access
+ * handles exist in dedicated workers only), a temporary file in Node.
+ */
+export function openSpill(name?: string): Promise<SpillFile>;
+
+/** Something to read a file from, a slice at a time. */
+export interface IfcReader {
+  readonly size: number;
+  read(offset: number, length: number): Uint8Array;
+  close?(): void;
+}
+
+/**
+ * What `open` and `detectSchema` read: bytes, a File or Blob (read a
+ * slice at a time with FileReaderSync, so in a worker), a path (Node) or
+ * a reader.
+ */
+export type IfcSource = Uint8Array | ArrayBuffer | Blob | string | URL | IfcReader;
+
+export interface Schemas {
+  /** Gives the EXPRESS text of registered schema `id` (see detectSchema). */
+  addText(id: string, express: string | Uint8Array): void;
+  /** The spill device of the models opened or created from now on (null: none). */
+  setSpill(device: SpillDevice | null): void;
+  free(): void;
+}
+
+export interface EntityInfo {
+  name: string;
+  abstract: boolean;
+  supertypes: string[];
+  subtypes: string[];
+  attributes: AttributeInfo[];
+  where_rules: string[];
+  unique_rules: { label: string; attributes: string[] }[];
+}
+
+export type TypeInfo =
+  | { name: string; kind: "defined"; underlying: string; where_rules: string[] }
+  | { name: string; kind: "enumeration"; items: string[]; where_rules: string[] }
+  | { name: string; kind: "select"; members: string[]; where_rules: string[] };
+
+export interface Model {
+  readonly info: {
+    schema: string;
+    format: string;
+    instances: number;
+    header: { name: string; params: IfcValue[] }[];
+    sections: { name: string | null; schemas: string[] }[];
+    reading_errors: number;
+    reading_warnings: number;
+    transcoding_errors: number;
+    read_only: boolean;
+    in_transaction: boolean;
+  };
+  readonly schema: string;
+  readonly count: number;
+  setHeader(records: { name: string; params: IfcValue[] }[]): void;
+  ids(): number[];
+  instancesOf(entity: string, subtypes?: boolean): number[];
+  contains(id: number): boolean;
+  entityName(id: number): string;
+  isKindOf(id: number, entity: string): boolean;
+  attributes(entity: string): AttributeInfo[];
+  instance(id: number): { id: number; type: string; attributes: Record<string, IfcValue> };
+  /** Any attribute: explicit, derived or inverse (`ENTITY.name` allowed). */
+  get(id: number, attribute: string): IfcValue;
+  /** Sets an explicit attribute (null unsets it), checked against the schema. */
+  set(id: number, attribute: string, value: IfcValue): void;
+  unset(id: number, attribute: string): void;
+  create(entity: string, attributes?: Record<string, IfcValue>): number;
+  /** Deletes an instance and removes every reference to it. */
+  delete(id: number): void;
+  /** Aggregate attributes, element by element (indices from 0). */
+  aggregateLength(id: number, attribute: string): number;
+  aggregateGet(id: number, attribute: string, index: number): IfcValue;
+  aggregateAdd(id: number, attribute: string, value: IfcValue): void;
+  aggregateInsert(id: number, attribute: string, index: number, value: IfcValue): void;
+  aggregateSet(id: number, attribute: string, index: number, value: IfcValue): void;
+  aggregateRemove(id: number, attribute: string, index: number): void;
+  /** True refuses every change. */
+  readOnly: boolean;
+  /** Changes from begin() are kept by commit() or undone by rollback(). */
+  begin(): void;
+  commit(): void;
+  rollback(): void;
+  usedIn(id: number, role?: string): number[];
+  validate(options?: { rules?: boolean; maxItems?: number; progress?: IfcProgress }): any;
+  /** Checks one instance: values, WHERE rules, inverse cardinalities. */
+  validateInstance(id: number, options?: { maxItems?: number }): any;
+  /**
+   * The model migrated to another schema version ("IFC2X3", "IFC4",
+   * "IFC4X3" or a registry id), with the report of every change. This
+   * model is unchanged.
+   */
+  migrate(
+    target: string,
+    options?: { tables?: boolean; memoryBudget?: number; validate?: boolean; progress?: IfcProgress },
+  ): { model: Model; report: MigrationReport; html: string };
+  /** The schema as data. */
+  schemaInfo(): {
+    name: string;
+    entities: string[];
+    types: string[];
+    global_rules: { name: string; entities: string[]; where_rules: string[] }[];
+  };
+  entityInfo(entity: string): EntityInfo;
+  typeInfo(name: string): TypeInfo;
+  /** Streams the model to `sink`, a piece at a time; progress counts instances written. */
+  writeTo(format: IfcFormat, sink: (chunk: Uint8Array) => void, options?: { progress?: IfcProgress }): void;
+  /** The model as a Blob, built a piece at a time. */
+  toBlob(format?: IfcFormat, options?: { progress?: IfcProgress }): Blob;
+  /** The model as bytes, held whole in memory (prefer writeTo or toBlob). */
+  toBytes(format?: IfcFormat): Uint8Array;
+  /** Writes the model to a file (Node only). */
+  save(path: string, format?: IfcFormat, options?: { progress?: IfcProgress }): void;
+  free(): void;
+}
+
+/** One change of a migration, by entity and attribute. */
+export interface MigrationChange {
+  /** "entity_dropped", "attribute_renamed", "type_changed", "enum_replaced"... */
+  kind: string;
+  /** Whether information is lost. */
+  loss: boolean;
+  entity: string;
+  attribute?: string;
+  from?: string;
+  to?: string;
+  /** Occurrences in the model (0 in a preview). */
+  count: number;
+  /** The first instance ids where it happened. */
+  examples: number[];
+  /** The step of the migration (0 for the first generation crossed). */
+  step: number;
+  explanation: string;
+}
+
+/** The report of a migration. */
+export interface MigrationReport {
+  source_schema: string;
+  target_schema: string;
+  verdict: "unchanged" | "lossless" | "lossy";
+  /** Occurrences of changes that lose information. */
+  losses: number;
+  /** Occurrences of changes that leave the result invalid. */
+  invalidating: number;
+  steps: {
+    from: string;
+    to: string;
+    table: string | null;
+    instances_read: number;
+    instances_written: number;
+    instances_created: number;
+    instances_dropped: number;
+  }[];
+  changes: MigrationChange[];
+  /** With `validate: true`. */
+  validation: {
+    valid: boolean;
+    errors: number;
+    warnings: number;
+    rules_violated: number;
+    rules_not_evaluable: number;
+    problems: string[];
+  } | null;
+  context: [string, string][];
+}
+
+export interface Ifcforge {
+  readonly version: string;
+  registry(): { id: string; file_schema: string[]; release: string; status: string; file: string; url: string; sha256: string }[];
+  /** The registry id of the schema a file declares (inside ifcZIP too). */
+  detectSchema(source: IfcSource): string;
+  schemas(): Schemas;
+  /** Opens STEP, ifcXML or ifcZIP from any source (files are read a slice at a time). */
+  open(source: IfcSource, schemas: Schemas, options?: { strict?: boolean; memoryBudget?: number; progress?: IfcProgress }): Model;
+  /** An empty model of `schema` ("IFC4X3_ADD2", "IFC4"...). */
+  create(schemas: Schemas, schema: string, options?: { memoryBudget?: number }): Model;
+  /** What migrating a model of schema `source` to `target` changes, from the schemas alone. */
+  migrationPreview(schemas: Schemas, source: string, target: string, options?: { tables?: boolean }): MigrationChange[];
+}
+
+/** Loads the WebAssembly module (bytes or URL; default: ifcforge.wasm next to the module). */
+export function load(source?: Uint8Array | ArrayBuffer | string | URL): Promise<Ifcforge>;

@@ -21,6 +21,7 @@ dependencies = [
  "ifcforge-check",
  "ifcforge-eval",
  "ifcforge-express",
+ "ifcforge-model",
  "ifcforge-schema",
  "ifcforge-step",
 ]
@@ -38,6 +39,30 @@ dependencies = [
 name = "ifcforge-express"
 version = "0.1.1"
 dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "ifcforge-ffi"
+version = "0.1.1"
+dependencies = [
+ "ifcforge-check",
+ "ifcforge-model",
+ "ifcforge-schema",
+ "ifcforge-step",
+ "serde_json",
+]
+
+[[package]]
+name = "ifcforge-model"
+version = "0.1.1"
+dependencies = [
+ "ifcforge-check",
+ "ifcforge-eval",
+ "ifcforge-express",
+ "ifcforge-schema",
+ "ifcforge-step",
  "serde",
  "serde_json",
 ]

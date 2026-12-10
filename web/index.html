@@ -5,15 +5,20 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ifcforge - read and validate IFC files</title>
+<title>ifcforge - check and convert IFC files</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <main>
   <header>
     <h1>ifcforge</h1>
-    <p class="sub">Read and validate IFC files (STEP, ifcXML, ifcZIP) in your browser. The file never leaves your device: it is read here, a slice at a time, by a WebAssembly module.</p>
+    <p class="sub">Check and convert IFC files (STEP, ifcXML, ifcZIP) in your browser, between formats and between schema versions. The file never leaves your device: it is read here, a slice at a time, by a WebAssembly module.</p>
   </header>
+
+  <nav class="modes" role="tablist" aria-label="What to do">
+    <button id="mode-check" class="on" role="tab" aria-selected="true" aria-controls="opt-check">Check</button>
+    <button id="mode-convert" role="tab" aria-selected="false" aria-controls="opt-convert">Convert</button>
+  </nav>
 
   <section class="panel" aria-labelledby="pick-title">
     <h2 id="pick-title">1. File</h2>
@@ -25,12 +30,36 @@
 
   <section class="panel" aria-labelledby="opt-title">
     <h2 id="opt-title">2. Options</h2>
-    <div class="grid">
+    <div id="opt-convert" class="grid" hidden>
+      <label class="field">
+        <span>Output format</span>
+        <select id="format">
+          <option value="step">IFC (STEP, .ifc)</option>
+          <option value="ifcxml">ifcXML (.ifcXML)</option>
+          <option value="ifczip">ifcZIP holding STEP (.ifcZIP)</option>
+          <option value="ifczip-xml">ifcZIP holding ifcXML (.ifcZIP)</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>Schema version</span>
+        <select id="target">
+          <option value="">Keep the schema of the file</option>
+          <option value="IFC2X3">IFC2x3 (IFC2X3 TC1)</option>
+          <option value="IFC4">IFC4 (IFC4 ADD2 TC1)</option>
+          <option value="IFC4X3">IFC4.3 (IFC4X3 ADD2)</option>
+        </select>
+        <small>Another version migrates every instance and reports every change: what was renamed, what changed type and what could not be carried over.</small>
+      </label>
+      <label class="check"><input id="validate" type="checkbox" checked> Validate the result (schema and rules)</label>
+    </div>
+    <div class="grid common">
       <label class="field">
         <span>Memory budget (MiB)</span>
         <input id="memory" type="number" min="0" step="1" placeholder="No limit">
         <small>Memory for the structures that grow with the file; the rest is spilled to browser storage (OPFS). Empty: no limit.</small>
       </label>
+    </div>
+    <div id="opt-check" class="grid">
       <label class="field">
         <span>Schema file (optional)</span>
         <input id="schema" type="file" accept=".exp">
@@ -59,6 +88,7 @@
     <h2 id="result-title">Result</h2>
     <div id="verdict" class="verdict"></div>
     <div class="actions">
+      <button id="save-output" class="primary" hidden>Download the converted file</button>
       <button id="open-html">Open the report</button>
       <button id="save-html">Download the HTML report</button>
       <button id="save-json">Download the JSON report</button>

@@ -99,7 +99,7 @@ fn args(raw: &[&str]) -> Result<Args, Failure> {
 }
 
 /// Where downloaded schemas are kept.
-fn cache_dir() -> PathBuf {
+pub(crate) fn cache_dir() -> PathBuf {
     if std::env::var_os("IFCFORGE_SCHEMAS").is_some() || Path::new("schemas").is_dir() {
         return schemas_dir();
     }
@@ -139,7 +139,7 @@ fn remote_size(url: &str) -> Option<u64> {
 /// The EXPRESS text of a registered schema: from the directory, or
 /// downloaded with `curl` (present on macOS, Windows 10+ and Linux),
 /// showing the bytes received.
-fn provide(
+pub(crate) fn provide(
     dir: &Path,
     offline: bool,
     entry: &'static SchemaEntry,

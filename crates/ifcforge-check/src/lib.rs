@@ -17,6 +17,7 @@
 pub mod html;
 pub mod ifcxml;
 mod input;
+mod open;
 pub mod report;
 pub mod sha256;
 pub mod xml;
@@ -31,7 +32,8 @@ use ifcforge_step::{
     ByteSource, Diagnostic, Progress, ReadOptions, Severity, StepFile, validate_with,
 };
 
-pub use input::{Format, Identified, identify};
+pub use input::{Format, Identified, Payload, identify};
+pub use open::{Opened, SchemaResolver, open};
 pub use report::*;
 
 /// A step of the work, reported to the progress callback with what is done

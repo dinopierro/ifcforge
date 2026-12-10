@@ -98,7 +98,12 @@ pub fn schema_of(_root: &str, namespace: &str, head: &[u8]) -> Option<String> {
             return Some(f.to_string());
         }
     }
-    None
+    // `.../IFC/RELEASE/<schema>`, as ifcforge writes for other releases.
+    let up = namespace.to_ascii_uppercase();
+    let rest = &up[up.find("/RELEASE/")? + 9..];
+    let name = rest.split('/').next()?;
+    (name.starts_with("IFC") && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+        .then(|| name.to_string())
 }
 
 // ---------------------------------------------------------------------------
@@ -463,9 +468,13 @@ impl<'a> Lookup<'a> {
                 if let TypeRef::Aggregation(inner) = element {
                     // Items of a nested aggregate: lists of their own, or
                     // flattened (rows from arraySize, pos or the bound).
-                    if items.iter().all(|i| matches!(&i.val, XVal::Typed { .. }))
-                        && !scalar(self, &inner.element)
-                    {
+                    let typed = items.iter().all(|i| matches!(&i.val, XVal::Typed { .. }));
+                    let seq = items.iter().all(
+                        |i| matches!(&i.val, XVal::Typed { name, .. } if name.starts_with("seq-")),
+                    );
+                    // One element per row: rows of SELECT or entity values,
+                    // or `seq-` rows of any length.
+                    if typed && (seq || !scalar(self, &inner.element)) {
                         let rows: Result<Vec<String>, String> = items
                             .iter()
                             .map(|i| self.item(element, i, fixed, depth + 1))

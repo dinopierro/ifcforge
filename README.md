@@ -8,10 +8,27 @@ Open-source SDK and toolset for openBIM, built on the buildingSMART standards: I
 
 The first tools read and validate IFC files in every exchange format (STEP `.ifc`, `.ifcXML`, `.ifcZIP`), within a memory budget you choose, showing the progress of each step, and write a detailed report of everything read and checked:
 
-- **Console application** for macOS, Windows and Linux: download it from the [latest release](https://github.com/dinopierro/ifcforge/releases/latest) and run `ifcforge check model.ifc`. See [docs/console.md](docs/console.md).
-- **Web application** (WebAssembly): **[open it now](https://dinopierro.github.io/ifcforge/)**, on a computer, tablet or phone. The file is checked in the browser and never uploaded. See [docs/web.md](docs/web.md).
+- **Console application** for macOS, Windows and Linux: download it from the [latest release](https://github.com/dinopierro/ifcforge/releases/latest) and run `ifcforge check model.ifc`, or `ifcforge convert model.ifc model.ifcZIP` to convert between STEP, ifcXML and ifcZIP, and between IFC2x3, IFC4 and IFC4.3 with a report of what changed (`--schema IFC4`). See [docs/console.md](docs/console.md).
+- **Web application** (WebAssembly): **[open it now](https://dinopierro.github.io/ifcforge/)**, on a computer, tablet or phone. The file is checked or converted in the browser and never uploaded. See [docs/web.md](docs/web.md).
 
 Both produce the same [report](docs/report.md) (HTML and JSON): the exact schema release, every check performed or not applicable and why, every rule of the schema, the problems with their lines, and the verdict. [docs/testing.md](docs/testing.md) explains how to check files on every platform and with different memory budgets; [docs/formats.md](docs/formats.md) how each format is read.
+
+## Use it from your code
+
+The same engine opens, navigates, edits, validates and writes IFC models from Rust, C, Python, .NET and JavaScript (WebAssembly), with an API in the style of SDAI (ISO 10303-22), within a memory budget:
+
+```python
+import ifcforge
+schemas = ifcforge.Schemas("schemas")
+with ifcforge.Model.open("house.ifc", schemas) as model:
+    wall = model.instances_of("IfcWall")[0]
+    print(model.get(wall, "Name"), model.get(wall, "ContainedInStructure"))
+    model.set(wall, "Name", "Renamed")
+    print(model.validate()["valid"])
+    model.save("house.ifcZIP")
+```
+
+See [docs/model.md](docs/model.md) (the runtime and its measurements), [docs/c-api.md](docs/c-api.md) and [docs/bindings.md](docs/bindings.md).
 
 ## Goals
 
@@ -19,7 +36,7 @@ ifcforge aims to cover the openBIM standards published by [buildingSMART Interna
 
 | Standard | Scope | Status |
 |---|---|---|
-| **IFC 2x3 / IFC 4 / IFC 4.3** (ISO 16739-1:2024) | Parse, author, validate STEP (`.ifc`), XML (`.ifcXML`) and zipped (`.ifcZIP`) models | Reading and validation ✅, authoring next |
+| **IFC 2x3 / IFC 4 / IFC 4.3** (ISO 16739-1:2024) | Parse, author, validate STEP (`.ifc`), XML (`.ifcXML`) and zipped (`.ifcZIP`) models | Reading, validation, editing and writing ✅ |
 | **IDS 1.0** | Information Delivery Specification: author and check requirements | Planned |
 | **BCF 2.1 / 3.0** | BIM Collaboration Format: file-based (`.bcfzip`) and BCF API | Planned |
 | **bSDD** | buildingSMART Data Dictionary: lookup and classification | Planned |
@@ -41,11 +58,13 @@ ifcforge aims to cover the openBIM standards published by [buildingSMART Interna
 | [`crates/ifcforge-express`](crates/ifcforge-express) | Lexer and parser for the complete EXPRESS language (ISO 10303-11) | ✅ |
 | [`crates/ifcforge-schema`](crates/ifcforge-schema) | Compiles EXPRESS into the **Schema IR**, the language-neutral, resolved description of a schema | ✅ |
 | [`tools/ifcforge-cli`](tools/ifcforge-cli) | `ifcforge` command-line tool | ✅ |
-| [`crates/ifcforge-step`](crates/ifcforge-step) | Streaming STEP Part 21 reader (editions 1–3) with schema validation; writer next | 🚧 |
+| [`crates/ifcforge-step`](crates/ifcforge-step) | Streaming STEP Part 21 reader (editions 1–3) and writer, schema validation, ZIP and DEFLATE | ✅ |
 | [`crates/ifcforge-eval`](crates/ifcforge-eval) | EXPRESS evaluator: functions, derived and inverse attributes, and every rule of a schema (WHERE, UNIQUE, inverse cardinalities, global rules) | ✅ |
 | [`crates/ifcforge-check`](crates/ifcforge-check) | Reading and validation of a file in any format (STEP, ifcXML, ifcZIP) with progress and the detailed report | ✅ |
 | [`tools/ifcforge-web`](tools/ifcforge-web), [`web/`](web) | WebAssembly module and page of the web application | ✅ |
-| `crates/ifcforge-model` | Schema-driven runtime with an SDAI-style API | Next |
+| [`crates/ifcforge-model`](crates/ifcforge-model) | Schema-driven runtime with an SDAI-style API: navigate, edit, validate, migrate between schema versions, write STEP, ifcXML and ifcZIP ([docs](docs/model.md)) | ✅ |
+| [`crates/ifcforge-ffi`](crates/ifcforge-ffi) | C API (`ifcforge.h`) and WebAssembly module of the runtime ([docs](docs/c-api.md)) | ✅ |
+| [`bindings/`](bindings) | Python, .NET and JavaScript bindings ([docs](docs/bindings.md)) | ✅ |
 | `crates/ifcforge-geometry`, `viewer/` | Geometry engine and viewer | Planned |
 
 ## Getting started
@@ -76,6 +95,11 @@ cargo run --release -p ifcforge-cli -- check model.ifczip --memory 256
 
 # Build the web application into target/web
 ./scripts/build-web.sh
+
+# The C library, its test, and the tests of the Python, .NET and JavaScript bindings
+cargo build --release -p ifcforge-ffi
+./scripts/test-c-api.sh
+./scripts/test-bindings.sh
 
 # Lower-level tools on Part 21 files: header, statistics, validation, one instance
 cargo run --release -p ifcforge-cli -- step info model.ifc

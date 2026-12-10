@@ -1,7 +1,8 @@
 name: Release
 
-# Builds the console application for macOS, Linux and Windows and the web
-# application, and publishes them as a GitHub release when a version tag
+# Builds the console application and the C library (with the Python and
+# .NET bindings) for macOS, Linux and Windows, the JavaScript package and
+# the web application, and publishes them as a GitHub release when a version tag
 # (v1.2.3) is pushed. Run it by hand to build the files without publishing.
 
 on:
@@ -87,6 +88,96 @@ jobs:
           name: console-${{ matrix.name }}
           path: dist/*.*z*
 
+  library:
+    name: C library ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macos-universal
+            os: macos-latest
+            targets: aarch64-apple-darwin x86_64-apple-darwin
+          - name: linux-x86_64
+            os: ubuntu-22.04
+            targets: x86_64-unknown-linux-gnu
+          - name: linux-aarch64
+            os: ubuntu-22.04-arm
+            targets: aarch64-unknown-linux-gnu
+          - name: windows-x86_64
+            os: windows-2022
+            targets: x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.targets }}
+      - name: Build
+        shell: bash
+        run: |
+          for t in ${{ matrix.targets }}; do
+            cargo build --release --locked -p ifcforge-ffi --target "$t"
+          done
+      - name: Package
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          [[ "$GITHUB_REF_TYPE" == tag ]] || version="dev"
+          dir="ifcforge-library-$version-${{ matrix.name }}"
+          mkdir -p "dist/$dir/include" "dist/$dir/lib" "dist/$dir/bindings"
+          case "${{ matrix.name }}" in
+            macos-universal)
+              for f in libifcforge.dylib libifcforge.a; do
+                lipo -create -output "dist/$dir/lib/$f" \
+                  target/aarch64-apple-darwin/release/$f target/x86_64-apple-darwin/release/$f
+              done
+              install_name_tool -id @rpath/libifcforge.dylib "dist/$dir/lib/libifcforge.dylib" ;;
+            windows-*)
+              r=target/${{ matrix.targets }}/release
+              cp $r/ifcforge.dll $r/ifcforge.dll.lib $r/ifcforge.lib "dist/$dir/lib/" ;;
+            *)
+              r=target/${{ matrix.targets }}/release
+              cp $r/libifcforge.so $r/libifcforge.a "dist/$dir/lib/" ;;
+          esac
+          cp crates/ifcforge-ffi/include/ifcforge.h "dist/$dir/include/"
+          cp -R bindings/python bindings/dotnet "dist/$dir/bindings/"
+          cp "dist/$dir"/lib/*ifcforge.{dylib,so,dll} "dist/$dir/bindings/python/ifcforge/" 2>/dev/null || true
+          cp LICENSE README.md docs/c-api.md docs/bindings.md docs/model.md "dist/$dir/"
+          cd dist
+          if [[ "${{ matrix.name }}" == windows-* ]]; then
+            7z a -tzip "$dir.zip" "$dir" >/dev/null
+          else
+            tar czf "$dir.tar.gz" "$dir"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: library-${{ matrix.name }}
+          path: dist/*.*z*
+
+  javascript:
+    name: JavaScript package
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Build and package
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          [[ "$GITHUB_REF_TYPE" == tag ]] || version="dev"
+          cargo build --release --locked --target wasm32-unknown-unknown -p ifcforge-ffi
+          dir="dist/ifcforge-javascript-$version"
+          mkdir -p "$dir"
+          cp bindings/javascript/{ifcforge.mjs,ifcforge.d.ts,package.json} LICENSE "$dir/"
+          cp bindings/javascript/README.md "$dir/"
+          cp target/wasm32-unknown-unknown/release/ifcforge.wasm "$dir/"
+          cd dist && zip -qr "ifcforge-javascript-$version.zip" "ifcforge-javascript-$version"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: javascript
+          path: dist/*.zip
+
   web:
     name: web application
     runs-on: ubuntu-24.04
@@ -117,7 +208,7 @@ jobs:
   publish:
     name: publish the release
     if: github.ref_type == 'tag'
-    needs: [console, web]
+    needs: [console, library, javascript, web]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -130,6 +221,15 @@ jobs:
           pattern: console-*
           path: dist
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: library-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: javascript
+          path: dist
       - uses: actions/download-artifact@v4
         with:
           name: web

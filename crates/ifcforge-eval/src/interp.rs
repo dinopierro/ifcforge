@@ -16,7 +16,7 @@ use ifcforge_express::ast::{
     self, BinaryOp, Expr, ExprKind, IntervalOp, LogicalLiteral, Stmt, TypeSpec, UnaryOp,
 };
 use ifcforge_schema::{EntityId, SchemaIr, TypeId, TypeRef, Underlying};
-use ifcforge_step::ByteSource;
+use ifcforge_step::Population;
 
 use crate::fast::FxMap;
 use crate::like::like;
@@ -152,7 +152,7 @@ fn name_key(name: &str) -> (usize, usize) {
 }
 
 /// The evaluator for one schema and population.
-pub struct Interp<'m, 'a, S> {
+pub struct Interp<'m, 'a, S: ?Sized> {
     pub(crate) m: &'m Model<'a, S>,
     pub(crate) ir: &'a SchemaIr,
     functions: FxMap<String, &'a ast::FunctionDecl>,
@@ -191,7 +191,7 @@ const MEMO_SLOTS: usize = 4096;
 /// Calls whose arguments or result hold more values are not remembered.
 const MEMO_MAX_VALUES: usize = 256;
 
-impl<'m, 'a, S> std::fmt::Debug for Interp<'m, 'a, S> {
+impl<'m, 'a, S: ?Sized> std::fmt::Debug for Interp<'m, 'a, S> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Interp")
             .field("schema", &self.ir.name)
@@ -199,7 +199,7 @@ impl<'m, 'a, S> std::fmt::Debug for Interp<'m, 'a, S> {
     }
 }
 
-impl<'m, 'a, S: ByteSource> Interp<'m, 'a, S> {
+impl<'m, 'a, S: Population + ?Sized> Interp<'m, 'a, S> {
     pub fn new(m: &'m Model<'a, S>) -> Self {
         let ir = m.ir;
         let up = |s: &str| s.to_ascii_uppercase();

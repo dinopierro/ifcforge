@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (C) 2026 Dino Pierro and ifcforge contributors
+#
+# Migration table IFC4-IFC4X3 (format: crates/ifcforge-model/src/migrate/table.rs).
+#
+# From IFC4 (ADD2 TC1) to IFC4.3 (ADD2). Sources: the IFC4.3 change log of
+# buildingSMART and `ifcforge schema diff IFC4_ADD2_TC1 IFC4X3_ADD2`.
+
+# The StandardCase and ElementedCase entities were removed: the same
+# elements, with the general entity.
+entity IfcBeamStandardCase IfcBeam
+entity IfcColumnStandardCase IfcColumn
+entity IfcDoorStandardCase IfcDoor
+entity IfcMemberStandardCase IfcMember
+entity IfcOpeningStandardCase IfcOpeningElement
+entity IfcPlateStandardCase IfcPlate
+entity IfcSlabElementedCase IfcSlab
+entity IfcSlabStandardCase IfcSlab
+entity IfcWallElementedCase IfcWall
+entity IfcWallStandardCase IfcWall
+entity IfcWindowStandardCase IfcWindow
+entity IfcBuildingElement IfcBuiltElement
+entity IfcBuildingElementType IfcBuiltElementType
+entity IfcBuildingSystem IfcBuiltSystem
+entity IfcElectricDistributionBoard IfcDistributionBoard
+entity IfcElectricDistributionBoardType IfcDistributionBoardType
+
+# Door and window styles became types.
+entity IfcDoorStyle IfcDoorType
+entity IfcWindowStyle IfcWindowType
+attribute IfcWindowStyle.OperationType PartitioningType
+default IfcDoorType.PredefinedType .NOTDEFINED.
+default IfcWindowType.PredefinedType .NOTDEFINED.
+
+# Renamed attributes.
+attribute IfcProperty.Description Specification
+attribute IfcComplexProperty.Description Specification
+attribute IfcClassification.Location Specification
+attribute IfcMaterialRelationship.Expression MaterialExpression
+attribute IfcCurveStyleFontAndScaling.CurveFont CurveStyleFont
+attribute IfcWorkTime.Start StartDate
+attribute IfcWorkTime.Finish FinishDate
+attribute IfcStructuralCurveConnection.Axis AxisDirection
+
+# IfcPresentationStyleAssignment was removed: its styles are given directly.
+inline IfcPresentationStyleAssignment Styles
+
+fallback IfcProxy IfcBuildingElementProxy
+name-into IfcObject ObjectType

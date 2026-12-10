@@ -1,6 +1,6 @@
 # ifcforge web application
 
-The web application reads and validates IFC files (STEP `.ifc`, `.ifcXML`, `.ifcZIP`) in the browser, with the same engine and the same reports as the [console application](console.md). The file never leaves the computer: a WebAssembly module reads it in the browser, a slice at a time, so files of several gigabytes can be checked without loading them whole.
+The web application reads, validates and converts IFC files (STEP `.ifc`, `.ifcXML`, `.ifcZIP`) in the browser, with the same engine and the same reports as the [console application](console.md). The file never leaves the computer: a WebAssembly module reads it in the browser, a slice at a time, so files of several gigabytes can be checked without loading them whole.
 
 ## Open it
 
@@ -33,6 +33,19 @@ Supported browsers: current Chrome, Edge, Firefox and Safari (WebAssembly, Web W
 
    The clocks tick in the page even while the engine is busy inside a step. With *reduce motion* set in the operating system, the bars and spinners pulse gently instead of moving.
 4. **Result**: the verdict, the full report in the page, and buttons to open it in a tab or download it as HTML and JSON (`<file name>.report.html`, `<file name>.report.json`), identical in content to the console's.
+
+## Convert a file
+
+The *Convert* tab (or the page address ending in `#convert`) converts the file instead of checking it:
+
+- *Output format*: IFC (STEP), ifcXML, ifcZIP holding STEP or ifcXML.
+- *Schema version*: keep the file's, or migrate it to IFC2x3, IFC4 or IFC4.3. Every instance is converted, and a report lists every change: what was renamed, what changed type, and what could not be carried over (see [the model runtime](model.md#migrating-between-schema-versions)).
+- *Validate the result*: the schema and its rules, on the converted model.
+- *Memory budget*: as for checking; data beyond it is spilled to the browser's private storage.
+
+The progress shows every step as for a check (loading the engine, downloading the schemas, reading, converting instances, opening the converted model, validating, writing, saving the result). The result is written to a file of the browser's private storage, never held whole in memory, and the page offers it for download (`<name>.<schema>.<format>`), with the migration report in the page and as HTML and JSON downloads.
+
+The conversion runs the module of the JavaScript binding (`ifcforge.mjs`, `ifcforge.wasm`) in a module worker (`convert.js`).
 
 The first time a schema is needed, the page downloads it from its pinned buildingSMART URL on GitHub and keeps it in the browser cache; the module checks its SHA-256 before using it. Nothing else is sent anywhere.
 

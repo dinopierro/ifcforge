@@ -1,0 +1,232 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (C) 2026 Dino Pierro and ifcforge contributors
+"""Tests of the Python binding on a sample file. Run from bindings/python:
+
+    IFCFORGE_LIBRARY=../../target/release/libifcforge.dylib python3 -m unittest -v
+
+The schemas (scripts/fetch-schemas.sh) and samples (scripts/fetch-samples.sh)
+are read from the repository.
+"""
+
+import os
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.normpath(os.path.join(HERE, "..", "..", ".."))
+sys.path.insert(0, os.path.join(HERE, ".."))
+
+if "IFCFORGE_LIBRARY" not in os.environ:
+    for name in ("libifcforge.dylib", "libifcforge.so", "ifcforge.dll"):
+        path = os.path.join(ROOT, "target", "release", name)
+        if os.path.exists(path):
+            os.environ["IFCFORGE_LIBRARY"] = path
+            break
+
+import ifcforge  # noqa: E402
+
+SCHEMAS = os.path.join(ROOT, "schemas")
+SAMPLE = os.path.join(
+    ROOT,
+    "samples",
+    "4.0.2.1__ISO_Spec_-_ReferenceView_V1.2__wall-with-opening-and-window.ifc",
+)
+
+
+class BindingTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.schemas = ifcforge.Schemas(SCHEMAS)
+
+    def open(self, **kw):
+        return ifcforge.Model.open(SAMPLE, self.schemas, **kw)
+
+    def test_library(self):
+        self.assertTrue(ifcforge.version())
+        ids = [e["id"] for e in ifcforge.registry()]
+        self.assertIn("IFC4X3_ADD2", ids)
+        self.assertTrue(ifcforge.detect_schema(SAMPLE).startswith("IFC4"))
+        head = b"ISO-10303-21;\nHEADER;FILE_SCHEMA(('IFC2X3'));ENDSEC;"
+        self.assertEqual(ifcforge.detect_schema(head), "IFC2X3_TC1")
+
+    def test_navigating(self):
+        stages = []
+        with self.open(progress=lambda s, d, t, x: stages.append(s)) as m:
+            self.assertIn("reading", stages)
+            self.assertEqual(m.schema, "IFC4")
+            self.assertGreater(len(m), 0)
+            self.assertEqual(len(m.ids()), len(m))
+            walls = m.instances_of("IfcWall")
+            self.assertTrue(walls)
+            wall = walls[0]
+            self.assertIn(wall, m)
+            self.assertNotIn(10**12, m)
+            self.assertTrue(m.entity_name(wall).startswith("IfcWall"))
+            self.assertTrue(m.is_kind_of(wall, "IfcProduct"))
+            self.assertFalse(m.is_kind_of(wall, "IfcSlab"))
+            names = {a["name"]: a for a in m.attributes("IfcWall")}
+            self.assertEqual(names["GlobalId"]["kind"], "explicit")
+            self.assertEqual(names["ContainedInStructure"]["kind"], "inverse")
+            inst = m.instance(wall)
+            self.assertEqual(list(inst["attributes"])[0], "GlobalId")
+            self.assertIsInstance(m.get(wall, "GlobalId"), str)
+            rels = m.get(wall, "ContainedInStructure")
+            self.assertEqual(len(rels), 1)
+            self.assertIn(rels[0]["ref"], m.used_in(wall))
+            with self.assertRaises(ifcforge.Error) as e:
+                m.instances_of("NoSuchEntity")
+            self.assertEqual(e.exception.kind, "schema")
+
+    def test_editing_and_writing(self):
+        with self.open() as m:
+            n = len(m)
+            wall = m.instances_of("IfcWall")[0]
+            m.set(wall, "Name", "Wall from Python é")
+            self.assertEqual(m.get(wall, "Name"), "Wall from Python é")
+            with self.assertRaises(ifcforge.Error) as e:
+                m.set(wall, "Name", 3)
+            self.assertEqual(e.exception.kind, "value")
+            m.set(wall, "Description", None)
+            self.assertIsNone(m.get(wall, "Description"))
+            point = m.create("IfcCartesianPoint", Coordinates=[1, 2, 3])
+            self.assertEqual(m.get(point, "Coordinates"), [1.0, 2.0, 3.0])
+            self.assertEqual(m.get(point, "Dim"), 3)
+            prop = m.create(
+                "IfcPropertySingleValue",
+                Name="Width",
+                NominalValue=ifcforge.typed("IfcLengthMeasure", 0.25),
+            )
+            self.assertEqual(
+                m.get(prop, "NominalValue"), {"type": "IFCLENGTHMEASURE", "value": 0.25}
+            )
+            m.delete(prop)
+            self.assertEqual(len(m), n + 1)
+            report = m.validate(rules=True)
+            self.assertIn("valid", report)
+            self.assertIsNotNone(report["rules"])
+            for fmt in (ifcforge.STEP, ifcforge.IFCXML, ifcforge.IFCZIP, ifcforge.IFCZIP_XML):
+                with ifcforge.Model.from_bytes(m.to_bytes(fmt), self.schemas, strict=True) as b:
+                    self.assertEqual(len(b), n + 1)
+            with tempfile.TemporaryDirectory() as d:
+                path = os.path.join(d, "edited.ifcZIP")
+                stages = []
+                m.save(path, progress=lambda s, d, t, x: stages.append((s, d, t)))
+                self.assertEqual(stages[-1], ("writing", n + 1, n + 1))
+                with ifcforge.Model.open(path, self.schemas) as b:
+                    self.assertEqual(b.get(wall, "Name"), "Wall from Python é")
+
+    def test_new_model(self):
+        with ifcforge.Model.new(self.schemas, "IFC4X3_ADD2") as m:
+            p = m.create("IfcCartesianPoint", Coordinates=[0.0, 0.0, 0.0])
+            a = m.create("IfcAxis2Placement3D", Location=ifcforge.ref(p))
+            self.assertEqual(m.get(a, "Dim"), 3)
+            text = m.to_bytes().decode()
+            self.assertIn("#2=IFCAXIS2PLACEMENT3D(#1,$,$);", text)
+            self.assertEqual(m.validate(rules=False)["instances"]["errors"], 0)
+
+    def test_sdai_operations(self):
+        with self.open() as m:
+            wall = m.instances_of("IfcWall")[0]
+            p = m.create("IfcCartesianPoint")
+            m.aggregate_add(p, "Coordinates", 1)
+            m.aggregate_add(p, "Coordinates", 3)
+            m.aggregate_insert(p, "Coordinates", 1, 2)
+            m.aggregate_set(p, "Coordinates", 2, 4)
+            m.aggregate_remove(p, "Coordinates", 0)
+            self.assertEqual(m.aggregate_len(p, "Coordinates"), 2)
+            self.assertEqual(m.aggregate_get(p, "Coordinates", 1), 4.0)
+            with self.assertRaises(ifcforge.Error):
+                m.aggregate_add(p, "Coordinates", "x")
+            n = len(m)
+            with self.assertRaises(RuntimeError):
+                with m.transaction():
+                    m.set(wall, "Name", "undone")
+                    m.delete(p)
+                    raise RuntimeError("roll back")
+            self.assertEqual(len(m), n)
+            self.assertIn(p, m)
+            self.assertNotEqual(m.get(wall, "Name"), "undone")
+            with m.transaction():
+                m.set(wall, "Name", "kept")
+            self.assertEqual(m.get(wall, "Name"), "kept")
+            m.read_only = True
+            self.assertTrue(m.read_only)
+            with self.assertRaises(ifcforge.Error):
+                m.set(wall, "Name", "no")
+            m.read_only = False
+            rel = m.instances_of("IfcRelContainedInSpatialStructure")[0]
+            before = m.aggregate_len(rel, "RelatedElements")
+            m.delete(wall)
+            self.assertEqual(m.aggregate_len(rel, "RelatedElements"), before - 1)
+            self.assertTrue(m.validate_instance(p)["valid"])
+            self.assertEqual(m.entity_info("IfcWall")["supertypes"], ["IfcBuildingElement"])
+            self.assertEqual(m.type_info("IfcWallTypeEnum")["kind"], "enumeration")
+            self.assertIn("IfcWall", m.schema_info()["entities"])
+
+    def test_streams_and_spill(self):
+        class Device:
+            def __init__(self):
+                self.data = bytearray()
+                self.writes = 0
+
+            def write(self, offset, data):
+                if len(self.data) < offset + len(data):
+                    self.data.extend(b"\0" * (offset + len(data) - len(self.data)))
+                self.data[offset : offset + len(data)] = data
+                self.writes += 1
+
+            def read(self, offset, size):
+                return bytes(self.data[offset : offset + size])
+
+        schemas = ifcforge.Schemas(SCHEMAS)
+        device = Device()
+        schemas.set_spill(device)
+        with open(SAMPLE, "rb") as f, ifcforge.Model.from_file(
+            f, schemas, strict=True, memory_budget=1
+        ) as m:
+            wall = m.instances_of("IfcWall")[0]
+            for i in range(2000):
+                m.set(wall, "Name", "edit %d" % i)
+            self.assertGreater(device.writes, 0)
+            self.assertEqual(m.get(wall, "Name"), "edit 1999")
+            self.assertTrue(m.validate()["valid"])
+            chunks = []
+            m.write_to(chunks.append, ifcforge.IFCZIP)
+            self.assertEqual(b"".join(chunks), m.to_bytes(ifcforge.IFCZIP))
+            with tempfile.TemporaryFile() as out:
+                m.write_to(out, ifcforge.IFCXML)
+                self.assertGreater(out.tell(), 0)
+
+            def broken(_chunk):
+                raise ValueError("disk full")
+
+            with self.assertRaises(ValueError):
+                m.write_to(broken)
+        schemas.set_spill(None)
+        schemas.close()
+
+    def test_migrating(self):
+        preview = ifcforge.migration_preview(self.schemas, "IFC4", "IFC2X3")
+        self.assertTrue(any(c["kind"] == "entity_dropped" and c["loss"] for c in preview))
+        stages = []
+        with self.open() as m:
+            old, report = m.migrate(
+                "IFC2X3", validate=True, progress=lambda s, d, t, x: stages.append(s)
+            )
+            with old:
+                self.assertEqual(old.schema, "IFC2X3")
+                self.assertEqual(m.schema, "IFC4")
+                self.assertIn("converting instances", stages)
+                self.assertEqual(report["target_schema"], "IFC2X3")
+                self.assertTrue(report["validation"]["valid"])
+                self.assertIn("<html", report["html"])
+                back, report = old.migrate("IFC4X3", tables=True)
+                with back:
+                    self.assertEqual(back.schema, "IFC4X3_ADD2")
+            with self.assertRaises(ifcforge.Error):
+                m.migrate("IFC9")
+
+
+if __name__ == "__main__":
+    unittest.main()

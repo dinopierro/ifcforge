@@ -149,8 +149,10 @@ pub fn identify<S: ByteSource + ?Sized>(src: &S) -> io::Result<Identified> {
     })
 }
 
-/// The data to read.
-pub(crate) enum Payload<S> {
+/// The data to read: the file itself, a stored ZIP entry read in place,
+/// or decompressed or transcoded data in a store.
+#[derive(Debug)]
+pub enum Payload<S> {
     Plain(S),
     Stored(SubSource<S>),
     Store(StoreSource),

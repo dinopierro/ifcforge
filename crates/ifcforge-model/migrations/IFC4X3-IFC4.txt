@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (C) 2026 Dino Pierro and ifcforge contributors
+#
+# Migration table IFC4X3-IFC4 (format: crates/ifcforge-model/src/migrate/table.rs).
+#
+# From IFC4.3 (ADD2) to IFC4 (ADD2 TC1): the inverse of IFC4-IFC4X3, and
+# fallbacks for the infrastructure entities that IFC4 does not have.
+
+entity IfcBuiltElement IfcBuildingElementProxy
+entity IfcBuiltElementType IfcBuildingElementProxyType
+entity IfcBuiltSystem IfcBuildingSystem
+entity IfcDistributionBoard IfcElectricDistributionBoard
+entity IfcDistributionBoardType IfcElectricDistributionBoardType
+
+attribute IfcProperty.Specification Description
+attribute IfcComplexProperty.Specification Description
+attribute IfcClassification.Specification Location
+attribute IfcMaterialRelationship.MaterialExpression Expression
+attribute IfcCurveStyleFontAndScaling.CurveStyleFont CurveFont
+attribute IfcWorkTime.StartDate Start
+attribute IfcWorkTime.FinishDate Finish
+attribute IfcStructuralCurveConnection.AxisDirection Axis
+
+# Facilities (bridges, roads, railways, marine facilities) and their parts.
+fallback IfcFacility IfcBuilding
+fallback IfcFacilityPart IfcBuildingStorey
+# Elements and types of infrastructure.
+fallback IfcElement IfcBuildingElementProxy
+fallback IfcElementType IfcBuildingElementProxyType
+name-into IfcObject ObjectType
+name-into IfcElementType ElementType
+default IfcBuildingElementProxyType.PredefinedType .NOTDEFINED.

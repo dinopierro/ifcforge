@@ -22,8 +22,8 @@ use std::io;
 use ifcforge_express::ast::AggregationKind;
 use ifcforge_schema::{Bound, EntityId, SchemaIr, Slot, TypeRef, Underlying};
 
-use crate::reader::{COMPLEX, Diagnostic, Diagnostics, Severity, StepFile};
-use crate::source::ByteSource;
+use crate::population::Population;
+use crate::reader::{COMPLEX, Diagnostic, Diagnostics, Severity};
 use crate::value::{InstanceBody, MAX_DEPTH, Record, Value};
 
 /// Result of [`validate`].
@@ -36,20 +36,21 @@ pub struct Validation {
     pub unknown_types: Vec<(String, u64)>,
 }
 
-/// Checks every instance of `file` against `schema`.
-pub fn validate<S: ByteSource>(file: &StepFile<S>, schema: &SchemaIr) -> io::Result<Validation> {
+/// Checks every instance of `file` (a Part 21 file, or any other
+/// [`Population`]) against `schema`.
+pub fn validate<P: Population + ?Sized>(file: &P, schema: &SchemaIr) -> io::Result<Validation> {
     validate_with(file, schema, None)
 }
 
 /// [`validate`], calling `progress` now and then with the instances
 /// checked so far.
-pub fn validate_with<S: ByteSource>(
-    file: &StepFile<S>,
+pub fn validate_with<P: Population + ?Sized>(
+    file: &P,
     schema: &SchemaIr,
     progress: Option<&crate::source::Progress>,
 ) -> io::Result<Validation> {
     let mut v = Validator::new(file, schema);
-    file.for_each(|pos, decoded| {
+    file.for_each_instance(&mut |pos, decoded| {
         v.checked += 1;
         if v.checked & 0xffff == 0 {
             if let Some(p) = progress {
@@ -82,8 +83,54 @@ pub fn validate_with<S: ByteSource>(
     })
 }
 
-struct Validator<'a, S> {
-    file: &'a StepFile<S>,
+/// Checks instance `#id` alone against `schema`, as [`validate`] checks
+/// each instance (`None` when there is no such instance).
+pub fn validate_instance<P: Population + ?Sized>(
+    file: &P,
+    schema: &SchemaIr,
+    id: u64,
+) -> Option<Validation> {
+    let pos = file.position(id)?;
+    let mut v = Validator::new(file, schema);
+    v.checked = 1;
+    let offset = file.span(pos).0;
+    match file.decode_at(pos) {
+        Err(e) => v.report(Severity::Error, offset + e.offset as u64, id, e.message),
+        Ok(inst) => {
+            for w in inst.warnings {
+                v.report(Severity::Warning, offset + w.offset as u64, id, w.message);
+            }
+            v.instance(pos, offset, id, &inst.body);
+        }
+    }
+    let unknown = v
+        .unknown
+        .iter()
+        .map(|(&t, &n)| (file.type_names()[t as usize].clone(), n))
+        .collect();
+    Some(Validation {
+        diagnostics: v.diags,
+        checked: 1,
+        unknown_types: unknown,
+    })
+}
+
+/// Checks one value against a type of the schema, as validation checks
+/// attribute values: kinds, enumeration items, SELECT members, aggregate
+/// sizes, widths, and references to existing instances of `population` of
+/// a compatible type. `$` and `*` are not values: the caller decides
+/// where they are allowed.
+pub fn check_value<P: Population + ?Sized>(
+    population: &P,
+    schema: &SchemaIr,
+    value: &Value,
+    ty: &TypeRef,
+) -> Result<(), String> {
+    Validator::new(population, schema).value(value, ty, 0)
+}
+
+struct Validator<'a, P: ?Sized> {
+    file: &'a P,
     ir: &'a SchemaIr,
     /// Entity of each type name of the file.
     entity_of: Vec<Option<EntityId>>,
@@ -121,8 +168,8 @@ fn fixed(b: &Bound) -> Option<i64> {
     }
 }
 
-impl<'a, S: ByteSource> Validator<'a, S> {
-    fn new(file: &'a StepFile<S>, ir: &'a SchemaIr) -> Self {
+impl<'a, P: Population + ?Sized> Validator<'a, P> {
+    fn new(file: &'a P, ir: &'a SchemaIr) -> Self {
         let entity_of = file
             .type_names()
             .iter()
@@ -291,7 +338,7 @@ impl<'a, S: ByteSource> Validator<'a, S> {
         let Some(pos) = self.file.position(target) else {
             let external = self
                 .file
-                .references
+                .references()
                 .iter()
                 .any(|r| r.name == Value::Ref(target));
             return if external {
@@ -332,7 +379,7 @@ impl<'a, S: ByteSource> Validator<'a, S> {
         // REFERENCE section, or a constant of the schema.
         match v {
             Value::ValueRef(n) => {
-                let declared = self.file.references.iter().any(|r| r.name == *v);
+                let declared = self.file.references().iter().any(|r| r.name == *v);
                 return if declared {
                     Ok(())
                 } else {

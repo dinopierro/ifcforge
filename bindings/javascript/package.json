@@ -1,0 +1,14 @@
+{
+  "name": "ifcforge",
+  "version": "0.1.1",
+  "description": "Open, navigate, edit, validate and write IFC models (STEP, ifcXML, ifcZIP) in JavaScript, with the ifcforge WebAssembly module",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "main": "ifcforge.mjs",
+  "exports": "./ifcforge.mjs",
+  "files": ["ifcforge.mjs", "ifcforge.d.ts", "ifcforge.wasm", "README.md"],
+  "types": "ifcforge.d.ts",
+  "engines": { "node": ">=18" },
+  "repository": { "type": "git", "url": "https://github.com/dinopierro/ifcforge" },
+  "scripts": { "test": "node --test test/*.test.mjs" }
+}

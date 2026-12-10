@@ -300,6 +300,12 @@ impl Decoder {
             self.push(b, write)?;
             left -= 1;
         }
+        // The rest is copied from the input: the bit buffer is empty, but
+        // may hold bits of a byte loaded ahead and not taken (see
+        // `top_up`), which the next refill would merge with other bytes.
+        if left > 0 {
+            self.bits = 0;
+        }
         while left > 0 {
             if self.start == self.end {
                 if self.eof {

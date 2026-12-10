@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (C) 2026 Dino Pierro and ifcforge contributors
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ifcforge"
+version = "0.1.1"
+description = "Open, navigate, edit, validate and write IFC models (STEP, ifcXML, ifcZIP) with the ifcforge library"
+readme = "README.md"
+license = { text = "AGPL-3.0-only" }
+requires-python = ">=3.8"
+classifiers = ["License :: OSI Approved :: GNU Affero General Public License v3"]
+
+[project.urls]
+Repository = "https://github.com/dinopierro/ifcforge"
+
+[tool.setuptools]
+packages = ["ifcforge"]
+
+[tool.setuptools.package-data]
+ifcforge = ["*.dylib", "*.so", "*.dll"]

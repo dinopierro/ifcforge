@@ -99,6 +99,16 @@ impl<T: ByteSource + ?Sized> ByteSource for &T {
     }
 }
 
+impl<T: ByteSource + ?Sized> ByteSource for Box<T> {
+    fn len(&self) -> u64 {
+        (**self).len()
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
+        (**self).read_at(offset, buf)
+    }
+}
+
 /// A file read with positioned reads (no shared cursor).
 #[derive(Debug)]
 pub struct FileSource {

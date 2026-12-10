@@ -142,7 +142,7 @@ jobs:
           cp crates/ifcforge-ffi/include/ifcforge.h "dist/$dir/include/"
           cp -R bindings/python bindings/dotnet "dist/$dir/bindings/"
           cp "dist/$dir"/lib/*ifcforge.{dylib,so,dll} "dist/$dir/bindings/python/ifcforge/" 2>/dev/null || true
-          cp LICENSE README.md docs/c-api.md docs/bindings.md docs/model.md "dist/$dir/"
+          cp LICENSE README.md docs/c-api.md docs/bindings.md docs/python.md docs/dotnet.md docs/model.md docs/coverage.md "dist/$dir/"
           cd dist
           if [[ "${{ matrix.name }}" == windows-* ]]; then
             7z a -tzip "$dir.zip" "$dir" >/dev/null
@@ -170,7 +170,8 @@ jobs:
           dir="dist/ifcforge-javascript-$version"
           mkdir -p "$dir"
           cp bindings/javascript/{ifcforge.mjs,ifcforge.d.ts,package.json} LICENSE "$dir/"
-          cp bindings/javascript/README.md "$dir/"
+          cp bindings/javascript/README.md docs/javascript.md "$dir/"
+          cp -R bindings/javascript/examples "$dir/"
           cp target/wasm32-unknown-unknown/release/ifcforge.wasm "$dir/"
           cd dist && zip -qr "ifcforge-javascript-$version.zip" "ifcforge-javascript-$version"
       - uses: actions/upload-artifact@v4

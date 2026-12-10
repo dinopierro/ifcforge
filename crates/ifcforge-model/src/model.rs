@@ -926,7 +926,29 @@ impl Model {
                 .get(index)
                 .cloned()
                 .unwrap_or(Value::Null)),
-            _ => self.query().get(id, name),
+            _ => {
+                // A derived or inverse attribute: a name that none of the
+                // entities of the instance has is an error, not `$`.
+                let attr = name.rsplit_once('.').map_or(name, |(_, a)| a);
+                let mut known = false;
+                for r in inst.body.records() {
+                    if self
+                        .attributes(&r.name)?
+                        .iter()
+                        .any(|a| a.name.eq_ignore_ascii_case(attr))
+                    {
+                        known = true;
+                        break;
+                    }
+                }
+                if !known {
+                    return Err(ModelError::Value(format!(
+                        "{name} is not an attribute of {}",
+                        self.entity_name(id)?
+                    )));
+                }
+                self.query().get(id, name)
+            }
         }
     }
 

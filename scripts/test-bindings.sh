@@ -5,6 +5,8 @@
 # Builds the C library (and the WebAssembly module), places them in the
 # bindings and runs the tests of each binding:
 #   scripts/test-bindings.sh [python] [dotnet] [javascript]   (default: all)
+# Then runs the example tours (bindings/*/examples), which are the examples
+# of docs/python.md, docs/dotnet.md and docs/javascript.md.
 # Needs schemas/ (scripts/fetch-schemas.sh) and samples/
 # (scripts/fetch-samples.sh); Python 3.8+, the .NET 10 SDK, Node 18+.
 set -eu
@@ -34,16 +36,25 @@ for b in $which; do
       py=python3
       command -v "$py" >/dev/null 2>&1 || py=python
       (cd bindings/python && "$py" -m unittest discover -s tests -v)
+      tour=$(mktemp -d)
+      PYTHONPATH=bindings/python "$py" bindings/python/examples/tour.py "$root" "$tour" | tail -1
+      rm -rf "$tour"
       ;;
     dotnet)
       echo "== .NET binding"
       dotnet run --project bindings/dotnet/Ifcforge.Tests -c Release -- "$root"
+      tour=$(mktemp -d)
+      dotnet run --project bindings/dotnet/Ifcforge.Examples -c Release -- "$root" "$tour" | tail -1
+      rm -rf "$tour"
       ;;
     javascript)
       echo "== JavaScript binding"
       cargo build --release --target wasm32-unknown-unknown -p ifcforge-ffi
       cp target/wasm32-unknown-unknown/release/ifcforge.wasm bindings/javascript/
       (cd bindings/javascript && node --test test/*.test.mjs)
+      tour=$(mktemp -d)
+      node bindings/javascript/examples/tour.mjs "$root" "$tour" | tail -1
+      rm -rf "$tour"
       ;;
     *)
       echo "unknown binding: $b" >&2

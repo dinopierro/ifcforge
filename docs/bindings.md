@@ -8,6 +8,8 @@ The bindings wrap the C API ([c-api.md](c-api.md)) without dependencies. They sh
 | Requires | Python 3.8+ (ctypes) | .NET 10 | Node 18+ or a browser |
 | Library | `libifcforge` (shared) | `libifcforge` (shared) | `ifcforge.wasm` |
 
+**Complete guides**, with an example for every operation (opening, reading, querying, editing, creating, validating, writing, migrating, large files): [Python](python.md), [.NET](dotnet.md), [JavaScript](javascript.md). Their examples are the tours in `bindings/*/examples`, run by `scripts/test-bindings.sh`.
+
 The shared library is found through the `IFCFORGE_LIBRARY` environment variable (a path), then next to the package (Python) or in the usual library paths. `scripts/test-bindings.sh` builds the library and runs the tests of every binding.
 
 ## Python

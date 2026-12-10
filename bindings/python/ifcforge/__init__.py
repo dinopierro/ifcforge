@@ -276,6 +276,7 @@ class Schemas:
     (scripts/fetch-schemas.sh) or texts given with :meth:`add_text`."""
 
     def __init__(self, directory=None):
+        self._h = None
         d = _b(os.fspath(directory)) if directory is not None else None
         self._h = _lib.ifc_schemas_new(d)
         if not self._h:
@@ -352,6 +353,7 @@ class Model:
     and must be used by one thread at a time, like its schemas."""
 
     def __init__(self, handle, schemas):
+        self._h = None  # set first: close() runs even if this raises
         if not handle:
             _raise()
         self._h = handle

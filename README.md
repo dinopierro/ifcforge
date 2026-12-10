@@ -28,7 +28,7 @@ with ifcforge.Model.open("house.ifc", schemas) as model:
     model.save("house.ifcZIP")
 ```
 
-See [docs/model.md](docs/model.md) (the runtime and its measurements), [docs/c-api.md](docs/c-api.md) and [docs/bindings.md](docs/bindings.md). [docs/coverage.md](docs/coverage.md) states what is read, written, validated and migrated for IFC2x3, IFC4 and IFC4.3, and how it is verified.
+See [docs/model.md](docs/model.md) (the runtime and its measurements), [docs/c-api.md](docs/c-api.md) and [docs/bindings.md](docs/bindings.md), with complete guides for [Python](docs/python.md), [.NET](docs/dotnet.md) and [JavaScript](docs/javascript.md). [docs/coverage.md](docs/coverage.md) states what is read, written, validated and migrated for IFC2x3, IFC4 and IFC4.3, and how it is verified.
 
 ## Goals
 

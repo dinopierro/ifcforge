@@ -1,0 +1,39 @@
+# Sample IFC files used by the tests: buildingSMART Certification-datasets,
+# pinned at commit 5030f652e85d3e679b392fcb38bfa3328d6d9f79. Not redistributed:
+# scripts/fetch-samples.sh downloads them into ./samples and checks sha256.
+# local name<TAB>sha256<TAB>path in the repository
+2.3.0.1__Simple-Scene__Building-Architecture.ifc	c4db65ba847f6b369a95d6c54fa11f4750cbe6d59f021934e8923d8d578e5885	IFC 2.3.0.1 (IFC 2x3 TC1)/Simple-Scene/Building-Architecture.ifc
+2.3.0.1__Simple-Scene__Building-Hvac.ifc	f39478ce12ae2029eed8b565551412a3a4b518d10a8b501bc5e9c2a8a6d78bdb	IFC 2.3.0.1 (IFC 2x3 TC1)/Simple-Scene/Building-Hvac.ifc
+2.3.0.1__Simple-Scene__Building-Landscaping.ifc	5ca6782566f4a263fa742154f05ab6a30608835734fd8cbae38472f91ae8dbaf	IFC 2.3.0.1 (IFC 2x3 TC1)/Simple-Scene/Building-Landscaping.ifc
+2.3.0.1__Simple-Scene__Building-Structural.ifc	25c09f1ea35dbf51e88b8829c423b9ce13a8264e69c620e932859772937aa25b	IFC 2.3.0.1 (IFC 2x3 TC1)/Simple-Scene/Building-Structural.ifc
+2.3.0.1__Simple-Scene__Infra-Bridge.ifc	50e4aa79c42281b6410ea47da16750c78d24acb3913a90780d582ec3b01e50bd	IFC 2.3.0.1 (IFC 2x3 TC1)/Simple-Scene/Infra-Bridge.ifc
+2.3.0.1__Simple-Scene__Infra-Electrical.ifc	60b55dfa3513076df211e3232b4dee29fd1f361abc7908f7c87f47d3b5412e98	IFC 2.3.0.1 (IFC 2x3 TC1)/Simple-Scene/Infra-Electrical.ifc
+2.3.0.1__Simple-Scene__Infra-Landscaping.ifc	4d868f360b99dfdeef3b79057bd5d3cd41071d959d46196b36297f80750396bc	IFC 2.3.0.1 (IFC 2x3 TC1)/Simple-Scene/Infra-Landscaping.ifc
+2.3.0.1__Simple-Scene__Infra-Plumbing.ifc	1724daf0cf0ca43797f44e2cdcd18d273c432afc6b411012cc9c1d382408d149	IFC 2.3.0.1 (IFC 2x3 TC1)/Simple-Scene/Infra-Plumbing.ifc
+2.3.0.1__Simple-Scene__Infra-Rail.ifc	8dc7c13ba9f5758a764c2322e4e585f29651b10eec69dd0be6701f191ebcf223	IFC 2.3.0.1 (IFC 2x3 TC1)/Simple-Scene/Infra-Rail.ifc
+2.3.0.1__Simple-Scene__Infra-Road.ifc	45efd6b6d2a26daf17a3f83a331c780234faf0b73069f0410155ffa7ead222f4	IFC 2.3.0.1 (IFC 2x3 TC1)/Simple-Scene/Infra-Road.ifc
+4.0.2.1__ISO_Spec_-_ReferenceView_V1.2__basin-tessellation.ifc	7278769ec5ef35d388819d2f197519061c7f0f68dd43a733f333ddeb74578121	IFC 4.0.2.1 (IFC 4 ADD2 TC1)/ISO Spec - ReferenceView_V1.2/basin-tessellation.ifc
+4.0.2.1__ISO_Spec_-_ReferenceView_V1.2__column-straight-rectangle-tessellation.ifc	58bb9b2cae96edf2c368de95f526650f3f282e4e7fc37c0065c501bdbeed00a1	IFC 4.0.2.1 (IFC 4 ADD2 TC1)/ISO Spec - ReferenceView_V1.2/column-straight-rectangle-tessellation.ifc
+4.0.2.1__ISO_Spec_-_ReferenceView_V1.2__tessellated-item.ifc	758974f7d558f11b8d8121816954179def32594ed7eafcd1faae70ee0a8e5946	IFC 4.0.2.1 (IFC 4 ADD2 TC1)/ISO Spec - ReferenceView_V1.2/tessellated-item.ifc
+4.0.2.1__ISO_Spec_-_ReferenceView_V1.2__tessellation-with-individual-colors.ifc	3ab1290207d8538da9d8ebc14826b769eeb79fce7d75aaa85c35ed7a5a8dbd92	IFC 4.0.2.1 (IFC 4 ADD2 TC1)/ISO Spec - ReferenceView_V1.2/tessellation-with-individual-colors.ifc
+4.0.2.1__ISO_Spec_-_ReferenceView_V1.2__wall-with-opening-and-window.ifc	73b0e45d931d5dc13bfee5fdc7bd80f796526445458b2de74c4168d209097832	IFC 4.0.2.1 (IFC 4 ADD2 TC1)/ISO Spec - ReferenceView_V1.2/wall-with-opening-and-window.ifc
+4.0.2.1__Simple-Scene__Building-Architecture.ifc	8790a1e193e82b8e7e7f337ec2633cd40f2120590317a1443503a25b079e2e80	IFC 4.0.2.1 (IFC 4 ADD2 TC1)/Simple-Scene/Building-Architecture.ifc
+4.0.2.1__Simple-Scene__Building-Hvac.ifc	2c17ecad2b0fbd3335420ee42ba48963b5a395294e86bcdcfc786ee559f9a344	IFC 4.0.2.1 (IFC 4 ADD2 TC1)/Simple-Scene/Building-Hvac.ifc
+4.0.2.1__Simple-Scene__Building-Landscaping.ifc	937dc9c0e013b0dbbf56dc0fa0dc435efe16a2234cd364af820d2cf1deaa3d7f	IFC 4.0.2.1 (IFC 4 ADD2 TC1)/Simple-Scene/Building-Landscaping.ifc
+4.0.2.1__Simple-Scene__Building-Structural.ifc	903b5a005901397aa2b235daf6a60f46c099eae286cb01c815abf0a341707432	IFC 4.0.2.1 (IFC 4 ADD2 TC1)/Simple-Scene/Building-Structural.ifc
+4.0.2.1__Simple-Scene__Infra-Bridge.ifc	6012bb5e0c33d9923d08fd04e561f0c2d897674a8f3066808494addcadae1276	IFC 4.0.2.1 (IFC 4 ADD2 TC1)/Simple-Scene/Infra-Bridge.ifc
+4.0.2.1__Simple-Scene__Infra-Electrical.ifc	18ec714203238bc33ef767306cfcaa8209fcda186a8fe8ad2db7f204bc6b5a49	IFC 4.0.2.1 (IFC 4 ADD2 TC1)/Simple-Scene/Infra-Electrical.ifc
+4.0.2.1__Simple-Scene__Infra-Landscaping.ifc	aefdccddd57d9c73d7395b0caaface371e548b4dad08cca4f415b3e1c291396b	IFC 4.0.2.1 (IFC 4 ADD2 TC1)/Simple-Scene/Infra-Landscaping.ifc
+4.0.2.1__Simple-Scene__Infra-Plumbing.ifc	f44c401de3bbc1b08d7717807b5add12a1c319f98b42a6c633a69fbcf61d83d1	IFC 4.0.2.1 (IFC 4 ADD2 TC1)/Simple-Scene/Infra-Plumbing.ifc
+4.0.2.1__Simple-Scene__Infra-Rail.ifc	d284d418d19489a4cfecb4134ee1145d1bc3f3ee9148da3919a4e741e3e63ef0	IFC 4.0.2.1 (IFC 4 ADD2 TC1)/Simple-Scene/Infra-Rail.ifc
+4.0.2.1__Simple-Scene__Infra-Road.ifc	ebc5c85f6da454de08dc63675af242b6572682692682dff1a064a71b6bcd73e8	IFC 4.0.2.1 (IFC 4 ADD2 TC1)/Simple-Scene/Infra-Road.ifc
+4.3.2.0__Simple-Scene__Building-Architecture.ifc	96e7103812b15b65eb1fd7802d36b9962833485dce5ead4f440bbf529530881d	IFC 4.3.2.0 (IFC 4.3 ADD2)/Simple-Scene/Building-Architecture.ifc
+4.3.2.0__Simple-Scene__Building-Hvac.ifc	22891586f153793d098811caec8a510cd404f6c2f1979fb329eeeebc3f475642	IFC 4.3.2.0 (IFC 4.3 ADD2)/Simple-Scene/Building-Hvac.ifc
+4.3.2.0__Simple-Scene__Building-Landscaping.ifc	93253acebf6c2d9bfeb1300c3c8d2fdf663ea24746e5cddb8392aaf50f9a0ca8	IFC 4.3.2.0 (IFC 4.3 ADD2)/Simple-Scene/Building-Landscaping.ifc
+4.3.2.0__Simple-Scene__Building-Structural.ifc	db64895488aad4eab082c8292f5632145b0fc864c0642d4fe667404882bacf27	IFC 4.3.2.0 (IFC 4.3 ADD2)/Simple-Scene/Building-Structural.ifc
+4.3.2.0__Simple-Scene__Infra-Bridge.ifc	97e84cb93e07bfbedbc1bdc57aef161f4998e09accd77175dd0561af2ab4ffab	IFC 4.3.2.0 (IFC 4.3 ADD2)/Simple-Scene/Infra-Bridge.ifc
+4.3.2.0__Simple-Scene__Infra-Electrical.ifc	39eebb4612c303e5db5adbab54cdf31ab5f04e02b1887ee49953257fa903a544	IFC 4.3.2.0 (IFC 4.3 ADD2)/Simple-Scene/Infra-Electrical.ifc
+4.3.2.0__Simple-Scene__Infra-Landscaping.ifc	378f25564c4fc969225370e322e8ec0d16ce52239e68dd5572e4681879e33fca	IFC 4.3.2.0 (IFC 4.3 ADD2)/Simple-Scene/Infra-Landscaping.ifc
+4.3.2.0__Simple-Scene__Infra-Plumbing.ifc	a6ac7a0f4c80c91f04a1a66b73899be064f9c3992b2e886c92f0e3145c0ca50f	IFC 4.3.2.0 (IFC 4.3 ADD2)/Simple-Scene/Infra-Plumbing.ifc
+4.3.2.0__Simple-Scene__Infra-Rail.ifc	c9073051e17796b8b59f96cf268207f4011c08eedeaa791774480c33e9defbb3	IFC 4.3.2.0 (IFC 4.3 ADD2)/Simple-Scene/Infra-Rail.ifc
+4.3.2.0__Simple-Scene__Infra-Road.ifc	a3cb29433d7176bd31ff7535a596b5d7cd4eb7f2fb0eb6eee451612063c1f167	IFC 4.3.2.0 (IFC 4.3 ADD2)/Simple-Scene/Infra-Road.ifc

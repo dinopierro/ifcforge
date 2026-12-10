@@ -18,16 +18,19 @@ openBIM SDK built from scratch in Rust on the buildingSMART standards (IFC, IDS,
 - `crates/ifcforge-express` — EXPRESS lexer/parser → AST (`ast.rs` mirrors ISO 10303-11 Annex A).
 - `crates/ifcforge-schema` — AST → Schema IR (`ir.rs`: format and validated loading, `compile.rs`: declarations, layouts and checks, `check.rs`: name resolution inside expressions, `interface.rs`: USE/REFERENCE FROM long form, `registry.rs`: known schema versions and `FILE_SCHEMA` resolution).
 - `crates/ifcforge-schema/schemas.tsv` — registry of every IFC schema version (ids, `FILE_SCHEMA` names, status, lenient flag, pinned URL, sha256); single source of truth for the fetch script and the registry module.
+- `crates/ifcforge-step` — Part 21 reader (`scan.rs`: streaming statement splitter, `reader.rs`: open, header/sections, paged index, lazy decoding, `lexer.rs`/`value.rs`: tokens and values, `strings.rs`/`codepages.rs`: string directives, `validate.rs`: instances against the Schema IR).
 - `tools/ifcforge-cli` — `ifcforge` binary.
 - `schemas/` — `<id>.exp` files, fetched by `scripts/fetch-schemas.sh` (copyrighted, never commit them or the generated IR).
+- `samples/` — sample IFC files listed in `crates/ifcforge-step/samples.tsv`, fetched by `scripts/fetch-samples.sh` (never commit them).
 
 ## Commands
 
 ```bash
 ./scripts/fetch-schemas.sh            # once
+./scripts/fetch-samples.sh            # once: sample IFC files for the step tests
 cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
-IFCFORGE_REQUIRE_SCHEMAS=1 cargo test --workspace
+IFCFORGE_REQUIRE_SCHEMAS=1 IFCFORGE_REQUIRE_SAMPLES=1 cargo test --workspace
 cargo run --release -p ifcforge-cli -- schema info IFC4X3_ADD2
 cargo run --release -p ifcforge-cli -- schema compile-all   # every downloaded version
 ```

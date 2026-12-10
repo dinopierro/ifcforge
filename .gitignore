@@ -6,6 +6,8 @@
 /schemas/*.exp
 # Schema IR generated from them
 /schemas/ir/
+# Sample IFC files: downloaded by scripts/fetch-samples.sh, not redistributed
+/samples/
 
 # IDEs
 .idea/

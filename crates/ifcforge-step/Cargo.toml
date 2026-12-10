@@ -1,0 +1,16 @@
+[package]
+name = "ifcforge-step"
+description = "Streaming reader for ISO 10303-21 (STEP Part 21) exchange files"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+ifcforge-express.workspace = true
+ifcforge-schema.workspace = true
+
+[lints]
+workspace = true

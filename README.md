@@ -32,7 +32,7 @@ ifcforge aims to cover the openBIM standards published by [buildingSMART Interna
 | [`crates/ifcforge-express`](crates/ifcforge-express) | Lexer and parser for the complete EXPRESS language (ISO 10303-11) | ✅ |
 | [`crates/ifcforge-schema`](crates/ifcforge-schema) | Compiles EXPRESS into the **Schema IR**, the language-neutral, resolved description of a schema | ✅ |
 | [`tools/ifcforge-cli`](tools/ifcforge-cli) | `ifcforge` command-line tool | ✅ |
-| `crates/ifcforge-step` | STEP Part 21 reader and writer | Next |
+| [`crates/ifcforge-step`](crates/ifcforge-step) | Streaming STEP Part 21 reader (editions 1–3) with schema validation; writer next | 🚧 |
 | `crates/ifcforge-model` | Schema-driven runtime with an SDAI-style API | Next |
 | `crates/ifcforge-geometry`, `viewer/` | Geometry engine and viewer | Planned |
 
@@ -44,6 +44,9 @@ Requires a recent stable [Rust](https://rustup.rs) toolchain.
 # The buildingSMART schemas are not redistributed: download them once
 # (all 34 known versions; see schemas/README.md).
 ./scripts/fetch-schemas.sh
+# Optional: the buildingSMART certification datasets used by the Part 21
+# tests (35 files, IFC2x3 to IFC4.3), also not redistributed.
+./scripts/fetch-samples.sh
 
 # Build and test
 cargo test --workspace
@@ -55,6 +58,11 @@ cargo run --release -p ifcforge-cli -- schema info IFC4X3_ADD2
 # Every known IFC version, from IFC 1.5.1 to the IFC 4.4 previews
 cargo run --release -p ifcforge-cli -- schema list
 cargo run --release -p ifcforge-cli -- schema compile-all
+
+# Read a Part 21 file: header, statistics, validation, one instance
+cargo run --release -p ifcforge-cli -- step info model.ifc
+cargo run --release -p ifcforge-cli -- step check model.ifc
+cargo run --release -p ifcforge-cli -- step get model.ifc '#42'
 ```
 
 ### The Schema IR
@@ -68,6 +76,14 @@ The Schema IR (JSON, versioned) is the contract shared by every ifcforge runtime
 - schemas that `USE FROM` / `REFERENCE FROM` other schemas compiled as their long form.
 
 The compiler checks the schema as ISO 10303-11 requires: name resolution in declarations and in every expression (one declaration per scope, arity of calls, attribute references), unique attribute, enumeration and select item names, type specialization of redeclared attributes, inverse attributes, `UNIQUE`, supertype expressions, `SUBTYPE_CONSTRAINT` and `TOTAL_OVER`, aggregate bounds, constant evaluation (no cycles, no division by zero), generalized types only for parameters, and statement rules (`RETURN`, `ESCAPE`, `SKIP`, assignment targets). Expressions are type checked (operands, conditions, assignments and returned values); the check is conservative and leaves to evaluation whatever depends on run-time values. `SchemaIr::check_combination` tells whether a set of entity types forms a valid instance (Annex B: `ABSTRACT`, `ONEOF`, `AND`, `ANDOR`, `SUBTYPE_CONSTRAINT`, `TOTAL_OVER`), without expanding the exponential set of complex entity types. Part 21 layouts of every registered schema are cross-checked against an independent implementation and pinned by fingerprints in the tests. A Schema IR loaded from JSON is validated before use.
+
+### Reading Part 21 files
+
+`StepFile::open` reads a file once, in fixed-size chunks, from any `ByteSource` (a buffer, a file, or a browser blob). It parses the header and the edition 3 ANCHOR, REFERENCE and SIGNATURE sections and builds an index of 16 bytes per entity instance, stored in fixed pages so that it never over-allocates; instances are decoded only on request, by id or in file order. Strings are decoded with every control directive of ISO 10303-21 (`\S\`, `\PA\`–`\PI\` with ISO 8859-1 to 8859-9, `\X\`, `\X2\`, `\X4\`). Malformed input never panics: tolerant mode reports problems and reads what it can, strict mode rejects the file at the first error.
+
+`validate` checks every instance against the compiled schema: known and instantiable types, complex instances (Annex B combinations, alphabetical order), attribute counts, `$` and `*`, value kinds, enumeration items, SELECT members and typed values, aggregate sizes, string and binary widths, and references to existing instances of a compatible type. WHERE rules, UNIQUE rules, inverse cardinalities and global rules need the EXPRESS evaluator and come next.
+
+All 35 buildingSMART certification datasets (IFC2x3 TC1, IFC4 ADD2 TC1, IFC4.3 ADD2) read and validate in strict mode without any diagnostic. Measured on a synthetic IFC4 file of 1 GB (18 million instances) on an Apple silicon laptop: scan 2.3 s (about 420 MiB/s) with a peak of 290 MB, full validation about 120 MiB/s.
 
 ## License
 

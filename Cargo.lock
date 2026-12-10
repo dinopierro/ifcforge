@@ -8,6 +8,7 @@ version = "0.1.0"
 dependencies = [
  "ifcforge-express",
  "ifcforge-schema",
+ "ifcforge-step",
 ]
 
 [[package]]
@@ -25,6 +26,14 @@ dependencies = [
  "ifcforge-express",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "ifcforge-step"
+version = "0.1.0"
+dependencies = [
+ "ifcforge-express",
+ "ifcforge-schema",
 ]
 
 [[package]]

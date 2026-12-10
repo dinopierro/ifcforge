@@ -3,6 +3,8 @@
 
 //! `ifcforge` command-line tool.
 
+mod step;
+
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
@@ -40,6 +42,20 @@ USAGE:
     the one no other schema interfaces); USE FROM / REFERENCE FROM are
     resolved against the others.
 
+    ifcforge step info <FILE.ifc> [--strict] [--max N]
+        Scan a Part 21 file: header, sections, instance counts, index size
+        and speed, and any syntax problem found.
+
+    ifcforge step check <FILE.ifc> [--strict] [--schema SCHEMA] [--max N]
+        Check every instance against the file's schema (FILE_SCHEMA, or
+        --schema): types, attribute counts, values, references.
+
+    ifcforge step get <FILE.ifc> #<ID> [--schema SCHEMA]
+        Decode one instance, with attribute names when the schema is known.
+
+    --strict rejects any deviation from ISO 10303-21 instead of reporting it
+    and reading what is possible. --max limits the diagnostics printed.
+
     ifcforge --help | --version
 ";
 
@@ -60,6 +76,9 @@ fn main() -> ExitCode {
         ["schema", "compile", rest @ ..] => schema_compile(rest),
         ["schema", "compile-all", rest @ ..] => schema_compile_all(rest),
         ["schema", "info", rest @ ..] => schema_info(rest),
+        ["step", "info", rest @ ..] => step::info(rest),
+        ["step", "check", rest @ ..] => step::check(rest),
+        ["step", "get", rest @ ..] => step::get(rest),
         _ => Err(Failure::Usage),
     };
     match result {

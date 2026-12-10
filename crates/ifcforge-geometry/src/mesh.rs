@@ -166,8 +166,15 @@ impl Mesh {
                 *i = remap[k];
             }
         }
-        self.triangles
-            .retain(|t| t[0] != t[1] && t[1] != t[2] && t[0] != t[2]);
+        // Without area (repeated corners, or slivers under 0.1 µm wide).
+        self.triangles.retain(|t| {
+            if t[0] == t[1] || t[1] == t[2] || t[0] == t[2] {
+                return false;
+            }
+            let [a, b, c] = t.map(|i| positions[i as usize]);
+            let longest = (b - a).length().max((c - b).length()).max((a - c).length());
+            (b - a).cross(c - a).length() > 1e-7 * longest
+        });
         self.positions = positions;
     }
 

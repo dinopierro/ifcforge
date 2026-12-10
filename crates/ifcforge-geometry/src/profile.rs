@@ -358,11 +358,15 @@ impl Engine<'_> {
             let t = self.len(inst, "TopXDim")?;
             let h = self.len(inst, "YDim")?;
             let off = r.need_f64(inst, "TopXOffset")? * self.units.length;
+            // Centred on its bounding box (ISO 16739, IfcTrapeziumProfileDef).
+            let lo = (-b / 2.0).min(-b / 2.0 + off);
+            let hi = (b / 2.0).max(-b / 2.0 + off + t);
+            let c = (lo + hi) / 2.0;
             let pts = vec![
-                v2(-b / 2.0, -h / 2.0),
-                v2(b / 2.0, -h / 2.0),
-                v2(-b / 2.0 + off + t, h / 2.0),
-                v2(-b / 2.0 + off, h / 2.0),
+                v2(-b / 2.0 - c, -h / 2.0),
+                v2(b / 2.0 - c, -h / 2.0),
+                v2(-b / 2.0 + off + t - c, h / 2.0),
+                v2(-b / 2.0 + off - c, h / 2.0),
             ];
             return Ok(Profile::region(pts, vec![]));
         }

@@ -21,23 +21,29 @@ fn in_triangle(p: Vec2, a: Vec2, b: Vec2, c: Vec2, eps: f64) -> bool {
 /// polygon. The outer boundary may run either way; holes the other way
 /// round are accepted too.
 pub fn triangulate(outer: &[Vec2], holes: &[&[Vec2]]) -> Vec<[u32; 3]> {
+    // Turned a little, so that axis-aligned input (most of it) puts no two
+    // vertices on one horizontal: bridges then never run along edges.
+    let turn = |p: &Vec2| Vec2 {
+        x: 0.8 * p.x - 0.6 * p.y,
+        y: 0.6 * p.x + 0.8 * p.y,
+    };
     let mut pts: Vec<Vec2> =
         Vec::with_capacity(outer.len() + holes.iter().map(|h| h.len()).sum::<usize>());
-    pts.extend_from_slice(outer);
+    pts.extend(outer.iter().map(turn));
     let mut ring: Vec<usize> = (0..outer.len()).collect();
     if signed(&ring, &pts) < 0.0 {
         ring.reverse();
     }
     // Scale for the tolerances.
     let mut size: f64 = 0.0;
-    for p in outer {
+    for p in &pts {
         size = size.max(p.x.abs()).max(p.y.abs());
     }
     let eps = (size * size * 1e-14).max(1e-300);
     let mut hole_rings = Vec::new();
     for h in holes {
         let start = pts.len();
-        pts.extend_from_slice(h);
+        pts.extend(h.iter().map(turn));
         let mut hr: Vec<usize> = (start..start + h.len()).collect();
         if hr.len() < 3 {
             continue;
@@ -144,6 +150,29 @@ fn bridge(ring: &mut Vec<usize>, hole: &[usize], pts: &[Vec2], eps: f64) {
                 .unwrap_or(0)
         }
     };
+    // A vertex already used by an earlier bridge appears more than once:
+    // join at the copy whose corner (anticlockwise from the next edge to
+    // the previous one) holds the direction to the hole.
+    let target = {
+        let v = pts[ring[target]];
+        let d = mp - v;
+        let ccw = |from: Vec2, to: Vec2| {
+            let a = from.cross(to).atan2(from.dot(to));
+            if a < 0.0 {
+                a + std::f64::consts::TAU
+            } else {
+                a
+            }
+        };
+        (0..n)
+            .filter(|&j| (pts[ring[j]] - v).length() < 1e-15)
+            .find(|&j| {
+                let prev = pts[ring[(j + n - 1) % n]] - v;
+                let next = pts[ring[(j + 1) % n]] - v;
+                ccw(next, d) < ccw(next, prev)
+            })
+            .unwrap_or(target)
+    };
     let mut joined = Vec::with_capacity(ring.len() + hole.len() + 2);
     joined.extend_from_slice(&ring[..=target]);
     for k in 0..=hole.len() {
@@ -162,6 +191,35 @@ fn tri_contains(p: Vec2, a: Vec2, b: Vec2, c: Vec2, eps: f64) -> bool {
     }
 }
 
+/// Removes vertices whose two edges are collinear (the turn within 1e-9
+/// radians), until none is left or three vertices remain.
+fn drop_straight(ring: &mut Vec<usize>, pts: &[Vec2]) {
+    let straight = |a: Vec2, b: Vec2, c: Vec2| {
+        let (u, v) = (b - a, c - b);
+        let (lu, lv) = (u.length(), v.length());
+        lu < 1e-15 || lv < 1e-15 || u.cross(v).abs() <= 1e-9 * lu * lv
+    };
+    let mut changed = true;
+    while changed && ring.len() > 3 {
+        changed = false;
+        let mut k = 0;
+        while k < ring.len() && ring.len() > 3 {
+            let n = ring.len();
+            let (a, b, c) = (
+                pts[ring[(k + n - 1) % n]],
+                pts[ring[k]],
+                pts[ring[(k + 1) % n]],
+            );
+            if straight(a, b, c) {
+                ring.remove(k);
+                changed = true;
+            } else {
+                k += 1;
+            }
+        }
+    }
+}
+
 /// Ear clipping of an anticlockwise ring (with bridges).
 fn clip(mut ring: Vec<usize>, pts: &[Vec2], eps: f64) -> Vec<[u32; 3]> {
     let mut out = Vec::with_capacity(ring.len().saturating_sub(2));
@@ -170,6 +228,10 @@ fn clip(mut ring: Vec<usize>, pts: &[Vec2], eps: f64) -> Vec<[u32; 3]> {
     while ring.len() > 1 && (pts[ring[0]] - pts[ring[ring.len() - 1]]).length() < 1e-15 {
         ring.pop();
     }
+    // Vertices where the boundary goes straight on (or turns back), within
+    // rounding noise, are dropped: a diagonal through them could otherwise
+    // leave the polygon. Their neighbours' triangles still cover the area.
+    drop_straight(&mut ring, pts);
     let mut guard = 0usize;
     let mut i = 0usize;
     while ring.len() > 3 {
@@ -189,7 +251,11 @@ fn clip(mut ring: Vec<usize>, pts: &[Vec2], eps: f64) -> Vec<[u32; 3]> {
                 {
                     continue;
                 }
-                if in_triangle(p, a, b, c, -eps) {
+                // Inside blocks, and so does a vertex on the new diagonal
+                // `ca` (it would not be a diagonal); vertices on the ring's
+                // own edges `ab` and `bc` (where bridges run alongside)
+                // do not.
+                if area2(a, b, p) > eps && area2(b, c, p) > eps && area2(c, a, p) >= -eps {
                     ear = false;
                     break;
                 }
@@ -274,6 +340,47 @@ mod tests {
             all[t[1] as usize],
             all[t[2] as usize]
         ) > 0.0));
+    }
+
+    /// Triangles of `outer` with `holes`: total area, with every triangle
+    /// counted positive (overlaps would show).
+    fn covered(outer: &[Vec2], holes: &[Vec<Vec2>]) -> f64 {
+        let hs: Vec<&[Vec2]> = holes.iter().map(|h| h.as_slice()).collect();
+        let t = triangulate(outer, &hs);
+        let mut all = outer.to_vec();
+        for h in holes {
+            all.extend_from_slice(h);
+        }
+        t.iter()
+            .map(|t| area2(all[t[0] as usize], all[t[1] as usize], all[t[2] as usize]).abs() / 2.0)
+            .sum()
+    }
+
+    fn square(x: f64, y: f64, s: f64) -> Vec<Vec2> {
+        vec![v2(x, y), v2(x, y + s), v2(x + s, y + s), v2(x + s, y)]
+    }
+
+    #[test]
+    fn holes_on_one_baseline() {
+        // Letters cut from a sign: the holes' corners share a horizontal.
+        let outer = [v2(0.0, 0.0), v2(10.0, 0.0), v2(10.0, 2.0), v2(0.0, 2.0)];
+        let holes: Vec<Vec<Vec2>> = (0..4)
+            .map(|i| square(1.0 + 2.0 * i as f64, 0.5, 1.0))
+            .collect();
+        let a = covered(&outer, &holes);
+        assert!((a - 16.0).abs() < 1e-9, "{a}");
+    }
+
+    #[test]
+    fn holes_bridged_to_one_vertex() {
+        // Every ray from the holes hits the same edge, so every bridge
+        // ends at the same corner of the outer boundary.
+        let outer = [v2(0.0, 0.0), v2(10.0, 0.0), v2(10.0, 10.0), v2(0.0, 10.0)];
+        let holes: Vec<Vec<Vec2>> = (0..5)
+            .map(|i| square(8.0 - 0.3 * i as f64, 1.0 + 1.7 * i as f64, 0.5))
+            .collect();
+        let a = covered(&outer, &holes);
+        assert!((a - (100.0 - 5.0 * 0.25)).abs() < 1e-9, "{a}");
     }
 
     #[test]

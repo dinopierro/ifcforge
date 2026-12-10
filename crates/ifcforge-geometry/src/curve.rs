@@ -241,6 +241,38 @@ impl Curve {
         }
     }
 
+    /// Internal parameters per parameter of the file: conics are kept in
+    /// radians, the file gives them in its plane angle unit.
+    fn param_scale(&self, angle_unit: f64) -> f64 {
+        match self {
+            Curve::Circle { .. } | Curve::Ellipse { .. } => angle_unit,
+            Curve::Trimmed { basis, .. }
+            | Curve::Offset2D { basis, .. }
+            | Curve::Offset3D { basis, .. } => basis.param_scale(angle_unit),
+            _ => 1.0,
+        }
+    }
+
+    /// The internal parameter for a parameter of the file (ISO 10303-42):
+    /// a composite curve runs through each segment over that segment's
+    /// own parametric length, where internally each segment spans 1.
+    pub fn from_file_param(&self, s: f64, angle_unit: f64) -> f64 {
+        let Curve::Composite(segs) = self else {
+            return s * self.param_scale(angle_unit);
+        };
+        let mut at = 0.0;
+        for (i, (c, _)) in segs.iter().enumerate() {
+            let (a, b) = c.range();
+            let len = (b - a).abs() / c.param_scale(angle_unit);
+            if s <= at + len || i + 1 == segs.len() {
+                let f = if len > 0.0 { (s - at) / len } else { 0.0 };
+                return (i as f64 + f.clamp(0.0, 1.0)).max(0.0);
+            }
+            at += len;
+        }
+        0.0
+    }
+
     /// Whether the curve is closed (start = end).
     pub fn is_closed(&self, tol: &Tol) -> bool {
         let p = self.points(tol);
@@ -866,7 +898,33 @@ impl Engine<'_> {
                 (None, None) => Err(GeomError::at(inst.id, format!("{name} gives no trimming"))),
             }
         };
-        let (t1, mut t2) = (trim("Trim1")?, trim("Trim2")?);
+        let (mut t1, mut t2) = (trim("Trim1")?, trim("Trim2")?);
+        // Polylines go one parameter per segment (ISO 10303-42); values
+        // beyond the last segment were meant as lengths along the line.
+        if let Curve::Polyline(p) = &basis {
+            let n = p.len().saturating_sub(1) as f64;
+            let outside = |t: f64| !(-1e-9..=n + 1e-9).contains(&t);
+            if outside(t1) || outside(t2) {
+                let at_length = |l: f64| -> f64 {
+                    let mut walked = 0.0;
+                    for (i, w) in p.windows(2).enumerate() {
+                        let d = (w[1] - w[0]).length();
+                        if l <= walked + d || i + 2 == p.len() {
+                            return i as f64
+                                + if d > 0.0 {
+                                    ((l - walked) / d).clamp(0.0, 1.0)
+                                } else {
+                                    0.0
+                                };
+                        }
+                        walked += d;
+                    }
+                    0.0
+                };
+                t1 = at_length(t1);
+                t2 = at_length(t2);
+            }
+        }
         if conic {
             // Conics are periodic: go the right way round.
             if sense {
@@ -881,6 +939,11 @@ impl Engine<'_> {
             if (t2 - t1).abs() > TAU + 1e-9 {
                 t2 = t1 + TAU * (t2 - t1).signum();
             }
+        } else if !sense && t1 < t2 {
+            // Against the basis' direction: from the higher trim down to
+            // the lower one (a curve that is not periodic cannot go round
+            // from `t1` down to a higher `t2`).
+            std::mem::swap(&mut t1, &mut t2);
         }
         Ok(Curve::Trimmed {
             basis: Box::new(basis),

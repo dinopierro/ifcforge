@@ -354,6 +354,61 @@ fn sections_and_fillets() {
     assert!(corner > 0.2, "corner distance {corner}");
 }
 
+/// tests/data/regressions.ifc: cases where comparing with other engines
+/// found errors, checked against their exact volumes and areas.
+#[test]
+fn regressions_found_by_comparison() {
+    let Some(mut lib) = library() else { return };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/regressions.ifc");
+    let model = Model::open(&path, &mut lib, OpenOptions::default()).unwrap();
+    let engine = Engine::new(&model, Options::default());
+    let mesh = |id| {
+        let shape = engine.product_shape(id).unwrap().unwrap();
+        assert!(shape.errors.is_empty(), "#{id}: {:?}", shape.errors);
+        let mut m = ifcforge_geometry::Mesh::default();
+        for p in &shape.pieces {
+            m.append(&p.mesh);
+        }
+        m
+    };
+    let near = |what: &str, got: f64, want: f64, rel: f64| {
+        assert!(
+            (got - want).abs() <= rel * want.abs(),
+            "{what}: {got}, expected {want}"
+        );
+    };
+    let pi = std::f64::consts::PI;
+    // An elliptic sector whose straight side runs against its line.
+    let sector = mesh(100);
+    near(
+        "sector volume",
+        sector.volume(),
+        pi / 8.0 * 0.5 * 2.0,
+        0.005,
+    );
+    near("sector area", sector.area(), 4.939_501_653, 0.005);
+    // A bar on a composite curve whose segments repeat their joints.
+    let bar = mesh(200);
+    near(
+        "bar volume",
+        bar.volume(),
+        pi * 0.0025 * (2.0 + 0.1 * pi),
+        0.01,
+    );
+    // Bilinear B-spline sides facing inwards (SameSense false): the prism
+    // is closed outwards, its quarter turn leaving 2/3 m³.
+    let prism = mesh(300);
+    near("prism volume", prism.volume(), 2.0 / 3.0, 0.005);
+    // A door cut by two blocks that touch: no face left between them.
+    let wall = mesh(400);
+    near("wall volume", wall.volume(), 1.98, 1e-9);
+    near("wall area", wall.area(), 23.44, 1e-9);
+    // A wall's part is cut by the wall's opening.
+    let part = mesh(501);
+    near("part volume", part.volume(), 0.99, 1e-9);
+    near("part area", part.area(), 21.62, 1e-9);
+}
+
 /// GLB and OBJ of every sample: well-formed, and every index in range.
 #[test]
 fn exports_are_well_formed() {

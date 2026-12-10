@@ -23,7 +23,7 @@ pub struct Shape {
 const BODY: [&str; 4] = ["Body", "Facetation", "Body-FallBack", "Body-Fallback"];
 
 /// Representation types that describe volumes or surfaces.
-const SOLID_TYPES: [&str; 12] = [
+const SOLID_TYPES: [&str; 16] = [
     "SweptSolid",
     "AdvancedSweptSolid",
     "Brep",
@@ -36,6 +36,11 @@ const SOLID_TYPES: [&str; 12] = [
     "MappedRepresentation",
     "SectionedSurface",
     "AdvancedSurface",
+    // Topology representations of structural surface members.
+    "Face",
+    "FaceSurface",
+    "Shell",
+    "ClosedShell",
 ];
 
 impl Engine<'_> {

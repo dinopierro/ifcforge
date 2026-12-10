@@ -11,7 +11,7 @@
 
 use std::f64::consts::{PI, TAU};
 
-use crate::access::{Inst, boolean, list, number};
+use crate::access::{Inst, list, number};
 use crate::curve::{BSpline, Curve, uniform_knots};
 use crate::math::{Transform, Vec2, Vec3, v2, v3};
 use crate::mesh::Mesh;
@@ -27,10 +27,44 @@ pub struct BSplineSurface {
     pub weights: Option<Vec<Vec<f64>>>,
     pub u_knots: Vec<f64>,
     pub v_knots: Vec<f64>,
+    /// Whether the surface closes on itself along u and along v (set by
+    /// [`BSplineSurface::find_closed`]); parameters then wrap round.
+    pub closed: (bool, bool),
 }
 
 impl BSplineSurface {
+    /// Finds whether the surface closes along u and v: its first and last
+    /// rows of control points coincide, or the first `degree` rows repeat
+    /// as the last ones (a periodic surface).
+    pub fn find_closed(&mut self) {
+        let same = |a: Vec3, b: Vec3| (a - b).length() <= 1e-7 * (1.0 + a.length());
+        let nu = self.points.len();
+        let nv = self.points.first().map_or(0, |r| r.len());
+        if nu < 2 || nv < 2 || self.points.iter().any(|r| r.len() != nv) {
+            return;
+        }
+        let rows = |i: usize, k: usize| (0..nv).all(|j| same(self.points[i][j], self.points[k][j]));
+        let cols = |i: usize, k: usize| (0..nu).all(|j| same(self.points[j][i], self.points[j][k]));
+        let pu = self.u_degree;
+        let pv = self.v_degree;
+        let u = rows(0, nu - 1) || (pu > 0 && nu > pu && (0..pu).all(|k| rows(k, nu - pu + k)));
+        let v = cols(0, nv - 1) || (pv > 0 && nv > pv && (0..pv).all(|k| cols(k, nv - pv + k)));
+        self.closed = (u, v);
+    }
+
+    fn wrap(t: f64, (a, b): (f64, f64), closed: bool) -> f64 {
+        let p = b - a;
+        if closed && p > 0.0 && !(a..=b).contains(&t) {
+            a + (t - a).rem_euclid(p)
+        } else {
+            t
+        }
+    }
+
     pub fn eval(&self, u: f64, v: f64) -> Vec3 {
+        let (ru, rv) = self.range();
+        let u = Self::wrap(u, ru, self.closed.0);
+        let v = Self::wrap(v, rv, self.closed.1);
         // Each row (fixed u index) along v, then the column along u.
         let col: Vec<(Vec3, f64)> = self
             .points
@@ -176,6 +210,10 @@ impl Surface {
             }
             Surface::Torus { .. } => (Some(TAU), Some(TAU)),
             Surface::Revolution { .. } => (None, Some(TAU)),
+            Surface::BSpline(b) => {
+                let ((u0, u1), (v0, v1)) = b.range();
+                (b.closed.0.then_some(u1 - u0), b.closed.1.then_some(v1 - v0))
+            }
             _ => (None, None),
         }
     }
@@ -450,6 +488,24 @@ impl Engine<'_> {
 
     /// The curve of a profile used by a swept surface, placed.
     fn profile_curve(&self, profile: &Inst, pos: &Transform) -> Result<Curve, GeomError> {
+        // Some exporters give the profile's curve in 3D (off the profile's
+        // plane): it is used as it is then, not flattened.
+        let r = &self.r;
+        let attr = if r.is(profile, "IfcArbitraryOpenProfileDef") {
+            Some("Curve")
+        } else if r.is(profile, "IfcArbitraryClosedProfileDef") {
+            Some("OuterCurve")
+        } else {
+            None
+        };
+        if let Some(a) = attr
+            && let Some(ci) = r.attr_inst(profile, a)?
+        {
+            let pts = self.curve(&ci)?.points(&self.tol());
+            if pts.iter().any(|q| q.z.abs() > 1e-9) {
+                return Ok(Curve::Polyline(pts.iter().map(|q| pos.point(*q)).collect()));
+            }
+        }
         let p = self.profile(profile)?;
         let line = p
             .open
@@ -525,14 +581,17 @@ impl Engine<'_> {
         } else {
             None
         };
-        Ok(Surface::BSpline(Box::new(BSplineSurface {
+        let mut b = BSplineSurface {
             u_degree: ud,
             v_degree: vd,
             points,
             weights,
             u_knots,
             v_knots,
-        })))
+            closed: (false, false),
+        };
+        b.find_closed();
+        Ok(Surface::BSpline(Box::new(b)))
     }
 
     /// Grid steps over a parameter box for the tolerances.
@@ -576,9 +635,26 @@ impl Engine<'_> {
                     d.len().saturating_sub(1).max(1)
                 };
                 let f = |deg: usize| if deg == 1 { 1 } else { 4 };
+                // A twisted net (a cell's corners off one plane) bends
+                // even where the degree is one: a bilinear cell twisted
+                // by h strays h / 4n² from n × n flat cells.
+                let mut twist: f64 = 0.0;
+                for w in b.points.windows(2) {
+                    for j in 0..w[0].len().min(w[1].len()).saturating_sub(1) {
+                        let (p00, p01, p10, p11) = (w[0][j], w[0][j + 1], w[1][j], w[1][j + 1]);
+                        if let Some(n) = (p10 - p00).cross(p01 - p00).normalized() {
+                            twist = twist.max((p11 - p00).dot(n).abs());
+                        }
+                    }
+                }
+                let extra = if twist > tol.chord && tol.chord > 0.0 {
+                    ((twist / (4.0 * tol.chord)).sqrt().ceil() as usize).min(64)
+                } else {
+                    1
+                };
                 (
-                    spans(&b.u_knots) * f(b.u_degree),
-                    spans(&b.v_knots) * f(b.v_degree),
+                    (spans(&b.u_knots) * f(b.u_degree)).max(extra),
+                    (spans(&b.v_knots) * f(b.v_degree)).max(extra),
                 )
             }
         }
@@ -668,7 +744,6 @@ impl Engine<'_> {
     pub(crate) fn advanced_face(&self, face: &Inst, m: &mut Mesh) -> Result<(), GeomError> {
         let r = &self.r;
         let surface_inst = r.need_inst(face, "FaceSurface")?;
-        let same_sense = boolean(r.attr(face, "SameSense")).unwrap_or(true);
         let mut loops3 = Vec::new();
         for b in r.insts(face, "Bounds")? {
             let pts = self.bound_loop(&b)?;
@@ -798,10 +873,10 @@ impl Engine<'_> {
             self.steps(&surface, lo, hi),
             &mut fm,
         );
-        // Triangles follow su × sv; the face may disagree with the surface,
-        // and its outer bound may run clockwise in (u, v).
-        let flip_uv = area(&outer) < 0.0;
-        if flip_uv != !same_sense {
+        // Triangles follow su × sv. The face faces the side its oriented
+        // outer bound turns anticlockwise around (ISO 10303-42: the
+        // topological normal); SameSense only relates the surface to it.
+        if area(&outer) < 0.0 {
             fm.flip();
         }
         m.append(&fm);
@@ -837,6 +912,7 @@ mod tests {
             weights: None,
             u_knots: vec![0.0, 0.0, 1.0, 1.0],
             v_knots: vec![0.0, 0.0, 1.0, 1.0],
+            closed: (false, false),
         };
         assert!((s.eval(0.5, 0.5) - v3(1.0, 0.5, 0.25)).length() < 1e-12);
         let uv = newton(|u, v| s.eval(u, v), s.range(), v3(1.0, 0.5, 0.25));

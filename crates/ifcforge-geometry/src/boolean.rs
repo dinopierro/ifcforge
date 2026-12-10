@@ -19,8 +19,10 @@ use crate::shape::Shape;
 use crate::solid::{Ring3, loft};
 use crate::{Engine, GeomError};
 
-/// Distance under which points are on a plane, in metres.
-const EPS: f64 = 1e-6;
+/// Distance under which points are on a plane, in metres: faces of two
+/// operands within it count as the same face, so that cuts drawn flush
+/// with a face (to rounding, or a slight tilt) leave no thin slivers.
+const EPS: f64 = 5e-5;
 
 #[derive(Debug, Clone, Copy)]
 struct Plane {
@@ -219,61 +221,56 @@ impl Bsp {
         k
     }
 
-    fn invert(&mut self) {
-        for n in &mut self.nodes {
-            for p in &mut n.polys {
-                p.flip();
-            }
-            if let Some(p) = &mut n.plane {
-                p.flip();
-            }
-            std::mem::swap(&mut n.front, &mut n.back);
-        }
-    }
-
-    /// The parts of `polys` outside the solid of this tree.
-    fn clip_polys(&self, polys: Vec<Poly>) -> Vec<Poly> {
+    /// Sorts `polys` into their parts outside and inside the solid of this
+    /// tree (a closed mesh facing outward). A part lying on a face of the
+    /// solid counts as outside when `same_out` (for faces facing the same
+    /// way) or `opposite_out` (facing the other way) says so.
+    fn classify(
+        &self,
+        polys: Vec<Poly>,
+        same_out: bool,
+        opposite_out: bool,
+    ) -> (Vec<Poly>, Vec<Poly>) {
         if self.nodes.is_empty() || self.nodes[0].plane.is_none() {
-            return polys;
+            return (polys, Vec::new());
         }
-        let mut out = Vec::new();
+        let (mut outside, mut inside) = (Vec::new(), Vec::new());
         let mut stack = vec![(0usize, polys)];
         while let Some((at, polys)) = stack.pop() {
             let node = &self.nodes[at];
             let Some(plane) = node.plane else {
-                out.extend(polys);
+                outside.extend(polys);
                 continue;
             };
             let (mut f, mut b) = (Vec::new(), Vec::new());
-            let mut cf = Vec::new();
-            let mut cb = Vec::new();
+            let (mut cf, mut cb) = (Vec::new(), Vec::new());
             for p in polys {
                 split(&plane, p, &mut cf, &mut cb, &mut f, &mut b);
             }
-            f.extend(cf);
-            b.extend(cb);
-            match node.front {
-                Some(k) => stack.push((k, f)),
-                None => out.extend(f),
+            if same_out {
+                f.extend(cf)
+            } else {
+                b.extend(cf)
             }
-            // Behind a leaf: inside the solid, dropped.
-            if let Some(k) = node.back {
-                stack.push((k, b));
+            if opposite_out {
+                f.extend(cb)
+            } else {
+                b.extend(cb)
+            }
+            if !f.is_empty() {
+                match node.front {
+                    Some(k) => stack.push((k, f)),
+                    None => outside.extend(f),
+                }
+            }
+            if !b.is_empty() {
+                match node.back {
+                    Some(k) => stack.push((k, b)),
+                    None => inside.extend(b),
+                }
             }
         }
-        out
-    }
-
-    /// Removes from this tree the polygons inside `other`.
-    fn clip_to(&mut self, other: &Bsp) {
-        for i in 0..self.nodes.len() {
-            let polys = std::mem::take(&mut self.nodes[i].polys);
-            self.nodes[i].polys = other.clip_polys(polys);
-        }
-    }
-
-    fn all(self) -> Vec<Poly> {
-        self.nodes.into_iter().flat_map(|n| n.polys).collect()
+        (outside, inside)
     }
 }
 
@@ -314,7 +311,25 @@ fn mesh_of(polys: Vec<Poly>, into: &mut Mesh) {
         let n = p.v.len() as u32;
         into.positions.extend(p.v);
         for i in 1..n.saturating_sub(1) {
-            into.triangles.push([base, base + i, base + i + 1]);
+            // Splits near faces within the tolerance leave slivers along
+            // edges: drop triangles less high than the tolerance.
+            let [a, b, c] = [base, base + i, base + i + 1].map(|k| into.positions[k as usize]);
+            let longest = (b - a).length().max((c - b).length()).max((a - c).length());
+            if (b - a).cross(c - a).length() > EPS * longest.max(1e-9) {
+                into.triangles.push([base, base + i, base + i + 1]);
+            }
+        }
+    }
+}
+
+fn boolean_disjoint(a: &Mesh, b: &Mesh, op: BoolOp) -> Mesh {
+    match op {
+        BoolOp::Difference => a.clone(),
+        BoolOp::Intersection => Mesh::default(),
+        BoolOp::Union => {
+            let mut m = a.clone();
+            m.append(b);
+            m
         }
     }
 }
@@ -323,63 +338,44 @@ fn mesh_of(polys: Vec<Poly>, into: &mut Mesh) {
 pub fn boolean(a: &Mesh, b: &Mesh, op: BoolOp) -> Mesh {
     let (ba, bb) = (a.bounds(), b.bounds());
     if a.is_empty() || b.is_empty() || !ba.overlaps(&bb, EPS * 10.0) {
-        return match op {
-            BoolOp::Difference => a.clone(),
-            BoolOp::Intersection => Mesh::default(),
-            BoolOp::Union => {
-                let mut m = a.clone();
-                m.append(b);
-                m
-            }
-        };
+        return boolean_disjoint(a, b, op);
     }
-    // Only the triangles in the common box can change.
+    // Only the triangles in the common box can change: the others are
+    // outside the other operand. Each operand is still classified against
+    // the whole of the other, a closed solid.
     let mut common = ba;
     common.min = common.min.max(bb.min) - v3(EPS, EPS, EPS) * 10.0;
     common.max = common.max.min(bb.max) + v3(EPS, EPS, EPS) * 10.0;
     let near = |x: &Aabb| x.overlaps(&common, 0.0);
     let (pa, rest_a) = polys_of(a, near);
     let (pb, rest_b) = polys_of(b, near);
+    if pa.is_empty() && pb.is_empty() {
+        return boolean_disjoint(a, b, op);
+    }
+    let ta = Bsp::new(polys_of(a, |_| true).0);
+    let tb = Bsp::new(polys_of(b, |_| true).0);
     let mut out = Mesh::default();
     match op {
         BoolOp::Difference => {
+            // A outside B (A's faces on B's faces facing the same way are
+            // cut away), and B inside A turned inward.
             out.append(&rest_a);
-            let mut ta = Bsp::new(pa);
-            let mut tb = Bsp::new(pb);
-            ta.invert();
-            ta.clip_to(&tb);
-            tb.clip_to(&ta);
-            tb.invert();
-            tb.clip_to(&ta);
-            tb.invert();
-            ta.build(tb.all());
-            ta.invert();
-            mesh_of(ta.all(), &mut out);
+            mesh_of(tb.classify(pa, false, true).0, &mut out);
+            let mut cut = ta.classify(pb, true, true).1;
+            cut.iter_mut().for_each(Poly::flip);
+            mesh_of(cut, &mut out);
         }
         BoolOp::Union => {
+            // Faces shared by both are kept once; faces where the two touch
+            // are dropped.
             out.append(&rest_a);
             out.append(&rest_b);
-            let mut ta = Bsp::new(pa);
-            let mut tb = Bsp::new(pb);
-            ta.clip_to(&tb);
-            tb.clip_to(&ta);
-            tb.invert();
-            tb.clip_to(&ta);
-            tb.invert();
-            ta.build(tb.all());
-            mesh_of(ta.all(), &mut out);
+            mesh_of(tb.classify(pa, true, false).0, &mut out);
+            mesh_of(ta.classify(pb, false, false).0, &mut out);
         }
         BoolOp::Intersection => {
-            let mut ta = Bsp::new(pa);
-            let mut tb = Bsp::new(pb);
-            ta.invert();
-            tb.clip_to(&ta);
-            tb.invert();
-            ta.clip_to(&tb);
-            tb.clip_to(&ta);
-            ta.build(tb.all());
-            ta.invert();
-            mesh_of(ta.all(), &mut out);
+            mesh_of(tb.classify(pa, false, true).1, &mut out);
+            mesh_of(ta.classify(pb, true, true).1, &mut out);
         }
     }
     out
@@ -422,21 +418,40 @@ fn box_mesh(f: &Transform, min: Vec3, max: Vec3) -> Mesh {
 impl Engine<'_> {
     pub(crate) fn boolean_result(&self, inst: &Inst, depth: u32) -> Result<Mesh, GeomError> {
         let r = &self.r;
-        let op = match item(r.attr(inst, "Operator")) {
-            Some("DIFFERENCE") => BoolOp::Difference,
-            Some("UNION") => BoolOp::Union,
-            Some("INTERSECTION") => BoolOp::Intersection,
-            _ => return Err(GeomError::at(inst.id, "the boolean operator is unknown")),
-        };
-        let first = r.need_inst(inst, "FirstOperand")?;
-        let a = self.solid_depth(&first, depth + 1)?;
-        let second = r.need_inst(inst, "SecondOperand")?;
-        let b = if r.is(&second, "IfcHalfSpaceSolid") {
-            self.half_space(&second, &a.bounds())?
-        } else {
-            self.solid_depth(&second, depth + 1)?
-        };
-        Ok(boolean(&a, &b, op))
+        // Chains of results on their first operand (a cut after a cut,
+        // often hundreds long) are walked without recursion.
+        let mut chain: Vec<std::rc::Rc<Inst>> = Vec::new();
+        let mut base = r.need_inst(inst, "FirstOperand")?;
+        while r.is(&base, "IfcBooleanResult") {
+            if chain.len() >= 100_000 {
+                return Err(GeomError::at(inst.id, "the boolean chain is too long"));
+            }
+            let next = r.need_inst(&base, "FirstOperand")?;
+            chain.push(base);
+            base = next;
+        }
+        let mut a = self.solid_depth(&base, depth + 1)?;
+        let nodes = chain
+            .iter()
+            .rev()
+            .map(|n| &**n)
+            .chain(std::iter::once(inst));
+        for node in nodes {
+            let op = match item(r.attr(node, "Operator")) {
+                Some("DIFFERENCE") => BoolOp::Difference,
+                Some("UNION") => BoolOp::Union,
+                Some("INTERSECTION") => BoolOp::Intersection,
+                _ => return Err(GeomError::at(node.id, "the boolean operator is unknown")),
+            };
+            let second = r.need_inst(node, "SecondOperand")?;
+            let b = if r.is(&second, "IfcHalfSpaceSolid") {
+                self.half_space(&second, &a.bounds())?
+            } else {
+                self.solid_depth(&second, depth + 1)?
+            };
+            a = boolean(&a, &b, op);
+        }
+        Ok(a)
     }
 
     /// A half space bounded to a box enclosing `around`, as a closed mesh.
@@ -551,6 +566,38 @@ impl Engine<'_> {
                     map.entry(e).or_default().push(o);
                 }
             }
+            // Parts of an element (layers of a wall, say) are cut by the
+            // openings of the element they make up.
+            if let Ok(ids) = self.r.model.instances_of("IfcRelAggregates", true) {
+                let mut inherited: Vec<(u64, Vec<u64>)> = Vec::new();
+                for id in ids {
+                    let Ok(rel) = self.r.inst(id) else { continue };
+                    let Some(whole) = reference(self.r.attr(&rel, "RelatingObject")) else {
+                        continue;
+                    };
+                    let Some(open) = map.get(&whole) else {
+                        continue;
+                    };
+                    for v in access::list(self.r.attr(&rel, "RelatedObjects")) {
+                        let Some(part) = reference(v) else { continue };
+                        if self
+                            .r
+                            .inst(part)
+                            .is_ok_and(|p| self.r.is(&p, "IfcBuildingElementPart"))
+                        {
+                            inherited.push((part, open.clone()));
+                        }
+                    }
+                }
+                for (part, open) in inherited {
+                    let e = map.entry(part).or_default();
+                    for o in open {
+                        if !e.contains(&o) {
+                            e.push(o);
+                        }
+                    }
+                }
+            }
             *self.voids.borrow_mut() = Some(map);
         }
         self.voids
@@ -571,25 +618,29 @@ impl Engine<'_> {
         };
         let mut cutters = Vec::new();
         for o in openings {
-            let s = (|| -> Result<Option<Mesh>, GeomError> {
+            // Each item cuts on its own: items that touch would leave
+            // their shared faces inside a single cutter.
+            let s = (|| -> Result<Vec<Mesh>, GeomError> {
                 let inst = self.r.inst(o)?;
                 let Some(rep) = self.body_representation(&inst)? else {
-                    return Ok(None);
+                    return Ok(Vec::new());
                 };
                 let placement = self.product_placement(o)?;
                 let t = to_local.then_after(&placement);
-                let mut m = Mesh::default();
+                let mut out = Vec::new();
                 for it in self.r.insts(&rep, "Items")? {
                     for p in self.item(&it)? {
-                        m.append(&p.mesh);
+                        let mut m = p.mesh;
+                        m.transform(&t);
+                        if !m.is_empty() {
+                            out.push(m);
+                        }
                     }
                 }
-                m.transform(&t);
-                Ok(Some(m))
+                Ok(out)
             })();
             match s {
-                Ok(Some(m)) if !m.is_empty() => cutters.push(m),
-                Ok(_) => {}
+                Ok(m) => cutters.extend(m),
                 Err(e) => shape.errors.push(e),
             }
         }

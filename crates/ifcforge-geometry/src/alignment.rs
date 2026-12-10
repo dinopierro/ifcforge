@@ -312,7 +312,11 @@ impl Engine<'_> {
             _ => (start, length),
         };
         let placement = self.axis_placement(&*r.need_inst(seg, "Placement")?)?;
+        let sense = if length < 0.0 { -1.0 } else { 1.0 };
+        // The placement takes the start point and the direction of travel,
+        // backwards along the parent curve when the length is negative.
         let (p0, t0) = parent.eval(start);
+        let t0 = t0 * sense;
         let f0 = Transform {
             x: t0,
             y: Vec3::Z.cross(t0).normalized().unwrap_or(Vec3::Y),
@@ -325,7 +329,6 @@ impl Engine<'_> {
             f0
         };
         let to_place = placement.then_after(&f0.inverse().unwrap_or(Transform::IDENTITY));
-        let sense = if length < 0.0 { -1.0 } else { 1.0 };
         let mut out = Vec::new();
         // Placements along alignments need more than display accuracy:
         // 0.1 mm between the curve and its samples.
@@ -391,8 +394,21 @@ impl Engine<'_> {
             let vertical = self.joined_segments(&r.insts(inst, "Segments")?)?;
             // Elevation by distance along the horizontal curve: the
             // vertical segments live in (distance, elevation).
-            let mut profile: Vec<(f64, f64)> =
-                vertical.iter().map(|(_, f)| (f.t.x, f.t.y)).collect();
+            // Where the elevation jumps between segments, the end of one
+            // and the start of the next meet at the same distance, in
+            // curve order: the earlier segment governs up to the jump.
+            let mut profile: Vec<(f64, f64)> = Vec::with_capacity(vertical.len());
+            for (_, f) in &vertical {
+                let mut x = f.t.x;
+                if let Some(&(px, _)) = profile.last()
+                    && x < px + 1e-6
+                    && x > px - 1e-6
+                {
+                    x = px;
+                }
+                profile.push((x, f.t.y));
+            }
+            // Stable: points at the same distance keep the curve order.
             profile.sort_by(|a, b| a.0.total_cmp(&b.0));
             let z = |d: f64| -> f64 {
                 if profile.is_empty() {
@@ -424,8 +440,19 @@ impl Engine<'_> {
                 .iter()
                 .map(|&d| {
                     let f = sampled_frame(&base, d);
+                    // One-sided at the ends of the profile, where the
+                    // elevation stops changing.
                     let h = 1e-3;
-                    let slope = (z(d + h) - z(d - h)) / (2.0 * h);
+                    let (plo, phi) = (
+                        profile.first().map_or(d, |p| p.0),
+                        profile.last().map_or(d, |p| p.0),
+                    );
+                    let (d0, d1) = ((d - h).max(plo).min(d), (d + h).min(phi).max(d));
+                    let slope = if d1 - d0 > 1e-9 {
+                        (z(d1) - z(d0)) / (d1 - d0)
+                    } else {
+                        0.0
+                    };
                     let t = f.x + Vec3::Z * slope;
                     (d, frame_of(v3(f.t.x, f.t.y, z(d)), t))
                 })

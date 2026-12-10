@@ -146,6 +146,33 @@ The tests (`crates/ifcforge-geometry/tests`) cover the following:
 - an advanced brep cylinder has volume 2π and area 6π;
 - a sectioned spine, a sectioned surface and a filleted polygonal swept disk have their exact volume or area;
 - colours follow the order above (`tests/data/material-colours.ifc`);
-- Boolean union, difference and intersection have exact volumes.
+- Boolean union, difference and intersection have exact volumes;
+- cases found by the comparison below have their exact volume or area (`tests/data/regressions.ifc`): an elliptic sector whose straight side runs against its line, a bar on a composite curve whose segments repeat their joints, a twisted prism with B-spline sides whose surfaces face inwards, a door cut by two touching blocks, and a wall part cut by the opening of its wall.
 
 On an Apple silicon laptop, each buildingSMART sample (up to 2.3 MB) is meshed and written as GLB in under 0.4 s, with a peak of about 27 MB at `--memory 64`. All 35 samples together (1084 products, 164,000 triangles) take 0.32 s.
+
+### Comparison with IfcOpenShell
+
+The engine was compared product by product with IfcOpenShell 0.8.4 on 371 public IFC files: the buildingSMART certification datasets and IFC 4.3 sample models, and the test files of IfcOpenShell and web-ifc. They are IFC2X3, IFC4 and IFC4X3 files of up to 73 MB, holding 54,975 products with a body (spaces, openings, annotations and grids aside). For each product, both engines give the bounds in project coordinates, the area, and the volume taken about the centre of the bounds. Bounds agree within 1 cm or 0.5% of the size, areas within 2% and volumes within 1%. Volumes are compared only where both meshes are closed (every edge shared by two triangles in opposite directions), because the volume of an open mesh depends on where it is taken.
+
+160 products differ (0.3%), and every file is read except one that is not an IFC file. Each kind of difference was traced to the source data:
+
+| Difference | Where it comes from |
+|---|---|
+| IfcOpenShell leaves out a Boolean operand, or a whole chain | the volume ifcforge gives equals the body less each cutter, checked step by step |
+| a face with holes joined to its outer boundary by a slit is filled | the exact area of the face, without the holes |
+| closed meshes inside out (negative volume) | ifcforge turns closed meshes outwards |
+| sweeps (swept disks, sectioned solids, bars) without end caps | ifcforge closes them; their volume is the section times the length |
+| B-spline faces facing inwards in the buildingSMART twisted cube | the exact volume is 5/6 m³; ifcforge gives 0.3% less (tessellation), IfcOpenShell −0.17 m³ |
+
+The comparison found these errors in ifcforge, now fixed: trapezium profiles not centred; sweep parameters on composite, trimmed and polyline directrices; points of a polygon in a straight line, holes on one horizontal and several holes joined to one corner, all of which could leave triangles outside the polygon; Boolean classification against open partial trees; flush cuts leaving slivers; closed edges, periodic B-spline surfaces and profiles with 3D curves in advanced faces; the orientation of curved faces whose surface faces inwards; end sections of sweeps; repeated points along a directrix; trimmed lines running against their line; negative segment lengths, elevation jumps and slopes at the ends of alignments; openings of elements cutting their parts; openings made of touching blocks.
+
+On an Apple silicon laptop (8 cores), meshing and writing a GLB:
+
+| File | Size | Products | ifcforge (1 thread) | IfcOpenShell (8 threads) |
+|---|---|---|---|---|
+| a building (ISSUE_098 of web-ifc) | 73 MB | 11,124 | 3.8 s, 79 MiB | 49.5 s, 1,018 MiB |
+| a viaduct on an IFC 4.3 alignment | 33 MB | 6,546 | 1.4 s, 134 MiB | 101 s, 1,641 MiB |
+
+Times are wall-clock times and memory is the peak resident size. IfcOpenShell computes the meshes only; ifcforge also writes them as GLB.
+

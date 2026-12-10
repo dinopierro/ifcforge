@@ -141,6 +141,39 @@ pub(crate) fn fillet(pts: &[Vec3], f: f64, tol: &crate::curve::Tol) -> Vec<Vec3>
     out
 }
 
+/// Turns the first and last frames of a sweep to the curve's own tangents
+/// at its ends: along a curve sampled by chords the end sections would
+/// otherwise lean by half a chord's turn.
+pub(crate) fn align_end_frames(
+    frames: &mut [Transform],
+    curve: &crate::curve::Curve,
+    start: f64,
+    end: f64,
+) {
+    let n = frames.len();
+    if n < 2 {
+        return;
+    }
+    let h = ((end - start).abs() * 1e-6).max(1e-9) * if end >= start { 1.0 } else { -1.0 };
+    let t0 = (curve.eval(start + h) - curve.eval(start)).normalized();
+    let t1 = (curve.eval(end) - curve.eval(end - h)).normalized();
+    let fix = |f: &mut Transform, t: Option<Vec3>| {
+        let Some(t) = t else { return };
+        // Only a small correction: a corner of a polyline is no tangent.
+        if t.dot(f.z) < 0.866 {
+            return;
+        }
+        if let Some(x) = (f.x - t * f.x.dot(t)).normalized() {
+            let scale = f.x.length();
+            f.x = x * scale;
+            f.y = t.cross(x) * f.y.length();
+            f.z = t;
+        }
+    };
+    fix(&mut frames[0], t0);
+    fix(&mut frames[n - 1], t1);
+}
+
 pub(crate) fn sweep_frames(
     pts: &[Vec3],
     mut frame: impl FnMut(Vec3, Option<Vec3>) -> Vec3,
@@ -150,10 +183,30 @@ pub(crate) fn sweep_frames(
     if n < 2 {
         return out;
     }
-    let tangents: Vec<Vec3> = pts
+    // Repeated points (where segments join) have no direction of their
+    // own: they take the nearest one before, or else after. Below 1e-9 a
+    // step is rounding noise, its direction meaningless.
+    let raw: Vec<Option<Vec3>> = pts
         .windows(2)
-        .map(|w| (w[1] - w[0]).normalized().unwrap_or(Vec3::Z))
+        .map(|w| {
+            let d = w[1] - w[0];
+            if d.length() > 1e-9 {
+                d.normalized()
+            } else {
+                None
+            }
+        })
         .collect();
+    let mut tangents: Vec<Vec3> = Vec::with_capacity(raw.len());
+    let mut last = None;
+    for (i, t) in raw.iter().enumerate() {
+        let t = t
+            .or(last)
+            .or_else(|| raw[i..].iter().flatten().next().copied())
+            .unwrap_or(Vec3::Z);
+        last = Some(t);
+        tangents.push(t);
+    }
     let mut xs: Vec<Vec3> = Vec::with_capacity(tangents.len());
     for (i, t) in tangents.iter().enumerate() {
         let x = frame(*t, xs.get(i.wrapping_sub(1)).copied());
@@ -423,9 +476,7 @@ impl Engine<'_> {
         }
         // Sweeps along a directrix.
         let directrix = self.curve(&*r.need_inst(inst, "Directrix")?)?;
-        let (a, b) = directrix.range();
-        let start = r.opt_f64(inst, "StartParam").unwrap_or(a);
-        let end = r.opt_f64(inst, "EndParam").unwrap_or(b);
+        let (start, end) = self.sweep_range(inst, &directrix);
         let pts = directrix.points_between(start, end, &self.tol());
         if pts.len() < 2 {
             return Err(GeomError::at(inst.id, "the directrix is too short"));
@@ -462,6 +513,8 @@ impl Engine<'_> {
                 format!("{} is not supported yet", r.name_of(inst)),
             ));
         };
+        let mut frames = frames;
+        align_end_frames(&mut frames, &directrix, start, end);
         let sections: Vec<Vec<Ring3>> = frames.iter().map(|f| place_profile(&profile, f)).collect();
         let mut m = loft(&sections, closed);
         if closed {
@@ -529,6 +582,59 @@ impl Engine<'_> {
         Ok(m)
     }
 
+    /// The internal parameters between which a solid is swept along its
+    /// directrix (`StartParam`, `EndParam`, else the whole curve).
+    fn sweep_range(&self, inst: &Inst, directrix: &crate::curve::Curve) -> (f64, f64) {
+        let r = &self.r;
+        let (a, b) = directrix.range();
+        let param = |name| {
+            r.opt_f64(inst, name)
+                .map(|s| directrix.from_file_param(s, self.units.angle))
+        };
+        let (mut start, mut end) = (
+            param("StartParam").unwrap_or(a),
+            param("EndParam").unwrap_or(b),
+        );
+        // Exporters write 0 and 1 for the whole of a polyline or composite
+        // curve of several segments (ISO would give its first segment).
+        let segments = match directrix {
+            crate::curve::Curve::Polyline(p) => p.len().saturating_sub(1),
+            crate::curve::Curve::Composite(s) => s.len(),
+            _ => 1,
+        };
+        if segments > 1
+            && r.opt_f64(inst, "StartParam") == Some(0.0)
+            && r.opt_f64(inst, "EndParam") == Some(1.0)
+        {
+            (start, end) = (a, b);
+        }
+        // On a trimmed directrix, parameters outside its trimmed range were
+        // meant from the start of the trim (as some exporters write them).
+        if let crate::curve::Curve::Trimmed { t1, t2, .. } = directrix {
+            let (lo, hi) = (t1.min(*t2) - 1e-9, t1.max(*t2) + 1e-9);
+            let inside = |t: f64| (lo..=hi).contains(&t);
+            if !inside(start) || !inside(end) {
+                let dir = if t2 >= t1 { 1.0 } else { -1.0 };
+                let (s0, e0) = (
+                    r.opt_f64(inst, "StartParam")
+                        .map(|s| directrix.from_file_param(s, self.units.angle)),
+                    r.opt_f64(inst, "EndParam")
+                        .map(|s| directrix.from_file_param(s, self.units.angle)),
+                );
+                if let (Some(s0), Some(e0)) = (s0, e0)
+                    && inside(t1 + dir * s0)
+                    && inside(t1 + dir * e0)
+                {
+                    start = t1 + dir * s0;
+                    end = t1 + dir * e0;
+                } else {
+                    (start, end) = (a, b);
+                }
+            }
+        }
+        (start, end)
+    }
+
     fn swept_disk(&self, inst: &Inst) -> Result<Mesh, GeomError> {
         let r = &self.r;
         let directrix = self.curve(&*r.need_inst(inst, "Directrix")?)?;
@@ -540,9 +646,7 @@ impl Engine<'_> {
         if radius <= 0.0 {
             return Err(GeomError::at(inst.id, "the radius is not positive"));
         }
-        let (a, b) = directrix.range();
-        let start = r.opt_f64(inst, "StartParam").unwrap_or(a);
-        let end = r.opt_f64(inst, "EndParam").unwrap_or(b);
+        let (start, end) = self.sweep_range(inst, &directrix);
         let mut pts = directrix.points_between(start, end, &self.tol());
         if pts.len() < 2 {
             return Err(GeomError::at(inst.id, "the directrix is too short"));
@@ -575,7 +679,8 @@ impl Engine<'_> {
             regions: vec![region],
             open: vec![],
         };
-        let frames = sweep_frames(&pts, transported(None));
+        let mut frames = sweep_frames(&pts, transported(None));
+        align_end_frames(&mut frames, &directrix, start, end);
         let sections: Vec<Vec<Ring3>> = frames.iter().map(|f| place_profile(&profile, f)).collect();
         let mut m = loft(&sections, true);
         m.orient_outward();
@@ -657,6 +762,19 @@ impl Engine<'_> {
             let same = boolean(r.attr(edge, "SameSense")).unwrap_or(true);
             if let Ok(c) = self.curve(&geom) {
                 let (mut a, mut b) = (c.parameter_of(s), c.parameter_of(e));
+                let closed = (s - e).length() < 1e-9;
+                if closed
+                    && !matches!(
+                        c,
+                        crate::curve::Curve::Circle { .. } | crate::curve::Curve::Ellipse { .. }
+                    )
+                {
+                    // An edge from a vertex back to itself: the whole curve.
+                    (a, b) = c.range();
+                    if !same {
+                        std::mem::swap(&mut a, &mut b);
+                    }
+                }
                 if matches!(
                     c,
                     crate::curve::Curve::Circle { .. } | crate::curve::Curve::Ellipse { .. }
@@ -674,9 +792,11 @@ impl Engine<'_> {
                 }
                 let mut pts = c.points_between(a, b, &self.tol());
                 if pts.len() >= 2 {
-                    pts[0] = s;
-                    let last = pts.len() - 1;
-                    pts[last] = e;
+                    if !closed {
+                        pts[0] = s;
+                        let last = pts.len() - 1;
+                        pts[last] = e;
+                    }
                     return Ok(pts);
                 }
             }

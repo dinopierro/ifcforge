@@ -204,6 +204,7 @@ _sig("ifc_model_geometry_write_to", _i32, _vp, _i32, _c, _WRITE, _vp, _PROGRESS,
 _sig("ifc_model_geometry_json", _vp, _vp, ctypes.POINTER(_u64), _size, _c)
 _sig("ifc_model_location_json", _vp, _vp, _c)
 _sig("ifc_model_geometry_stream", _i32, _vp, _c, _WRITE, _vp, _PROGRESS, _vp)
+_sig("ifc_model_texture", _i32, _vp, _u64, _c, ctypes.POINTER(_vp), ctypes.POINTER(_size))
 
 _NO_PROGRESS = _PROGRESS()
 _NO_SPILL_WRITE = _SPILL_WRITE()
@@ -689,15 +690,33 @@ class Model:
         """The shapes of products (``ids``, or every product): a list of
         dicts with ``product``, ``placement`` (16 numbers by column, to the
         coordinates of the results), and ``pieces`` (``item``, ``color``
-        [r, g, b, a] or None, ``positions`` [x, y, z, ...] in product
-        coordinates, metres, ``indices`` [i, j, k, ...]) and ``errors``.
-        Options: ``coordinates`` ("map" or "project"), ``tolerance``
-        (metres), ``angle`` (radians), ``openings``, ``spaces``."""
+        [r, g, b, a] or None, ``texture`` (an ``IfcSurfaceTexture`` id, see
+        ``texture``) or None, ``positions`` [x, y, z, ...] in product
+        coordinates, metres, ``uv`` [s, t, ...] when textured, ``indices``
+        [i, j, k, ...]) and ``errors``. Options: ``coordinates`` ("map" or
+        "project"), ``tolerance`` (metres), ``angle`` (radians),
+        ``openings``, ``spaces``, ``textureDir`` (the folder image textures
+        are read from)."""
         ids = [] if ids is None else [int(i) for i in ids]
         buf = (_u64 * len(ids))(*ids) if ids else None
         return _json(
             _lib.ifc_model_geometry_json(self._h, buf, len(ids), _options(options))
         )
+
+    def texture(self, texture, **options):
+        """The image of a texture (an ``IfcSurfaceTexture`` id): PNG or JPEG
+        bytes."""
+        data = _vp()
+        size = _size()
+        _check(
+            _lib.ifc_model_texture(
+                self._h, int(texture), _options(options), ctypes.byref(data), ctypes.byref(size)
+            )
+        )
+        try:
+            return ctypes.string_at(data, size.value)
+        finally:
+            _lib.ifc_bytes_free(data, size)
 
     def location(self, **options):
         """Units, georeferencing (map conversion, CRS, offsets, rotation,
@@ -778,8 +797,10 @@ class GeometryParser:
     ifc_model_geometry_stream): ``push(chunk)`` takes the bytes as they come
     and calls ``on_shape`` with each complete product, a dict with
     ``product``, ``placement`` (16 floats by column), ``pieces`` (``item``,
-    ``color`` or None, ``positions`` as ``array('f')`` in product
-    coordinates, ``indices`` as ``array('I')``) and ``errors``."""
+    ``color`` or None, ``texture`` or None, ``repeat`` (s, t) when
+    textured, ``positions`` as ``array('f')`` in product coordinates,
+    ``uv`` as ``array('f')`` (s, t, t up) or None, ``indices`` as
+    ``array('I')``) and ``errors``."""
 
     def __init__(self, on_shape):
         self._on_shape = on_shape
@@ -796,10 +817,10 @@ class GeometryParser:
         pieces = struct.unpack_from("<I", b, p)[0]
         p += 4
         for _ in range(pieces):
-            if p + 32 > end:
+            if p + 44 > end:
                 return None
-            v, t = struct.unpack_from("<II", b, p + 24)
-            p += 32 + v * 12 + t * 12
+            flags, v, t = struct.unpack_from("<III", b, p + 32)
+            p += 44 + v * 12 + (v * 8 if flags & 1 else 0) + t * 12
         if p + 4 > end:
             return None
         errors = struct.unpack_from("<I", b, p)[0]
@@ -821,25 +842,35 @@ class GeometryParser:
         for _ in range(count):
             item = struct.unpack_from("<Q", b, p)[0]
             color = list(struct.unpack_from("<4f", b, p + 8))
-            v, t = struct.unpack_from("<II", b, p + 24)
-            p += 32
+            texture, flags, v, t = struct.unpack_from("<QIII", b, p + 24)
+            p += 44
             positions = array.array("f")
             positions.frombytes(bytes(b[p : p + v * 12]))
             p += v * 12
+            uv = None
+            if flags & 1:
+                uv = array.array("f")
+                uv.frombytes(bytes(b[p : p + v * 8]))
+                p += v * 8
             indices = array.array("I")
             indices.frombytes(bytes(b[p : p + t * 12]))
             p += t * 12
             if sys.byteorder == "big":
                 positions.byteswap()
                 indices.byteswap()
-            pieces.append(
-                {
-                    "item": item,
-                    "color": None if color[3] < 0 else color,
-                    "positions": positions,
-                    "indices": indices,
-                }
-            )
+                if uv is not None:
+                    uv.byteswap()
+            piece = {
+                "item": item,
+                "color": None if color[3] < 0 else color,
+                "texture": texture if flags & 1 else None,
+                "positions": positions,
+                "uv": uv,
+                "indices": indices,
+            }
+            if flags & 1:
+                piece["repeat"] = (bool(flags & 2), bool(flags & 4))
+            pieces.append(piece)
         errors = []
         count = struct.unpack_from("<I", b, p)[0]
         p += 4
@@ -857,8 +888,8 @@ class GeometryParser:
         b = self._buf
         at = 0
         if not self._header:
-            if bytes(b[:8]) != b"IFCGEOM\0" or struct.unpack_from("<I", b, 8)[0] != 1:
-                raise ValueError("not an ifcforge geometry stream of version 1")
+            if bytes(b[:8]) != b"IFCGEOM\0" or struct.unpack_from("<I", b, 8)[0] != 2:
+                raise ValueError("not an ifcforge geometry stream of version 2")
             self._header = True
             at = 16
         while True:

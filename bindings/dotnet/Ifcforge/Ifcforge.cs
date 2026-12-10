@@ -48,6 +48,8 @@ public sealed record GeometryOptions
     public bool? Openings { get; init; }
     /// <summary>Whether spaces and spatial zones are included (default false).</summary>
     public bool? Spaces { get; init; }
+    /// <summary>The folder image textures (IfcImageTexture) are read from (default: none read).</summary>
+    public string? TextureDir { get; init; }
 
     internal static string? Json(GeometryOptions? o)
     {
@@ -58,12 +60,18 @@ public sealed record GeometryOptions
         if (o.Angle is not null) j["angle"] = o.Angle;
         if (o.Openings is not null) j["openings"] = o.Openings;
         if (o.Spaces is not null) j["spaces"] = o.Spaces;
+        if (o.TextureDir is not null) j["textureDir"] = o.TextureDir;
         return j.ToJsonString();
     }
 }
 
-/// <summary>A piece of a streamed shape: positions in product coordinates (metres), three indices per triangle.</summary>
-public sealed record GeometryPiece(ulong Item, float[]? Color, float[] Positions, uint[] Indices);
+/// <summary>
+/// A piece of a streamed shape: positions in product coordinates (metres),
+/// three indices per triangle and, when textured, the IfcSurfaceTexture
+/// (see <see cref="Model.Texture"/>), two texture coordinates (s, t, t up)
+/// per position and whether the image repeats along s and t.
+/// </summary>
+public sealed record GeometryPiece(ulong Item, float[]? Color, float[] Positions, uint[] Indices, ulong? Texture = null, float[]? Uv = null, bool RepeatS = true, bool RepeatT = true);
 
 /// <summary>An error met meshing a product: the instance (if known) and the message.</summary>
 public sealed record GeometryError(ulong? Instance, string Message);
@@ -91,8 +99,8 @@ public sealed class GeometryParser(Action<GeometryShape> onShape)
         int at = 0;
         if (!header)
         {
-            if (!b[..8].SequenceEqual("IFCGEOM\0"u8) || BinaryPrimitives.ReadUInt32LittleEndian(b[8..]) != 1)
-                throw new InvalidDataException("not an ifcforge geometry stream of version 1");
+            if (!b[..8].SequenceEqual("IFCGEOM\0"u8) || BinaryPrimitives.ReadUInt32LittleEndian(b[8..]) != 2)
+                throw new InvalidDataException("not an ifcforge geometry stream of version 2");
             header = true;
             at = 16;
         }
@@ -128,8 +136,9 @@ public sealed class GeometryParser(Action<GeometryShape> onShape)
         p += 4;
         for (uint i = 0; i < pieces; i++)
         {
-            if (p + 32 > b.Length) return null;
-            p += 32 + (long)U32(b, (int)p + 24) * 12 + (long)U32(b, (int)p + 28) * 12;
+            if (p + 44 > b.Length) return null;
+            long v = U32(b, (int)p + 36);
+            p += 44 + v * 12 + ((U32(b, (int)p + 32) & 1) != 0 ? v * 8 : 0) + (long)U32(b, (int)p + 40) * 12;
         }
         if (p + 4 > b.Length) return null;
         uint errors = U32(b, (int)p);
@@ -156,15 +165,25 @@ public sealed class GeometryParser(Action<GeometryShape> onShape)
             ulong item = BinaryPrimitives.ReadUInt64LittleEndian(b[p..]);
             var color = new float[4];
             for (int k = 0; k < 4; k++) color[k] = BinaryPrimitives.ReadSingleLittleEndian(b[(p + 8 + k * 4)..]);
-            int v = (int)U32(b, p + 24), t = (int)U32(b, p + 28);
-            p += 32;
+            ulong texture = BinaryPrimitives.ReadUInt64LittleEndian(b[(p + 24)..]);
+            uint flags = U32(b, p + 32);
+            int v = (int)U32(b, p + 36), t = (int)U32(b, p + 40);
+            p += 44;
             var positions = new float[v * 3];
             for (int k = 0; k < positions.Length; k++) positions[k] = BinaryPrimitives.ReadSingleLittleEndian(b[(p + k * 4)..]);
             p += v * 12;
+            float[]? uv = null;
+            if ((flags & 1) != 0)
+            {
+                uv = new float[v * 2];
+                for (int k = 0; k < uv.Length; k++) uv[k] = BinaryPrimitives.ReadSingleLittleEndian(b[(p + k * 4)..]);
+                p += v * 8;
+            }
             var indices = new uint[t * 3];
             for (int k = 0; k < indices.Length; k++) indices[k] = U32(b, p + k * 4);
             p += t * 12;
-            pieces.Add(new GeometryPiece(item, color[3] < 0 ? null : color, positions, indices));
+            pieces.Add(new GeometryPiece(item, color[3] < 0 ? null : color, positions, indices,
+                uv is null ? null : texture, uv, (flags & 2) != 0 || uv is null, (flags & 4) != 0 || uv is null));
         }
         var errors = new List<GeometryError>();
         count = U32(b, p);
@@ -295,6 +314,7 @@ internal static class Native
     [DllImport(Lib)] internal static extern int ifc_model_geometry_write_to(IntPtr m, int format, [MarshalAs(UnmanagedType.LPUTF8Str)] string? options, Write write, IntPtr user, Progress? progress, IntPtr progressUser);
     [DllImport(Lib)] internal static extern IntPtr ifc_model_geometry_json(IntPtr m, ulong[]? ids, nuint count, [MarshalAs(UnmanagedType.LPUTF8Str)] string? options);
     [DllImport(Lib)] internal static extern int ifc_model_geometry_stream(IntPtr m, [MarshalAs(UnmanagedType.LPUTF8Str)] string? options, Write write, IntPtr user, Progress? progress, IntPtr progressUser);
+    [DllImport(Lib)] internal static extern int ifc_model_texture(IntPtr m, ulong texture, [MarshalAs(UnmanagedType.LPUTF8Str)] string? options, out IntPtr data, out nuint len);
     [DllImport(Lib)] internal static extern IntPtr ifc_model_location_json(IntPtr m, [MarshalAs(UnmanagedType.LPUTF8Str)] string? options);
 
     internal static IfcException Error() =>
@@ -755,13 +775,31 @@ public sealed class Model : IDisposable
     /// <summary>
     /// The shapes of products (<paramref name="ids"/>, or every product):
     /// per product the placement (16 numbers by column) and the pieces,
-    /// each with item, color [r, g, b, a] or null, positions [x, y, z, ...]
-    /// in product coordinates (metres) and indices [i, j, k, ...], and errors.
+    /// each with item, color [r, g, b, a] or null, texture (an
+    /// IfcSurfaceTexture, see <see cref="Texture"/>) or null, positions
+    /// [x, y, z, ...] in product coordinates (metres), uv [s, t, ...] when
+    /// textured and indices [i, j, k, ...], and errors.
     /// </summary>
     public JsonArray Geometry(IEnumerable<ulong>? ids = null, GeometryOptions? options = null)
     {
         var list = ids is null ? [] : System.Linq.Enumerable.ToArray(ids);
         return (JsonArray)Native.Json(Native.ifc_model_geometry_json(H, list.Length == 0 ? null : list, (nuint)list.Length, GeometryOptions.Json(options)))!;
+    }
+
+    /// <summary>The image of a texture (an IfcSurfaceTexture id): PNG or JPEG bytes.</summary>
+    public byte[] Texture(ulong texture, GeometryOptions? options = null)
+    {
+        Native.Check(Native.ifc_model_texture(H, texture, GeometryOptions.Json(options), out var data, out var len));
+        try
+        {
+            var bytes = new byte[(int)len];
+            Marshal.Copy(data, bytes, 0, (int)len);
+            return bytes;
+        }
+        finally
+        {
+            Native.ifc_bytes_free(data, len);
+        }
     }
 
     /// <summary>Units, georeferencing (map conversion, CRS, offsets, rotation, scale), site and the frame of the results.</summary>

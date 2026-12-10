@@ -818,10 +818,15 @@ impl Engine<'_> {
         }
         for piece in &mut shape.pieces {
             let closed = !self.piece_is_surface(piece.item);
+            let before = (!piece.mesh.uv.is_empty()).then(|| piece.mesh.clone());
             for c in &cutters {
                 piece.mesh = boolean_with(&piece.mesh, c, BoolOp::Difference, closed, true);
             }
             piece.mesh.compact();
+            // Texture coordinates from the faces the cut ones come from.
+            if let Some(src) = before {
+                crate::texture::carry_uv(&src, &mut piece.mesh);
+            }
         }
     }
 }

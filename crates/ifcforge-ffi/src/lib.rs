@@ -613,7 +613,7 @@ pub const GEOMETRY_OBJ: i32 = 1;
 
 /// Geometry options from JSON (`null` or absent fields: the defaults):
 /// `{"coordinates": "map"|"project", "tolerance": metres, "angle": radians,
-/// "openings": bool, "spaces": bool}`.
+/// "openings": bool, "spaces": bool, "textureDir": path}`.
 pub fn geometry_options(json: Option<&str>) -> Result<ifcforge_geometry::Options> {
     let mut o = ifcforge_geometry::Options::default();
     let Some(text) = json.filter(|t| !t.trim().is_empty()) else {
@@ -654,6 +654,13 @@ pub fn geometry_options(json: Option<&str>) -> Result<ifcforge_geometry::Options
                 o.openings = v.as_bool().ok_or_else(|| argument("openings: a boolean"))?
             }
             "spaces" => o.spaces = v.as_bool().ok_or_else(|| argument("spaces: a boolean"))?,
+            "textureDir" => {
+                o.texture_dir = Some(
+                    v.as_str()
+                        .ok_or_else(|| argument("textureDir: a folder path"))?
+                        .into(),
+                )
+            }
             other => return Err(argument(format!("options: unknown field '{other}'"))),
         }
     }
@@ -785,7 +792,16 @@ pub fn geometry_json(h: &Handle, ids: &[u64], options: Option<&str>) -> Result<S
             let color = p.color.map_or("null".into(), |c| {
                 format!("[{},{},{},{}]", c.r, c.g, c.b, c.a)
             });
-            let _ = write!(s, "{{\"item\":{},\"color\":{color},\"positions\":[", p.item);
+            let textured = p.texture.is_some() && mesh.uv.len() == mesh.positions.len();
+            let texture = p
+                .texture
+                .filter(|_| textured)
+                .map_or("null".into(), |t| t.to_string());
+            let _ = write!(
+                s,
+                "{{\"item\":{},\"color\":{color},\"texture\":{texture},\"positions\":[",
+                p.item
+            );
             for (i, v) in mesh.positions.iter().enumerate() {
                 let _ = write!(
                     s,
@@ -795,6 +811,18 @@ pub fn geometry_json(h: &Handle, ids: &[u64], options: Option<&str>) -> Result<S
                     num(v.y),
                     num(v.z)
                 );
+            }
+            if textured {
+                s.push_str("],\"uv\":[");
+                for (i, q) in mesh.uv.iter().enumerate() {
+                    let _ = write!(
+                        s,
+                        "{}{},{}",
+                        if i > 0 { "," } else { "" },
+                        num(q.x),
+                        num(q.y)
+                    );
+                }
             }
             s.push_str("],\"indices\":[");
             for (i, t) in mesh.triangles.iter().enumerate() {
@@ -823,6 +851,16 @@ pub fn geometry_json(h: &Handle, ids: &[u64], options: Option<&str>) -> Result<S
     }
     s.push(']');
     Ok(s)
+}
+
+/// The image of a texture (`IfcSurfaceTexture`): PNG or JPEG bytes.
+pub fn texture_image(h: &Handle, texture: u64, options: Option<&str>) -> Result<Vec<u8>> {
+    let engine = ifcforge_geometry::Engine::new(&h.model, geometry_options(options)?);
+    engine.texture(texture).map(|t| t.data).ok_or_else(|| {
+        Error::from(ModelError::NotFound(format!(
+            "#{texture}: no texture image can be read"
+        )))
+    })
 }
 
 /// Units, georeferencing, site and the frame of the results as JSON.

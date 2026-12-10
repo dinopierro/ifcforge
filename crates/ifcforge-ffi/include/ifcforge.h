@@ -264,7 +264,8 @@ int32_t ifc_model_write_to(const IfcModel *m, int32_t format, IfcWrite write,
  * map coordinates when the file is georeferenced (else project ones).
  * options is JSON or NULL: {"coordinates": "map"|"project", "tolerance":
  * metres (default 0.001), "angle": radians (0.2), "openings": true,
- * "spaces": false}. Progress stage: "geometry" (products). */
+ * "spaces": false, "textureDir": the folder image textures are read from
+ * (default: none)}. Progress stage: "geometry" (products). */
 #define IFC_GEOMETRY_GLB 0 /* glTF 2.0 binary, a node per product, y up */
 #define IFC_GEOMETRY_OBJ 1 /* Wavefront OBJ, z up, double precision */
 int32_t ifc_model_geometry_write(const IfcModel *m, int32_t format,
@@ -276,12 +277,16 @@ int32_t ifc_model_geometry_write_to(const IfcModel *m, int32_t format,
                                     void *user, IfcProgress progress,
                                     void *progress_user);
 /* Streams every product's shape to write, in binary (little-endian): a
- * 16-byte header ("IFCGEOM\0", the format version 1 as uint32, 4 zero
+ * 16-byte header ("IFCGEOM\0", the format version 2 as uint32, 4 zero
  * bytes), then a record per product, every record a multiple of 4 bytes:
  *   uint64 product, double[16] placement by column (product to output
  *   coordinates), uint32 pieces; per piece: uint64 item, float[4] colour
- *   (all -1: none), uint32 vertices, uint32 triangles, float[3] per vertex
- *   (product coordinates, metres), uint32[3] per triangle;
+ *   (all -1: none), uint64 texture (an IfcSurfaceTexture, UINT64_MAX:
+ *   none), uint32 flags (bit 0: texture coordinates follow the vertices,
+ *   bit 1: the image repeats along s, bit 2: along t), uint32 vertices,
+ *   uint32 triangles, float[3] per vertex (product coordinates, metres),
+ *   float[2] per vertex when bit 0 is set (s, t; t up), uint32[3] per
+ *   triangle;
  *   uint32 errors; per error: uint64 instance (UINT64_MAX: none), uint32
  *   length, the UTF-8 message, zero bytes to a multiple of 4.
  * A product is meshed, written and forgotten before the next one. */
@@ -289,11 +294,18 @@ int32_t ifc_model_geometry_stream(const IfcModel *m, const char *options,
                                   IfcWrite write, void *user,
                                   IfcProgress progress, void *progress_user);
 /* [{"product", "placement": 16 numbers by column, "pieces": [{"item",
- * "color": [r,g,b,a] or null, "positions": [x,y,z,...] in product
- * coordinates (metres), "indices": [i,j,k,...]}], "errors": [...]}] for
+ * "color": [r,g,b,a] or null, "texture": id or null, "positions":
+ * [x,y,z,...] in product coordinates (metres), "uv": [s,t,...] (when
+ * textured), "indices": [i,j,k,...]}], "errors": [...]}] for
  * ids[0..count], or every product when count is 0. */
 char *ifc_model_geometry_json(const IfcModel *m, const uint64_t *ids,
                               size_t count, const char *options);
+/* The image of a texture (an IfcSurfaceTexture), PNG or JPEG, in *data and
+ * *len (free with ifc_bytes_free): a blob, pixels (written as PNG) or an
+ * image file under options' "textureDir". IFC_ERR_NOT_FOUND when none can
+ * be read. */
+int32_t ifc_model_texture(const IfcModel *m, uint64_t texture,
+                          const char *options, uint8_t **data, size_t *len);
 /* {"units", "coordinates", "frame", "world", "georeference": {"method",
  * "crs", "eastings", "northings", "orthogonalHeight", "rotation", "scale",
  * "factors", "toMap", "notes"} or null, "site", "trueNorth"}. */

@@ -22,15 +22,20 @@ const VERTEX = `#version 300 es
 in vec3 position;
 in vec4 color;
 in uint slot;
+in vec2 uv;
 uniform mat4 viewProjection;
 uniform highp usampler2D state;
 out vec3 world;
 out vec4 tint;
+out vec2 st;
+out float plain;
 flat out uint id;
 void main() {
   uint s = texelFetch(state, ivec2(int(slot % ${ROW}u), int(slot / ${ROW}u)), 0).r;
   world = position;
   id = slot;
+  st = uv;
+  plain = s == ${SELECTED}u ? 1.0 : 0.0;
   tint = s == ${SELECTED}u ? vec4(0.15, 0.55, 1.0, max(color.a, 0.85)) : color;
   gl_Position = s == ${HIDDEN}u ? vec4(2.0, 2.0, 2.0, 1.0) : viewProjection * vec4(position, 1.0);
 }`;
@@ -39,17 +44,23 @@ const SHADE = `#version 300 es
 precision highp float;
 in vec3 world;
 in vec4 tint;
+in vec2 st;
+in float plain;
 flat in uint id;
 uniform vec3 eye;
+uniform sampler2D image;
+uniform bool textured;
 out vec4 outColor;
 void main() {
+  // Images are uploaded top row first; IFC texture coordinates have t up.
+  vec4 base = textured && plain < 0.5 ? tint * texture(image, vec2(st.x, 1.0 - st.y)) : tint;
   vec3 n = normalize(cross(dFdx(world), dFdy(world)));
   if (dot(n, eye - world) < 0.0) n = -n;
   vec3 light = normalize(vec3(0.35, 0.25, 0.9));
   float diffuse = max(dot(n, light), 0.0);
   float rim = max(dot(n, normalize(eye - world)), 0.0);
   float l = 0.38 + 0.45 * diffuse + 0.17 * rim;
-  outColor = vec4(tint.rgb * l, tint.a);
+  outColor = vec4(base.rgb * l, base.a);
 }`;
 
 const PICK = (positions) => `#version 300 es
@@ -79,10 +90,11 @@ function program(vs, fs) {
   gl.bindAttribLocation(p, 0, "position");
   gl.bindAttribLocation(p, 1, "color");
   gl.bindAttribLocation(p, 2, "slot");
+  gl.bindAttribLocation(p, 3, "uv");
   gl.linkProgram(p);
   if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
   const u = (n) => gl.getUniformLocation(p, n);
-  return { p, viewProjection: u("viewProjection"), state: u("state"), eye: u("eye") };
+  return { p, viewProjection: u("viewProjection"), state: u("state"), eye: u("eye"), image: u("image"), textured: u("textured") };
 }
 
 const floatTargets = !!(gl && gl.getExtension("EXT_color_buffer_float"));
@@ -91,8 +103,48 @@ const pick = gl && program(VERTEX, PICK(floatTargets));
 
 // --- Scene ----------------------------------------------------------------
 
-/// Batches on the GPU: vertex array, index count, transparency.
+/// Batches on the GPU: vertex array, index count, transparency, texture.
 let batches = [];
+/// Textures on the GPU by IfcSurfaceTexture: a white pixel until the image
+/// is decoded.
+const textures = new Map();
+
+function textureEntry(id) {
+  let t = textures.get(id);
+  if (!t) {
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 255]));
+    t = { tex, repeat: [true, true], ready: false };
+    textures.set(id, t);
+  }
+  return t;
+}
+
+function wrap(t) {
+  gl.bindTexture(gl.TEXTURE_2D, t.tex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, t.repeat[0] ? gl.REPEAT : gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, t.repeat[1] ? gl.REPEAT : gl.CLAMP_TO_EDGE);
+}
+
+async function addTexture(msg) {
+  const t = textureEntry(msg.id);
+  wrap(t);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  try {
+    const image = await createImageBitmap(new Blob([msg.data], { type: msg.mime }));
+    if (textures.get(msg.id) !== t) return; // another model since
+    gl.bindTexture(gl.TEXTURE_2D, t.tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    image.close();
+    t.ready = true;
+    redraw();
+  } catch (e) {
+    // An image the browser cannot decode: the pieces keep their colour.
+  }
+}
 /// Per slot: product id, entity, state.
 let products = [];
 let entities = [];
@@ -113,6 +165,8 @@ function clearScene() {
     for (const buf of b.buffers) gl.deleteBuffer(buf);
   }
   batches = [];
+  for (const t of textures.values()) gl.deleteTexture(t.tex);
+  textures.clear();
   products = [];
   entities = [];
   states = new Uint8Array(0);
@@ -142,9 +196,15 @@ function addBatch(msg) {
   const s = buffer(gl.ARRAY_BUFFER, msg.slots);
   gl.enableVertexAttribArray(2);
   gl.vertexAttribIPointer(2, 1, gl.UNSIGNED_INT, 0, 0);
-  const i = buffer(gl.ELEMENT_ARRAY_BUFFER, msg.indices);
+  const buffers = [p, c, s];
+  if (msg.uv) {
+    buffers.push(buffer(gl.ARRAY_BUFFER, msg.uv));
+    gl.enableVertexAttribArray(3);
+    gl.vertexAttribPointer(3, 2, gl.FLOAT, false, 0, 0);
+  }
+  buffers.push(buffer(gl.ELEMENT_ARRAY_BUFFER, msg.indices));
   gl.bindVertexArray(null);
-  batches.push({ vao, count: msg.indices.length, transparent: msg.transparent, buffers: [p, c, s, i] });
+  batches.push({ vao, count: msg.indices.length, transparent: msg.transparent, texture: msg.uv ? msg.texture : null, buffers });
   // The bounds grow with each batch, so the view can follow the loading;
   // each product's own bounds serve fitting the selection or what is shown.
   const P = msg.positions;
@@ -314,6 +374,8 @@ function drawWith(prog, mats, opaqueOnly) {
   gl.activeTexture(gl.TEXTURE0);
   gl.bindTexture(gl.TEXTURE_2D, stateTexture);
   gl.uniform1i(prog.state, 0);
+  // Two samplers of different kinds never share a unit.
+  if (prog.image) gl.uniform1i(prog.image, 1);
   for (const pass of opaqueOnly ? [false] : [false, true]) {
     if (pass) {
       gl.enable(gl.BLEND);
@@ -322,6 +384,15 @@ function drawWith(prog, mats, opaqueOnly) {
     }
     for (const b of batches) {
       if (!opaqueOnly && b.transparent !== pass) continue;
+      if (prog.textured) {
+        const t = b.texture === null ? null : textures.get(b.texture);
+        gl.uniform1i(prog.textured, t ? 1 : 0);
+        if (t) {
+          gl.activeTexture(gl.TEXTURE1);
+          gl.bindTexture(gl.TEXTURE_2D, t.tex);
+          gl.activeTexture(gl.TEXTURE0);
+        }
+      }
       gl.bindVertexArray(b.vao);
       gl.drawElements(gl.TRIANGLES, b.count, gl.UNSIGNED_INT, 0);
     }
@@ -615,6 +686,12 @@ function onMessage(event) {
     addProducts(m);
   } else if (m.type === "batch") {
     addBatch(m);
+  } else if (m.type === "texture") {
+    addTexture(m);
+  } else if (m.type === "repeat") {
+    const t = textureEntry(m.id);
+    if (m.repeat) t.repeat = m.repeat;
+    wrap(t);
   } else if (m.type === "done") {
     origin = m.origin;
     const seconds = ((performance.now() - opened) / 1000).toFixed(1);

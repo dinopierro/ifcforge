@@ -496,6 +496,90 @@ fn crane_rails_and_bezier_curves() {
     near("Bezier top", b.max.y, 0.85, 0.002);
 }
 
+/// tests/data/textures.ifc: every way a texture reaches a mesh, and the
+/// images.
+#[test]
+fn textures_and_their_coordinates() {
+    let Some(mut lib) = library() else { return };
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data");
+    let model = Model::open(dir.join("textures.ifc"), &mut lib, OpenOptions::default()).unwrap();
+    let options = Options {
+        texture_dir: Some(dir.clone()),
+        ..Options::default()
+    };
+    let engine = Engine::new(&model, options);
+    let one = |id| {
+        let p = pieces_of(&engine, id);
+        assert_eq!(p.len(), 1, "#{id}");
+        let p = p.into_iter().next().unwrap();
+        assert_eq!(p.mesh.uv.len(), p.mesh.positions.len(), "#{id}");
+        p
+    };
+    let uv_at = |p: &ifcforge_geometry::Piece, x: f64, y: f64, z: f64| {
+        let k = p
+            .mesh
+            .positions
+            .iter()
+            .position(|q| {
+                (q.x - x).abs() < 1e-9 && (q.y - y).abs() < 1e-9 && (q.z - z).abs() < 1e-9
+            })
+            .unwrap_or_else(|| panic!("no corner at {x} {y} {z}"));
+        let q = p.mesh.uv[k];
+        (q.x, q.y)
+    };
+    // A triangle texture map with a PNG blob.
+    let quad = one(100);
+    assert_eq!(quad.texture, Some(20));
+    assert_eq!(uv_at(&quad, 2.0, 1.0, 0.0), (1.0, 1.0));
+    assert_eq!(uv_at(&quad, 2.0, 0.0, 0.0), (1.0, 0.0));
+    // A styled pixel texture projected on a wall, through a door cut.
+    let wall = one(200);
+    assert_eq!(wall.texture, Some(21));
+    near("textured wall", wall.mesh.volume(), 1.98, 1e-9);
+    let mut front = 0;
+    for t in &wall.mesh.triangles {
+        let [a, b, c] = t.map(|i| wall.mesh.positions[i as usize]);
+        let n = (b - a).cross(c - a);
+        if n.y < 0.0 && n.x.abs() < 1e-12 && n.z.abs() < 1e-12 {
+            // The front faces -y: s along x, t up.
+            front += 1;
+            for &i in t {
+                let (p, q) = (wall.mesh.positions[i as usize], wall.mesh.uv[i as usize]);
+                assert!(
+                    (q.x - p.x).abs() < 1e-9 && (q.y - p.z).abs() < 1e-9,
+                    "{p:?} {q:?}"
+                );
+            }
+        }
+    }
+    assert!(front > 0);
+    // A polygonal texture map with an image file.
+    let square = one(300);
+    assert_eq!(square.texture, Some(22));
+    assert_eq!(uv_at(&square, 1.0, 1.0, 5.0), (2.0, 2.0));
+    // A face with an IfcTextureMap.
+    let face = one(400);
+    assert_eq!(face.texture, Some(20));
+    assert_eq!(uv_at(&face, 3.0, 3.0, 10.0), (1.0, 1.0));
+    // A generator (s = x, t = y) and a transform halving them.
+    let block = one(500);
+    assert_eq!(block.texture, Some(94));
+    for (p, q) in block.mesh.positions.iter().zip(&block.mesh.uv) {
+        assert!((q.x - p.x / 2.0).abs() < 1e-12 && (q.y - p.y / 2.0).abs() < 1e-12);
+    }
+    // The images: a blob, pixels written as PNG, and the image file.
+    for id in [20, 21, 22, 94] {
+        let t = engine.texture(id).expect("an image");
+        assert_eq!(t.mime, "image/png");
+        assert!(t.data.starts_with(b"\x89PNG"));
+    }
+    assert!(!engine.texture(21).unwrap().repeat_t);
+    assert_eq!(
+        engine.texture(22).unwrap().data,
+        std::fs::read(dir.join("texture.png")).unwrap()
+    );
+}
+
 /// GLB and OBJ of every sample: well-formed, and every index in range.
 #[test]
 fn exports_are_well_formed() {

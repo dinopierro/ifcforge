@@ -83,7 +83,7 @@ The schemas of the source, the target and the generations in between must be ava
 
 ## Geometry
 
-`ifc_model_geometry_write` and `ifc_model_geometry_write_to` write every product's geometry as GLB (`IFC_GEOMETRY_GLB`) or OBJ (`IFC_GEOMETRY_OBJ`), in memory or streamed, with progress stage `"geometry"`. `ifc_model_geometry_stream` streams every product's shape in a compact binary format, a product at a time, for viewers and large models; the format is described in the header. `ifc_model_geometry_json` gives the shapes of chosen products (or all of them) as JSON, to be drawn or processed by the host in batches. `ifc_model_location_json` gives the units, the georeferencing and the site. Each takes options as JSON or NULL: `{"coordinates": "map" | "project", "tolerance": 0.001, "angle": 0.2, "openings": true, "spaces": false}`. See [geometry](geometry.md).
+`ifc_model_geometry_write` and `ifc_model_geometry_write_to` write every product's geometry as GLB (`IFC_GEOMETRY_GLB`) or OBJ (`IFC_GEOMETRY_OBJ`), in memory or streamed, with progress stage `"geometry"`. `ifc_model_geometry_stream` streams every product's shape in a compact binary format, a product at a time, for viewers and large models; the format is described in the header. `ifc_model_geometry_json` gives the shapes of chosen products (or all of them) as JSON, to be drawn or processed by the host in batches. `ifc_model_location_json` gives the units, the georeferencing and the site. `ifc_model_texture` gives the image (PNG or JPEG) of a texture named by a piece. Each takes options as JSON or NULL: `{"coordinates": "map" | "project", "tolerance": 0.001, "angle": 0.2, "openings": true, "spaces": false, "textureDir": "<folder>"}`. See [geometry](geometry.md).
 
 ## WebAssembly
 

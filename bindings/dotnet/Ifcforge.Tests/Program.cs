@@ -198,6 +198,23 @@ using (var fresh = Model.New(schemas, "IFC4X3_ADD2"))
     Throws(8, () => m.Geometry(options: new GeometryOptions { Tolerance = -1 }), "bad geometry options");
 }
 
+// Textures.
+{
+    string data = Path.Combine(root, "crates", "ifcforge-geometry", "tests", "data");
+    using var m = Model.Open(Path.Combine(data, "textures.ifc"), schemas);
+    var piece = m.Geometry([100])[0]!["pieces"]![0]!;
+    Check((ulong)piece["texture"]! == 20 && piece["uv"]!.AsArray().Count * 3 == piece["positions"]!.AsArray().Count * 2, "texture coordinates");
+    var streamed = new List<GeometryShape>();
+    m.StreamGeometry(streamed.Add);
+    var quad = streamed.Single(s => s.Product == 100).Pieces[0];
+    Check(quad.Texture == 20 && quad.Uv!.Length == quad.Positions.Length / 3 * 2 && quad.RepeatS && quad.RepeatT, "streamed texture coordinates");
+    var wall = streamed.Single(s => s.Product == 200).Pieces[0];
+    Check(wall.Texture == 21 && wall.RepeatS && !wall.RepeatT, "streamed texture repeat");
+    Check(m.Texture(21).Take(4).SequenceEqual(new byte[] { 0x89, (byte)'P', (byte)'N', (byte)'G' }), "pixel texture as PNG");
+    Throws(4, () => m.Texture(22), "image file without a texture folder");
+    Check(m.Texture(22, new GeometryOptions { TextureDir = data }).SequenceEqual(File.ReadAllBytes(Path.Combine(data, "texture.png"))), "image file texture");
+}
+
 // Migration between schema versions.
 {
     var preview = Ifc.MigrationPreview(schemas, "IFC4", "IFC2X3");

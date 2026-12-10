@@ -18,6 +18,8 @@ use crate::{Engine, GeomError};
 pub struct Piece {
     pub mesh: Mesh,
     pub color: Option<Color>,
+    /// The `IfcSurfaceTexture` drawn on it (with `mesh.uv`), if any.
+    pub texture: Option<u64>,
     /// The representation item it comes from.
     pub item: u64,
 }
@@ -278,8 +280,16 @@ impl Engine<'_> {
             let t = target.then_after(&origin);
             let rep = r.need_inst(&source, "MappedRepresentation")?;
             let mut out = Vec::new();
+            let texture = self.item_texture(inst.id);
             for it in r.insts(&rep, "Items")? {
                 for mut p in self.item_depth(&it, depth + 1)? {
+                    if p.texture.is_none()
+                        && let Some(tx) = texture
+                    {
+                        self.generate_uv(&mut p.mesh, tx);
+                        self.transform_uv(&mut p.mesh, tx);
+                        p.texture = Some(tx);
+                    }
                     p.mesh.transform(&t);
                     p.color = p.color.or(color);
                     out.push(p);
@@ -288,17 +298,49 @@ impl Engine<'_> {
             return Ok(out);
         }
         if r.is(inst, "IfcTessellatedFaceSet")
+            && let Some(map) = self.texture_map(inst.id)
+        {
+            let positions = self.face_set_points(inst)?;
+            let (mut mesh, texture) = self.textured_face_set(inst, map, &positions)?;
+            if let Some(tx) = texture {
+                self.transform_uv(&mut mesh, tx);
+            } else {
+                mesh.uv.clear();
+            }
+            return Ok(if mesh.is_empty() {
+                vec![]
+            } else {
+                vec![Piece {
+                    mesh,
+                    color,
+                    texture,
+                    item: inst.id,
+                }]
+            });
+        }
+        if r.is(inst, "IfcTessellatedFaceSet")
             && let Some(faces) = self.face_colors(inst.id)
         {
             return self.coloured_face_set(inst, &faces, color);
         }
-        let mesh = self.solid_depth(inst, depth)?;
+        self.face_texture.set(None);
+        let mut mesh = self.solid_depth(inst, depth)?;
+        // A texture of the item's style, or of its faces' texture maps.
+        let texture = self.item_texture(inst.id).or(self.face_texture.take());
+        match texture {
+            Some(tx) => {
+                self.generate_uv(&mut mesh, tx);
+                self.transform_uv(&mut mesh, tx);
+            }
+            None => mesh.uv.clear(),
+        }
         Ok(if mesh.is_empty() {
             vec![]
         } else {
             vec![Piece {
                 mesh,
                 color,
+                texture,
                 item: inst.id,
             }]
         })
@@ -868,11 +910,34 @@ impl Engine<'_> {
                 holes.remove(k)
             }
         };
-        m.add_polygon(&outer, &holes);
+        match self.face_uv(face, &outer) {
+            Some((uv, texture)) => {
+                // The holes take the coordinates of their nearest corner.
+                let mut all = uv.clone();
+                for h in holes.iter().filter(|h| h.len() >= 3) {
+                    all.extend(h.iter().map(|p| {
+                        (0..outer.len())
+                            .min_by(|&a, &b| {
+                                (outer[a] - *p)
+                                    .length()
+                                    .total_cmp(&(outer[b] - *p).length())
+                            })
+                            .map_or_else(Default::default, |k| uv[k])
+                    }));
+                }
+                m.add_polygon_uv(&outer, &holes, &all);
+                if texture.is_some() {
+                    self.face_texture.set(texture);
+                }
+            }
+            None => {
+                m.add_polygon(&outer, &holes);
+            }
+        }
         Ok(())
     }
 
-    fn face_set_points(&self, inst: &Inst) -> Result<Vec<Vec3>, GeomError> {
+    pub(crate) fn face_set_points(&self, inst: &Inst) -> Result<Vec<Vec3>, GeomError> {
         let r = &self.r;
         let coords = self.point_list(&*r.need_inst(inst, "Coordinates")?)?;
         // IFC4X1+: PnIndex maps indices to coordinates.
@@ -947,6 +1012,7 @@ impl Engine<'_> {
             .map(|(color, mesh)| Piece {
                 mesh,
                 color,
+                texture: None,
                 item: inst.id,
             })
             .collect())
@@ -958,7 +1024,7 @@ impl Engine<'_> {
         let n = positions.len();
         let mut m = Mesh {
             positions,
-            triangles: Vec::new(),
+            ..Mesh::default()
         };
         for t in list(r.attr(inst, "CoordIndex")) {
             let idx: Vec<usize> = list(t)

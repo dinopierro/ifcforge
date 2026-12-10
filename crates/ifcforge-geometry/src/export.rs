@@ -37,8 +37,11 @@ pub struct ExportSummary {
     pub triangles: usize,
     /// Problems with single items or products (the rest is written).
     pub errors: Vec<GeomError>,
-    /// The distinct colours used.
+    /// The distinct colours used by pieces without a texture.
     pub colors: Vec<Color>,
+    /// The distinct colours and textures (`IfcSurfaceTexture`) of textured
+    /// pieces.
+    pub textured: Vec<(Color, u64)>,
 }
 
 /// Called with the products done and their total.
@@ -90,9 +93,12 @@ impl Engine<'_> {
                         .sum::<usize>();
                     s.errors.extend(shape.errors.iter().cloned());
                     for p in &shape.pieces {
-                        let c = p.color.unwrap_or(DEFAULT_COLOR);
-                        if !s.colors.contains(&c) {
-                            s.colors.push(c);
+                        let c = piece_color(p);
+                        match p.texture {
+                            Some(t) if !s.textured.contains(&(c, t)) => s.textured.push((c, t)),
+                            Some(_) => {}
+                            None if !s.colors.contains(&c) => s.colors.push(c),
+                            None => {}
                         }
                     }
                     f(&shape)?;
@@ -129,7 +135,7 @@ impl Engine<'_> {
     ) -> std::io::Result<ExportSummary> {
         let mut header = Vec::with_capacity(16);
         header.extend_from_slice(b"IFCGEOM\0");
-        header.extend_from_slice(&1u32.to_le_bytes());
+        header.extend_from_slice(&STREAM_VERSION.to_le_bytes());
         header.extend_from_slice(&0u32.to_le_bytes());
         out.write_all(&header)?;
         let ids = self.products();
@@ -166,11 +172,30 @@ impl Engine<'_> {
                 for v in c {
                     rec.extend_from_slice(&v.to_le_bytes());
                 }
+                // The texture, and the flags: texture coordinates, repeat
+                // along s, repeat along t.
+                let textured = piece.texture.is_some() && mesh.uv.len() == mesh.positions.len();
+                let texture = piece.texture.filter(|_| textured);
+                let mut flags = 0u32;
+                if let Some(t) = texture {
+                    flags |= 1;
+                    let (rs, rt) = self.texture_repeat(t).unwrap_or((true, true));
+                    flags |= (rs as u32) << 1 | (rt as u32) << 2;
+                }
+                rec.extend_from_slice(&texture.unwrap_or(u64::MAX).to_le_bytes());
+                rec.extend_from_slice(&flags.to_le_bytes());
                 rec.extend_from_slice(&(mesh.positions.len() as u32).to_le_bytes());
                 rec.extend_from_slice(&(mesh.triangles.len() as u32).to_le_bytes());
                 for p in &mesh.positions {
                     for v in [p.x, p.y, p.z] {
                         rec.extend_from_slice(&(v as f32).to_le_bytes());
+                    }
+                }
+                if texture.is_some() {
+                    for q in &mesh.uv {
+                        for v in [q.x, q.y] {
+                            rec.extend_from_slice(&(v as f32).to_le_bytes());
+                        }
                     }
                 }
                 for t in &mesh.triangles {
@@ -225,6 +250,7 @@ impl Engine<'_> {
             writeln!(out, "mtllib {lib}")?;
         }
         let mut base = 1usize;
+        let mut base_vt = 1usize;
         let mut line = String::new();
         let summary = self.for_each_shape(progress, |shape| {
             let (entity, gid) = self.label(shape.product);
@@ -232,29 +258,48 @@ impl Engine<'_> {
             for p in &shape.pieces {
                 let mut mesh = p.mesh.clone();
                 mesh.compact();
-                writeln!(
-                    out,
-                    "usemtl {}",
-                    material_name(p.color.unwrap_or(DEFAULT_COLOR))
-                )?;
+                let textured = p.texture.is_some() && mesh.uv.len() == mesh.positions.len();
+                let name = match p.texture {
+                    Some(t) if textured => textured_material_name(piece_color(p), t),
+                    _ => material_name(piece_color(p)),
+                };
+                writeln!(out, "usemtl {name}")?;
                 for v in &mesh.positions {
                     let w = shape.placement.point(*v);
                     line.clear();
                     let _ = writeln!(line, "v {} {} {}", w.x, w.y, w.z);
                     out.write_all(line.as_bytes())?;
                 }
+                if textured {
+                    for q in &mesh.uv {
+                        line.clear();
+                        let _ = writeln!(line, "vt {} {}", q.x, q.y);
+                        out.write_all(line.as_bytes())?;
+                    }
+                }
                 for t in &mesh.triangles {
                     line.clear();
-                    let _ = writeln!(
-                        line,
-                        "f {} {} {}",
-                        t[0] as usize + base,
-                        t[1] as usize + base,
-                        t[2] as usize + base
-                    );
+                    let [a, b, c] = t.map(|i| i as usize);
+                    if textured {
+                        let _ = writeln!(
+                            line,
+                            "f {}/{} {}/{} {}/{}",
+                            a + base,
+                            a + base_vt,
+                            b + base,
+                            b + base_vt,
+                            c + base,
+                            c + base_vt
+                        );
+                    } else {
+                        let _ = writeln!(line, "f {} {} {}", a + base, b + base, c + base);
+                    }
                     out.write_all(line.as_bytes())?;
                 }
                 base += mesh.positions.len();
+                if textured {
+                    base_vt += mesh.uv.len();
+                }
             }
             Ok(())
         })?;
@@ -287,30 +332,90 @@ impl Engine<'_> {
         let mut meshes = String::new();
         let mut accessors = String::new();
         let mut views = String::new();
-        let mut materials: HashMap<[u32; 4], usize> = HashMap::new();
-        let mut material_list: Vec<Color> = Vec::new();
-        let (mut n_nodes, mut n_meshes, mut n_acc) = (0usize, 0usize, 0usize);
+        let mut materials: HashMap<([u32; 4], Option<usize>), usize> = HashMap::new();
+        let mut material_list: Vec<(Color, Option<usize>)> = Vec::new();
+        // glTF texture index by IfcSurfaceTexture (None: unreadable), and
+        // the images, textures and samplers written.
+        let mut tex_index: HashMap<u64, Option<usize>> = HashMap::new();
+        let (mut images, mut textures, mut samplers) =
+            (String::new(), String::new(), String::new());
+        let mut n_textures = 0usize;
+        let (mut n_nodes, mut n_meshes, mut n_acc, mut n_views) = (0usize, 0usize, 0usize, 0usize);
         let mut child_ids = String::new();
         let mut buf: Vec<u8> = Vec::new();
         let summary = self.for_each_shape(progress, |shape| {
-            // Pieces grouped by colour, as primitives of one mesh.
-            let mut groups: Vec<(Color, crate::mesh::Mesh)> = Vec::new();
+            // Pieces grouped by colour and texture, as primitives of one mesh.
+            let mut groups: Vec<(Color, Option<usize>, crate::mesh::Mesh)> = Vec::new();
             for p in &shape.pieces {
-                let c = p.color.unwrap_or(DEFAULT_COLOR);
-                match groups.iter_mut().find(|g| g.0 == c) {
-                    Some(g) => g.1.append(&p.mesh),
-                    None => groups.push((c, p.mesh.clone())),
+                let c = piece_color(p);
+                let tex = match p.texture {
+                    Some(t) if p.mesh.uv.len() == p.mesh.positions.len() => {
+                        if let std::collections::hash_map::Entry::Vacant(e) = tex_index.entry(t) {
+                            // The image goes into the binary chunk once.
+                            let k = match self.texture(t) {
+                                Some(img) => {
+                                    let sep = |s: &String| if s.is_empty() { "" } else { "," };
+                                    let pad = (4 - img.data.len() % 4) % 4;
+                                    scratch.write_all(&img.data)?;
+                                    scratch.write_all(&[0u8; 3][..pad])?;
+                                    let _ = write!(
+                                        views,
+                                        "{}{{\"buffer\":0,\"byteOffset\":{},\"byteLength\":{}}}",
+                                        sep(&views),
+                                        bin_len,
+                                        img.data.len()
+                                    );
+                                    bin_len += (img.data.len() + pad) as u64;
+                                    let _ = write!(
+                                        images,
+                                        "{}{{\"bufferView\":{},\"mimeType\":\"{}\"}}",
+                                        sep(&images),
+                                        n_views,
+                                        img.mime
+                                    );
+                                    n_views += 1;
+                                    let wrap = |r: bool| if r { 10497 } else { 33071 };
+                                    let _ = write!(
+                                        samplers,
+                                        "{}{{\"wrapS\":{},\"wrapT\":{}}}",
+                                        sep(&samplers),
+                                        wrap(img.repeat_s),
+                                        wrap(img.repeat_t)
+                                    );
+                                    let _ = write!(
+                                        textures,
+                                        "{}{{\"sampler\":{n_textures},\"source\":{n_textures}}}",
+                                        sep(&textures)
+                                    );
+                                    n_textures += 1;
+                                    Some(n_textures - 1)
+                                }
+                                None => None,
+                            };
+                            e.insert(k);
+                        }
+                        tex_index[&t]
+                    }
+                    _ => None,
+                };
+                let mut mesh = p.mesh.clone();
+                if tex.is_none() {
+                    mesh.uv.clear();
+                }
+                match groups.iter_mut().find(|g| g.0 == c && g.1 == tex) {
+                    Some(g) => g.2.append(&mesh),
+                    None => groups.push((c, tex, mesh)),
                 }
             }
             let mut prims = String::new();
-            for (c, mut mesh) in groups {
+            for (c, tex, mut mesh) in groups {
                 mesh.compact();
                 if mesh.triangles.is_empty() {
                     continue;
                 }
                 let key = [c.r.to_bits(), c.g.to_bits(), c.b.to_bits(), c.a.to_bits()];
-                let mat = *materials.entry(key).or_insert_with(|| {
-                    material_list.push(c);
+                let mat = *materials.entry((key, tex)).or_insert_with(|| {
+                    material_list.push((c, tex));
                     material_list.len() - 1
                 });
                 // Positions.
@@ -325,25 +430,48 @@ impl Engine<'_> {
                     }
                 }
                 let pos_len = buf.len();
+                // Texture coordinates, t down as glTF has it.
+                let textured = tex.is_some() && mesh.uv.len() == mesh.positions.len();
+                if textured {
+                    for q in &mesh.uv {
+                        buf.extend_from_slice(&(q.x as f32).to_le_bytes());
+                        buf.extend_from_slice(&((1.0 - q.y) as f32).to_le_bytes());
+                    }
+                }
+                let uv_len = buf.len() - pos_len;
                 for t in &mesh.triangles {
                     for i in t {
                         buf.extend_from_slice(&i.to_le_bytes());
                     }
                 }
-                let idx_len = buf.len() - pos_len;
+                let idx_len = buf.len() - pos_len - uv_len;
                 scratch.write_all(&buf)?;
                 let sep = |s: &String| if s.is_empty() { "" } else { "," };
                 let _ = write!(
                     views,
-                    "{}{{\"buffer\":0,\"byteOffset\":{},\"byteLength\":{},\"target\":34962}},{{\"buffer\":0,\"byteOffset\":{},\"byteLength\":{},\"target\":34963}}",
+                    "{}{{\"buffer\":0,\"byteOffset\":{},\"byteLength\":{},\"target\":34962}}",
                     sep(&views),
                     bin_len,
-                    pos_len,
-                    bin_len + pos_len as u64,
+                    pos_len
+                );
+                if textured {
+                    let _ = write!(
+                        views,
+                        ",{{\"buffer\":0,\"byteOffset\":{},\"byteLength\":{},\"target\":34962}}",
+                        bin_len + pos_len as u64,
+                        uv_len
+                    );
+                }
+                let _ = write!(
+                    views,
+                    ",{{\"buffer\":0,\"byteOffset\":{},\"byteLength\":{},\"target\":34963}}",
+                    bin_len + (pos_len + uv_len) as u64,
                     idx_len
                 );
                 bin_len += buf.len() as u64;
-                let view = n_acc; // two views per primitive, like accessors
+                let view = n_views;
+                let idx_view = if textured { view + 2 } else { view + 1 };
+                n_views = idx_view + 1;
                 let _ = write!(
                     accessors,
                     "{}{{\"bufferView\":{},\"componentType\":5126,\"count\":{},\"type\":\"VEC3\",\"min\":[{},{},{}],\"max\":[{},{},{}]}},{{\"bufferView\":{},\"componentType\":5125,\"count\":{},\"type\":\"SCALAR\"}}",
@@ -356,18 +484,27 @@ impl Engine<'_> {
                     hi[0],
                     hi[1],
                     hi[2],
-                    view + 1,
+                    idx_view,
                     mesh.triangles.len() * 3
                 );
+                let mut attributes = format!("\"POSITION\":{n_acc}");
+                let indices = n_acc + 1;
+                n_acc += 2;
+                if textured {
+                    let _ = write!(
+                        accessors,
+                        ",{{\"bufferView\":{},\"componentType\":5126,\"count\":{},\"type\":\"VEC2\"}}",
+                        view + 1,
+                        mesh.uv.len()
+                    );
+                    let _ = write!(attributes, ",\"TEXCOORD_0\":{n_acc}");
+                    n_acc += 1;
+                }
                 let _ = write!(
                     prims,
-                    "{}{{\"attributes\":{{\"POSITION\":{}}},\"indices\":{},\"material\":{}}}",
-                    sep(&prims),
-                    n_acc,
-                    n_acc + 1,
-                    mat
+                    "{}{{\"attributes\":{{{attributes}}},\"indices\":{indices},\"material\":{mat}}}",
+                    sep(&prims)
                 );
-                n_acc += 2;
             }
             if prims.is_empty() {
                 return Ok(());
@@ -414,13 +551,14 @@ impl Engine<'_> {
         .then_after(&Transform::translation(origin));
         let mats: Vec<String> = material_list
             .iter()
-            .map(|c| {
+            .map(|(c, tex)| {
                 format!(
-                    "{{\"pbrMetallicRoughness\":{{\"baseColorFactor\":[{},{},{},{}],\"metallicFactor\":0,\"roughnessFactor\":1}},\"doubleSided\":true{}}}",
+                    "{{\"pbrMetallicRoughness\":{{\"baseColorFactor\":[{},{},{},{}],{}\"metallicFactor\":0,\"roughnessFactor\":1}},\"doubleSided\":true{}}}",
                     c.r,
                     c.g,
                     c.b,
                     c.a,
+                    tex.map_or(String::new(), |t| format!("\"baseColorTexture\":{{\"index\":{t}}},")),
                     if c.a < 1.0 { ",\"alphaMode\":\"BLEND\"" } else { "" }
                 )
             })
@@ -450,6 +588,12 @@ impl Engine<'_> {
                 ",\"meshes\":[{meshes}],\"materials\":[{}],\"accessors\":[{accessors}],\"bufferViews\":[{views}],\"buffers\":[{{\"byteLength\":{bin_len}}}]",
                 mats.join(",")
             );
+            if n_textures > 0 {
+                let _ = write!(
+                    json,
+                    ",\"images\":[{images}],\"textures\":[{textures}],\"samplers\":[{samplers}]"
+                );
+            }
         }
         json.push('}');
         while json.len() % 4 != 0 {
@@ -488,8 +632,17 @@ impl Engine<'_> {
     }
 }
 
-/// The material library of the colours an OBJ export can use.
-pub fn obj_materials(colors: &[Color]) -> String {
+/// The version of the binary geometry stream of `Engine::write_stream`.
+pub const STREAM_VERSION: u32 = 2;
+
+/// The material library of the colours an OBJ export can use, and of its
+/// textured materials: each with its colour, texture and the image file
+/// (next to the library) given by `image`.
+pub fn obj_materials(
+    colors: &[Color],
+    textured: &[(Color, u64)],
+    image: impl Fn(u64) -> Option<String>,
+) -> String {
     let mut s = String::new();
     for c in colors.iter().chain(std::iter::once(&DEFAULT_COLOR)) {
         let _ = writeln!(
@@ -502,7 +655,41 @@ pub fn obj_materials(colors: &[Color]) -> String {
             c.a
         );
     }
+    for (c, t) in textured {
+        let _ = write!(
+            s,
+            "newmtl {}\nKd {} {} {}\nd {}\n",
+            textured_material_name(*c, *t),
+            c.r,
+            c.g,
+            c.b,
+            c.a
+        );
+        if let Some(file) = image(*t) {
+            let _ = writeln!(s, "map_Kd {file}");
+        }
+        s.push('\n');
+    }
     s
+}
+
+/// The colour of a piece in exports: white under a texture without one.
+fn piece_color(p: &crate::solid::Piece) -> Color {
+    match (p.color, p.texture) {
+        (Some(c), _) => c,
+        (None, Some(_)) => Color {
+            r: 1.0,
+            g: 1.0,
+            b: 1.0,
+            a: 1.0,
+        },
+        (None, None) => DEFAULT_COLOR,
+    }
+}
+
+/// `t<texture>_c_rrggbbaa`.
+pub fn textured_material_name(c: Color, texture: u64) -> String {
+    format!("t{texture}_{}", material_name(c))
 }
 
 /// `c_rrggbbaa`.

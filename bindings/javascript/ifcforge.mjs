@@ -58,8 +58,9 @@ export function geometryParser(onShape) {
     const pieces = dv.getUint32(p, true);
     p += 4;
     for (let i = 0; i < pieces; i++) {
-      if (p + 32 > end) return { need: p + 32 - at };
-      p += 32 + dv.getUint32(p + 24, true) * 12 + dv.getUint32(p + 28, true) * 12;
+      if (p + 44 > end) return { need: p + 44 - at };
+      const v = dv.getUint32(p + 36, true);
+      p += 44 + v * 12 + (dv.getUint32(p + 32, true) & 1 ? v * 8 : 0) + dv.getUint32(p + 40, true) * 12;
     }
     if (p + 4 > end) return { need: p + 4 - at };
     const errors = dv.getUint32(p, true);
@@ -83,14 +84,23 @@ export function geometryParser(onShape) {
     for (let i = 0; i < pieceCount; i++) {
       const item = Number(dv.getBigUint64(p, true));
       const c = [0, 1, 2, 3].map((k) => dv.getFloat32(p + 8 + k * 4, true));
-      const v = dv.getUint32(p + 24, true);
-      const t = dv.getUint32(p + 28, true);
-      p += 32;
+      const texture = Number(dv.getBigUint64(p + 24, true));
+      const flags = dv.getUint32(p + 32, true);
+      const v = dv.getUint32(p + 36, true);
+      const t = dv.getUint32(p + 40, true);
+      p += 44;
       const positions = copy(Float32Array, p, v * 3);
       p += v * 12;
+      let uv = null;
+      if (flags & 1) {
+        uv = copy(Float32Array, p, v * 2);
+        p += v * 8;
+      }
       const indices = copy(Uint32Array, p, t * 3);
       p += t * 12;
-      pieces.push({ item, color: c[3] < 0 ? null : c, positions, indices });
+      const piece = { item, color: c[3] < 0 ? null : c, texture: uv ? texture : null, positions, uv, indices };
+      if (uv) piece.repeat = [Boolean(flags & 2), Boolean(flags & 4)];
+      pieces.push(piece);
     }
     const errors = [];
     const errorCount = dv.getUint32(p, true);
@@ -115,8 +125,8 @@ export function geometryParser(onShape) {
       const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
       let at = 0;
       if (!header) {
-        if (decoder.decode(buf.subarray(0, 7)) !== "IFCGEOM" || dv.getUint32(8, true) !== 1) {
-          throw new Error("not an ifcforge geometry stream of version 1");
+        if (decoder.decode(buf.subarray(0, 7)) !== "IFCGEOM" || dv.getUint32(8, true) !== 2) {
+          throw new Error("not an ifcforge geometry stream of version 2");
         }
         header = true;
         at = 16;
@@ -689,10 +699,11 @@ export async function load(source) {
     /**
      * The shapes of products (`ids`, or every product): per product the
      * placement (16 numbers by column) and pieces with item, color
-     * [r, g, b, a] or null, positions [x, y, z, ...] in product coordinates
-     * (metres) and indices [i, j, k, ...], and errors. Options:
-     * coordinates ("map" or "project"), tolerance (metres), angle
-     * (radians), openings, spaces.
+     * [r, g, b, a] or null, texture (an IfcSurfaceTexture, see texture())
+     * or null, positions [x, y, z, ...] in product coordinates (metres),
+     * uv [s, t, ...] when textured and indices [i, j, k, ...], and errors.
+     * Options: coordinates ("map" or "project"), tolerance (metres), angle
+     * (radians), openings, spaces, textureDir (where a file system exists).
      */
     geometry(ids = null, options = null) {
       const list = ids ? Array.from(ids, big) : [];
@@ -700,6 +711,22 @@ export async function load(source) {
       return withBytes([bytes, ...optionsOf(options)], ([p], o) =>
         json(x.ifc_model_geometry_json(this.handle, list.length ? p : 0, list.length, o ? o[0] : 0)),
       );
+    }
+
+    /** The image of a texture (an IfcSurfaceTexture id): PNG or JPEG bytes. */
+    texture(id, options = null) {
+      const out = x.ifc_alloc(8);
+      if (out === 0) throw lastError();
+      try {
+        new Uint32Array(exports.memory.buffer, out, 2).fill(0);
+        withBytes(optionsOf(options), (o) => check(x.ifc_model_texture(this.handle, big(id), o ? o[0] : 0, out, out + 4)));
+        const [p, n] = new Uint32Array(exports.memory.buffer, out, 2);
+        const bytes = new Uint8Array(exports.memory.buffer, p, n).slice();
+        x.ifc_bytes_free(p, n);
+        return bytes;
+      } finally {
+        x.ifc_dealloc(out, 8);
+      }
     }
 
     /** Units, georeferencing (map conversion, CRS, offsets, rotation, scale), site and the frame of the results. */
@@ -722,8 +749,9 @@ export async function load(source) {
     /**
      * Calls `onShape` with each product's shape, a product at a time, as
      * it is meshed: `{product, placement (Float64Array(16), by column),
-     * pieces: [{item, color, positions (Float32Array, product coordinates),
-     * indices (Uint32Array)}], errors}`. One engine serves the whole model,
+     * pieces: [{item, color, texture, positions (Float32Array, product
+     * coordinates), uv (Float32Array, s and t, or null), repeat ([s, t],
+     * when textured), indices (Uint32Array)}], errors}`. One engine serves the whole model,
      * and only one product is held at a time.
      */
     streamGeometry(onShape, { progress, ...options } = {}) {

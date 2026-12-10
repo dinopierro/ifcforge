@@ -62,6 +62,7 @@ version = "0.2.0"
 dependencies = [
  "ifcforge-model",
  "ifcforge-schema",
+ "ifcforge-step",
  "serde_json",
 ]
 

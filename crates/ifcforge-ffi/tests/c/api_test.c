@@ -366,10 +366,13 @@ int main(int argc, char **argv) {
     CHECK(ifc_last_error_code() == IFC_ERR_ARGUMENT);
     Output stream = {NULL, 0};
     CHECK(ifc_model_geometry_stream(m, NULL, collect, &stream, NULL, NULL) == IFC_OK);
-    CHECK(stream.len > 16 + 8 + 128 + 4 && memcmp(stream.data, "IFCGEOM\0\1\0\0\0", 12) == 0);
+    CHECK(stream.len > 16 + 8 + 128 + 4 && memcmp(stream.data, "IFCGEOM\0\2\0\0\0", 12) == 0);
     CHECK(stream.len % 4 == 0);
     free(stream.data);
     CHECK(ifc_model_geometry_stream(m, NULL, NULL, NULL, NULL, NULL) == IFC_ERR_ARGUMENT);
+    /* No texture in the sample: not found; NULL outputs: refused. */
+    CHECK(ifc_model_texture(m, walls[0], NULL, &data, &len) == IFC_ERR_NOT_FOUND);
+    CHECK(ifc_model_texture(m, walls[0], NULL, NULL, &len) == IFC_ERR_ARGUMENT);
     char *where = ifc_model_location_json(m, NULL);
     CHECK(where && strstr(where, "\"units\":") && strstr(where, "\"georeference\":"));
     ifc_string_free(where);

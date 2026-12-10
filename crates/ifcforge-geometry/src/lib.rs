@@ -24,6 +24,7 @@ mod shape;
 pub mod solid;
 mod style;
 mod surface;
+pub mod texture;
 pub mod triangulate;
 mod units;
 
@@ -106,6 +107,9 @@ pub struct Options {
     /// Whether spaces, spatial zones and external spatial elements are
     /// among the products exported.
     pub spaces: bool,
+    /// The folder image textures (`IfcImageTexture`) are read from, when
+    /// their reference is a relative path; `None`: no files are read.
+    pub texture_dir: Option<std::path::PathBuf>,
 }
 
 impl Default for Options {
@@ -117,6 +121,7 @@ impl Default for Options {
             max_circle_segments: 128,
             openings: true,
             spaces: false,
+            texture_dir: None,
         }
     }
 }
@@ -133,6 +138,9 @@ pub struct Engine<'m> {
     pub(crate) voids: RefCell<Option<HashMap<u64, Vec<u64>>>>,
     /// `IfcIndexedColourMap` by the face set it colours.
     pub(crate) colour_maps: RefCell<Option<HashMap<u64, u64>>>,
+    pub(crate) textures: RefCell<Option<texture::TextureIndex>>,
+    /// The texture of the last face meshed with an `IfcTextureMap`.
+    pub(crate) face_texture: std::cell::Cell<Option<u64>>,
     pub(crate) curves: RefCell<HashMap<u64, std::rc::Rc<curve::Curve>>>,
 }
 
@@ -159,6 +167,8 @@ impl<'m> Engine<'m> {
             materials: RefCell::default(),
             voids: RefCell::default(),
             colour_maps: RefCell::default(),
+            textures: RefCell::default(),
+            face_texture: std::cell::Cell::default(),
             curves: RefCell::default(),
         };
         let units = e.units.clone();

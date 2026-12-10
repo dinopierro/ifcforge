@@ -1462,6 +1462,33 @@ pub extern "C" fn ifc_model_geometry_json(
     })
 }
 
+/// The image of the texture `texture` (PNG or JPEG) in `*data` and
+/// `*len`, freed with `ifc_bytes_free`. `options` (JSON) may be NULL.
+#[unsafe(no_mangle)]
+pub extern "C" fn ifc_model_texture(
+    m: *const c_void,
+    texture: u64,
+    options: *const c_char,
+    data: *mut *mut u8,
+    len: *mut usize,
+) -> i32 {
+    status(|| {
+        if data.is_null() || len.is_null() {
+            return Err(argument("data or len is NULL"));
+        }
+        if !data.is_aligned() || !len.is_aligned() {
+            return Err(argument("data or len is not aligned"));
+        }
+        let options = optional_text(options, "options")?;
+        let out = crate::texture_image(model(m)?, texture, options)?.into_boxed_slice();
+        let n = out.len();
+        let p = Box::into_raw(out) as *mut u8;
+        record(p as usize, Kind::Bytes(n));
+        put(data, p, "data")?;
+        put(len, n, "len")
+    })
+}
+
 /// Units, georeferencing and site of the model as JSON.
 #[unsafe(no_mangle)]
 pub extern "C" fn ifc_model_location_json(m: *const c_void, options: *const c_char) -> *mut c_char {

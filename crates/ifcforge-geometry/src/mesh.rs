@@ -11,6 +11,9 @@ use crate::triangulate::triangulate;
 pub struct Mesh {
     pub positions: Vec<Vec3>,
     pub triangles: Vec<[u32; 3]>,
+    /// Texture coordinates (s, t) of each position, t up; empty when the
+    /// mesh has none.
+    pub uv: Vec<Vec2>,
 }
 
 /// The Newell normal of a polygon (its area vector, twice).
@@ -32,6 +35,15 @@ impl Mesh {
 
     pub fn append(&mut self, o: &Mesh) {
         let base = self.positions.len() as u32;
+        if !self.uv.is_empty() || !o.uv.is_empty() {
+            self.uv.resize(self.positions.len(), Vec2::default());
+            if o.uv.is_empty() {
+                self.uv
+                    .resize(self.positions.len() + o.positions.len(), Vec2::default());
+            } else {
+                self.uv.extend_from_slice(&o.uv);
+            }
+        }
         self.positions.extend_from_slice(&o.positions);
         self.triangles.extend(
             o.triangles
@@ -99,6 +111,9 @@ impl Mesh {
 
     pub fn push(&mut self, p: Vec3) -> u32 {
         self.positions.push(p);
+        if !self.uv.is_empty() {
+            self.uv.resize(self.positions.len(), Vec2::default());
+        }
         (self.positions.len() - 1) as u32
     }
 
@@ -143,29 +158,68 @@ impl Mesh {
         }
         self.triangles
             .extend(tris.iter().map(|t| [t[0] + base, t[1] + base, t[2] + base]));
+        if !self.uv.is_empty() {
+            self.uv.resize(self.positions.len(), Vec2::default());
+        }
+        true
+    }
+
+    /// [`Mesh::add_polygon`] with texture coordinates for each corner
+    /// (outer boundary, then each hole of at least 3 corners).
+    pub fn add_polygon_uv(&mut self, outer: &[Vec3], holes: &[Vec<Vec3>], uv: &[Vec2]) -> bool {
+        let base = self.positions.len();
+        self.uv.resize(base, Vec2::default());
+        if !self.add_polygon(outer, holes) {
+            return false;
+        }
+        self.uv.truncate(base);
+        let added = self.positions.len() - base;
+        self.uv
+            .extend((0..added).map(|k| uv.get(k).copied().unwrap_or_default()));
         true
     }
 
     /// Removes unused positions and merges equal ones.
     pub fn compact(&mut self) {
         use std::collections::HashMap;
-        let mut map: HashMap<[u64; 3], u32> = HashMap::new();
+        // Corners with texture coordinates merge only where those agree.
+        let textured = !self.uv.is_empty();
+        if textured {
+            self.uv.resize(self.positions.len(), Vec2::default());
+        }
+        let mut map: HashMap<[u64; 5], u32> = HashMap::new();
         let mut positions = Vec::new();
+        let mut uv = Vec::new();
         let mut remap = vec![u32::MAX; self.positions.len()];
         for t in &mut self.triangles {
             for i in t.iter_mut() {
                 let k = *i as usize;
                 if remap[k] == u32::MAX {
                     let p = self.positions[k];
-                    let key = [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()];
+                    let q = if textured {
+                        self.uv[k]
+                    } else {
+                        Vec2::default()
+                    };
+                    let key = [
+                        p.x.to_bits(),
+                        p.y.to_bits(),
+                        p.z.to_bits(),
+                        q.x.to_bits(),
+                        q.y.to_bits(),
+                    ];
                     remap[k] = *map.entry(key).or_insert_with(|| {
                         positions.push(p);
+                        if textured {
+                            uv.push(q);
+                        }
                         (positions.len() - 1) as u32
                     });
                 }
                 *i = remap[k];
             }
         }
+        self.uv = uv;
         // Without area (repeated corners, or slivers under 0.1 µm wide).
         self.triangles.retain(|t| {
             if t[0] == t[1] || t[1] == t[2] || t[0] == t[2] {

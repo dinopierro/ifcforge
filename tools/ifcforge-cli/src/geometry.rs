@@ -229,7 +229,16 @@ pub(crate) fn run(raw: &[&str]) -> Result<ExitCode, Failure> {
         live.finish();
         Failure::Message(format!("{}: {e}", a.input))
     })?;
-    let engine = Engine::new(&model, a.options.clone());
+    // Image textures are read from the model's folder.
+    let mut engine_options = a.options.clone();
+    engine_options.texture_dir = std::path::Path::new(&a.input).parent().map(|d| {
+        if d.as_os_str().is_empty() {
+            PathBuf::from(".")
+        } else {
+            d.to_path_buf()
+        }
+    });
+    let engine = Engine::new(&model, engine_options);
     let (Some(output), Some(format)) = (&a.output, format) else {
         live.finish();
         info(&engine);
@@ -273,7 +282,31 @@ pub(crate) fn run(raw: &[&str]) -> Result<ExitCode, Failure> {
                 .unwrap_or("model.mtl")
                 .to_string();
             let s = engine.write_obj(&mut out, Some(&name), progress)?;
-            std::fs::write(&mtl, obj_materials(&s.colors))?;
+            // Texture images next to the material library.
+            let stem = output
+                .file_stem()
+                .and_then(|n| n.to_str())
+                .unwrap_or("model")
+                .to_string();
+            let mut files = std::collections::HashMap::new();
+            for (_, t) in &s.textured {
+                if files.contains_key(t) {
+                    continue;
+                }
+                let file = match engine.texture(*t) {
+                    Some(img) => {
+                        let file = format!("{stem}_texture_{t}.{}", img.extension());
+                        std::fs::write(mtl.with_file_name(&file), &img.data)?;
+                        Some(file)
+                    }
+                    None => None,
+                };
+                files.insert(*t, file);
+            }
+            std::fs::write(
+                &mtl,
+                obj_materials(&s.colors, &s.textured, |t| files.get(&t).cloned().flatten()),
+            )?;
             s
         };
         out.flush()?;

@@ -13,26 +13,33 @@ import { openSpill } from "./ifcforge.mjs?v=__BUILD__";
 import { engine, reset, schemasFor, start, step } from "./engine.js?v=__BUILD__";
 
 // Vertices per batch: large enough for few draw calls, small enough to
-// keep the memory of a batch modest (about 20 MB).
+// keep the memory of a batch modest (about 20 MB). Textured batches, one
+// per texture, are smaller.
 const BATCH = 1 << 20;
+const TEXTURED_BATCH = 1 << 16;
 
 let model = null;
 let spill = null;
 
 /// A batch being filled: positions, colours (RGBA8), product slot per
-/// vertex, and indices.
+/// vertex, indices and, for a textured batch, its texture and texture
+/// coordinates.
 class Batch {
-  constructor(transparent) {
+  constructor(transparent, texture = null) {
+    const size = texture === null ? BATCH : TEXTURED_BATCH;
+    this.size = size;
     this.transparent = transparent;
-    this.positions = new Float32Array(BATCH * 3);
-    this.colors = new Uint8Array(BATCH * 4);
-    this.slots = new Uint32Array(BATCH);
-    this.indices = new Uint32Array(BATCH * 3);
+    this.texture = texture;
+    this.positions = new Float32Array(size * 3);
+    this.colors = new Uint8Array(size * 4);
+    this.slots = new Uint32Array(size);
+    this.uv = texture === null ? null : new Float32Array(size * 2);
+    this.indices = new Uint32Array(size * 3);
     this.vertices = 0;
     this.triangles = 0;
   }
   fits(v, t) {
-    return this.vertices + v <= BATCH && (this.triangles + t) * 3 <= this.indices.length;
+    return this.vertices + v <= this.size && (this.triangles + t) * 3 <= this.indices.length;
   }
   /// Hands the batch to the page (its buffers are transferred).
   send() {
@@ -41,9 +48,10 @@ class Batch {
     const c = this.colors.slice(0, this.vertices * 4);
     const s = this.slots.slice(0, this.vertices);
     const i = this.indices.slice(0, this.triangles * 3);
+    const uv = this.uv ? this.uv.slice(0, this.vertices * 2) : null;
     postMessage(
-      { type: "batch", transparent: this.transparent, positions: p, colors: c, slots: s, indices: i },
-      [p.buffer, c.buffer, s.buffer, i.buffer],
+      { type: "batch", transparent: this.transparent, texture: this.texture, positions: p, colors: c, slots: s, uv, indices: i },
+      uv ? [p.buffer, c.buffer, s.buffer, uv.buffer, i.buffer] : [p.buffer, c.buffer, s.buffer, i.buffer],
     );
     this.vertices = 0;
     this.triangles = 0;
@@ -84,6 +92,25 @@ async function open(file, options) {
 
   const opaque = new Batch(false);
   const clear = new Batch(true);
+  // Textured batches by texture and transparency, and whether each
+  // texture's image could be read (it is sent to the page once).
+  const texturedBatches = new Map();
+  const images = new Map();
+  const imageOf = (id, product) => {
+    if (!images.has(id)) {
+      let ok = false;
+      try {
+        const data = model.texture(id);
+        const mime = data[0] === 0xff ? "image/jpeg" : "image/png";
+        postMessage({ type: "texture", id, data, mime }, [data.buffer]);
+        ok = true;
+      } catch (e) {
+        if (errors.length < 1000) errors.push({ product, instance: id, message: `texture: ${e && e.message ? e.message : e}` });
+      }
+      images.set(id, ok);
+    }
+    return images.get(id);
+  };
   // Products by slot (the per-vertex number the page uses for picking,
   // hiding and highlighting), with their entity, sent in groups.
   let slots = [];
@@ -113,12 +140,21 @@ async function open(file, options) {
     const ty = m[13] - origin[1];
     const tz = m[14] - origin[2];
     for (const piece of shape.pieces) {
-      const c = piece.color ?? [0.8, 0.8, 0.8, 1];
-      const target = c[3] < 0.999 ? clear : opaque;
+      const textured = piece.uv !== null && piece.texture !== null && imageOf(piece.texture, shape.product);
+      const c = piece.color ?? (textured ? [1, 1, 1, 1] : [0.8, 0.8, 0.8, 1]);
+      let target = c[3] < 0.999 ? clear : opaque;
+      if (textured) {
+        const key = `${piece.texture}:${target.transparent}`;
+        if (!texturedBatches.has(key)) {
+          texturedBatches.set(key, new Batch(target.transparent, piece.texture));
+          postMessage({ type: "repeat", id: piece.texture, repeat: piece.repeat });
+        }
+        target = texturedBatches.get(key);
+      }
       const v = piece.positions.length / 3;
       const t = piece.indices.length / 3;
       if (v === 0 || t === 0) continue;
-      if (v > BATCH || t * 3 > BATCH * 3) {
+      if (v > target.size || t > target.size) {
         errors.push({ product: shape.product, instance: piece.item, message: "too large to draw" });
         continue;
       }
@@ -143,6 +179,7 @@ async function open(file, options) {
         target.colors[o] = r; target.colors[o + 1] = g; target.colors[o + 2] = b; target.colors[o + 3] = a;
         target.slots[base + k] = slot;
       }
+      if (textured) target.uv.set(piece.uv, base * 2);
       // Mirrored placements turn the triangles inside out: flip them.
       const det = m[0] * (m[5] * m[10] - m[9] * m[6]) - m[4] * (m[1] * m[10] - m[9] * m[2]) + m[8] * (m[1] * m[6] - m[5] * m[2]);
       const I = target.indices;
@@ -163,6 +200,7 @@ async function open(file, options) {
   flushSlots();
   opaque.send();
   clear.send();
+  for (const b of texturedBatches.values()) b.send();
   postMessage({
     type: "done",
     products: next,

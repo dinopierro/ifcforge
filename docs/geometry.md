@@ -49,7 +49,25 @@ A Boolean operand that is a surface (a surface model, a surface, or a face set d
 
 Curved surfaces are tessellated within the chord tolerance (`tolerance` option, 1 mm by default). For B-spline surfaces the error is measured on the surface itself, and steps are added until it falls within the tolerance (at most 65,536 cells a face).
 
-Not meshed, because they hold no surface or volume: curves and curve sets, points, text and annotations, light sources, and the fill styles of annotations. Textures (`IfcIndexedTriangleTextureMap`, `IfcTextureMap`) are not read; their faces take the item's colour.
+Not meshed, because they hold no surface or volume: curves and curve sets, points, text and annotations, light sources, and the fill styles of annotations.
+
+## Textures
+
+A piece with a texture carries the `IfcSurfaceTexture` and two texture coordinates (s, t, with t up as in IFC) per vertex. The coordinates come from, in this order:
+
+1. a texture map of the face set (`IfcIndexedTriangleTextureMap`, with or without `TexCoordIndex`, and `IfcIndexedPolygonalTextureMap`, also for faces with voids) or of the face (`IfcTextureMap` of IFC4 and later);
+2. the texture's `IfcTextureCoordinateGenerator`: `COORD` and `COORD-EYE` use x and y, the `SPHERE` modes a sphere around the piece;
+3. for a textured style (`IfcSurfaceStyleWithTextures`) with neither: each face projected on the coordinate plane nearest to it, a metre to a repeat.
+
+The texture's `TextureTransform` is applied to the coordinates, and `RepeatS` and `RepeatT` say whether the image repeats or is clamped. When openings are cut from a textured piece, each new face takes its coordinates from the face it was cut from, so the image stays where it was.
+
+The images are read from:
+
+- `IfcBlobTexture`: the PNG or JPEG bytes held in the file;
+- `IfcPixelTexture`: the pixels (grey, grey and alpha, RGB, RGBA), written as PNG;
+- `IfcImageTexture`: a PNG or JPEG file, relative to the `textureDir` option. The console sets it to the model's folder; no file is read without it (nor in the browser), and URLs are never fetched.
+
+Formats other than PNG and JPEG (BMP, GIF) are not drawn: the piece keeps its colour. IFC2X3 textures (`IfcTextureMap` of texture vertices without faces) are drawn through the style, with projected coordinates.
 
 Colours come, in this order, from:
 
@@ -76,6 +94,7 @@ Item and nesting depth are limited, so a malformed or cyclic file is reported, n
 | `angle` | `0.2` | Largest angle in radians between two consecutive chords of a curve. |
 | `openings` | `true` | Cut openings from their elements. |
 | `spaces` | `false` | Include spaces, spatial zones and external spatial elements. |
+| `textureDir` | none | The folder image textures (`IfcImageTexture`) are read from. |
 
 Circles and arcs get at most 128 segments. Alignments are always sampled at 0.1 mm, so placements along them stay exact.
 
@@ -89,15 +108,17 @@ Circles and arcs get at most 128 segments. Alignments are always sampled at 0.1 
 - the root node turns z up (IFC) into y up (glTF) and holds the subtracted origin;
 - the root node's `extras.coordinates` is `"map"` or `"project"`, and `extras.origin` is in metres;
 - positions are 32-bit floats relative to the product, indices are 32-bit;
-- one material per colour (double sided, blended when transparent).
+- one material per colour and texture (double sided, blended when transparent);
+- textured pieces have `TEXCOORD_0`, and each image is embedded once with its sampler (repeat or clamp).
 
 **OBJ** (Wavefront):
 
 - positions in full precision, z up, in the output coordinates;
 - one object per product (`o <entity>_<id> <GlobalId>`);
-- `usemtl` names point to a `.mtl` file written next to the OBJ.
+- `usemtl` names point to a `.mtl` file written next to the OBJ;
+- textured pieces have `vt` coordinates, and their materials a `map_Kd` image written next to the OBJ (`<name>_texture_<id>.png` or `.jpg`).
 
-**Binary stream** (`ifc_model_geometry_stream`; `stream_geometry`, `StreamGeometry` and `streamGeometry` in the bindings): every product with a body, a product at a time, as it is meshed. One engine serves the whole model, so styles, materials and openings are read once. Positions are 32-bit floats in product coordinates and placements are doubles, so map coordinates keep full precision. The format is in `ifcforge.h`. This is what the [web viewer](web.md#view-a-file-in-3d) uses.
+**Binary stream** (`ifc_model_geometry_stream`; `stream_geometry`, `StreamGeometry` and `streamGeometry` in the bindings): every product with a body, a product at a time, as it is meshed. One engine serves the whole model, so styles, materials and openings are read once. Positions are 32-bit floats in product coordinates and placements are doubles, so map coordinates keep full precision. A textured piece also has its texture, whether the image repeats, and its texture coordinates; the image itself comes from `ifc_model_texture` (`texture` or `Texture` in the bindings). The format (version 2) is in `ifcforge.h`. This is what the [web viewer](web.md#view-a-file-in-3d) uses.
 
 **Shapes as JSON** (`geometry()` in the bindings), per product:
 
@@ -106,7 +127,9 @@ Circles and arcs get at most 128 segments. Alignments are always sampled at 0.1 
 - `pieces`, one per representation item, each with:
   - `item`;
   - `color` ([r, g, b, a], or null when the file gives none);
+  - `texture` (the `IfcSurfaceTexture`, or null);
   - `positions` (x, y, z, ... in product coordinates, metres);
+  - `uv` (s, t, ... per position, only when textured);
   - `indices` (three per triangle, counter-clockwise seen from outside);
 - `errors`.
 
@@ -133,7 +156,7 @@ with ifcforge.Model.open("house.ifc", schemas) as model:
         model.write_geometry_to(f, ifcforge.GEOMETRY_GLB)
 ```
 
-The guides have the full examples: [Python](python.md#geometry), [.NET](dotnet.md#geometry), [JavaScript](javascript.md#geometry). The C functions are `ifc_model_geometry_write`, `ifc_model_geometry_write_to`, `ifc_model_geometry_stream`, `ifc_model_geometry_json` and `ifc_model_location_json` ([C API](c-api.md#geometry)).
+The guides have the full examples: [Python](python.md#geometry), [.NET](dotnet.md#geometry), [JavaScript](javascript.md#geometry). The C functions are `ifc_model_geometry_write`, `ifc_model_geometry_write_to`, `ifc_model_geometry_stream`, `ifc_model_geometry_json`, `ifc_model_texture` and `ifc_model_location_json` ([C API](c-api.md#geometry)).
 
 ## Memory
 

@@ -100,6 +100,7 @@ Clicking a product also shows the clicked point in map coordinates (E, N, H) at 
 - The page (`view.js`) uploads each batch to the GPU and keeps no copy. It is a WebGL2 renderer written for ifcforge, with no other library:
   - flat shading;
   - transparent materials drawn after opaque ones;
+  - textures, a batch per texture, from the images held in the file (blobs and pixels; image files beside the model cannot be read by the page and keep their colour, listed among the problems);
   - a per-product state texture for hiding and highlighting;
   - an offscreen pass that turns a click into a product and a point.
 - The page needs WebGL2, which current browsers on computers, tablets and phones have.

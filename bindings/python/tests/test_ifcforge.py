@@ -244,14 +244,37 @@ class BindingTest(unittest.TestCase):
             with self.assertRaises(ifcforge.Error):
                 m.geometry(tolerance=-1)
 
+    def test_textures(self):
+        data = os.path.join(ROOT, "crates", "ifcforge-geometry", "tests", "data")
+        with ifcforge.Model.open(os.path.join(data, "textures.ifc"), self.schemas) as m:
+            [quad] = m.geometry([100])
+            piece = quad["pieces"][0]
+            self.assertEqual(piece["texture"], 20)
+            self.assertEqual(len(piece["uv"]) * 3, len(piece["positions"]) * 2)
+            streamed = []
+            m.stream_geometry(streamed.append)
+            [s] = [s for s in streamed if s["product"] == 100]
+            self.assertEqual(s["pieces"][0]["texture"], 20)
+            self.assertEqual(s["pieces"][0]["repeat"], (True, True))
+            self.assertEqual(list(s["pieces"][0]["uv"]), piece["uv"])
+            self.assertEqual(m.texture(21)[:8], b"\x89PNG\r\n\x1a\n")
+            # Image files are read only from the folder given.
+            with self.assertRaises(ifcforge.Error):
+                m.texture(22)
+            with open(os.path.join(data, "texture.png"), "rb") as f:
+                self.assertEqual(m.texture(22, textureDir=data), f.read())
+            with self.assertRaises(ifcforge.Error):
+                m.texture(100)
+
     def test_geometry_parser_byte_at_a_time(self):
         import struct
 
         record = struct.pack("<Q16dI", 7, *[1.0 if i % 5 == 0 else 0.0 for i in range(16)], 1)
-        record += struct.pack("<Q4fII", 9, -1, -1, -1, -1, 3, 1)
-        record += struct.pack("<9f", 0, 0, 0, 1, 0, 0, 0, 1, 0) + struct.pack("<3I", 0, 1, 2)
+        record += struct.pack("<Q4fQIII", 9, -1, -1, -1, -1, 21, 0b011, 3, 1)
+        record += struct.pack("<9f", 0, 0, 0, 1, 0, 0, 0, 1, 0)
+        record += struct.pack("<6f", 0, 0, 1, 0, 0, 1) + struct.pack("<3I", 0, 1, 2)
         record += struct.pack("<IQI", 1, 5, 3) + b"bad\0"
-        stream = b"IFCGEOM\0" + struct.pack("<II", 1, 0) + record
+        stream = b"IFCGEOM\0" + struct.pack("<II", 2, 0) + record
         for step in (1, 3, 7, len(stream)):
             shapes = []
             parser = ifcforge.GeometryParser(shapes.append)
@@ -263,6 +286,9 @@ class BindingTest(unittest.TestCase):
             self.assertEqual(s["pieces"][0]["item"], 9)
             self.assertIsNone(s["pieces"][0]["color"])
             self.assertEqual(list(s["pieces"][0]["indices"]), [0, 1, 2])
+            self.assertEqual(s["pieces"][0]["texture"], 21)
+            self.assertEqual(s["pieces"][0]["repeat"], (True, False))
+            self.assertEqual(list(s["pieces"][0]["uv"]), [0, 0, 1, 0, 0, 1])
             self.assertEqual(s["errors"], [{"instance": 5, "message": "bad"}])
         cut = ifcforge.GeometryParser(lambda s: None)
         cut.push(stream[:40])

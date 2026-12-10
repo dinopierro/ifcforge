@@ -40,14 +40,20 @@ export interface GeometryOptions {
   openings?: boolean;
   /** Whether spaces and spatial zones are included (default false). */
   spaces?: boolean;
+  /** The folder image textures are read from (where a file system exists). */
+  textureDir?: string;
 }
 
 export interface ShapePiece {
   /** The representation item. */
   item: number;
   color: [number, number, number, number] | null;
+  /** The IfcSurfaceTexture drawn on the piece (see Model.texture). */
+  texture: number | null;
   /** x, y, z, ... in product coordinates, metres. */
   positions: number[];
+  /** s, t, ... per position (t up), when textured. */
+  uv?: number[];
   /** Triangles: i, j, k, ... */
   indices: number[];
 }
@@ -68,8 +74,14 @@ export interface StreamedShape {
   pieces: {
     item: number;
     color: [number, number, number, number] | null;
+    /** The IfcSurfaceTexture drawn on the piece (see Model.texture). */
+    texture: number | null;
     /** x, y, z, ... in product coordinates, metres. */
     positions: Float32Array;
+    /** s, t, ... per position (t up), when textured. */
+    uv: Float32Array | null;
+    /** Whether the image repeats along s and t, when textured. */
+    repeat?: [boolean, boolean];
     indices: Uint32Array;
   }[];
   errors: { instance: number | null; message: string }[];
@@ -255,6 +267,8 @@ export interface Model {
   geometry(ids?: Iterable<number> | null, options?: GeometryOptions | null): Shape[];
   /** Units, georeferencing, site and the frame of the results. */
   location(options?: GeometryOptions | null): Location;
+  /** The image of a texture (an IfcSurfaceTexture id): PNG or JPEG bytes. */
+  texture(id: number, options?: GeometryOptions | null): Uint8Array;
   /** Streams every product's geometry as GLB or OBJ; progress counts products. */
   writeGeometryTo(
     format: GeometryFormat,

@@ -605,6 +605,149 @@ impl Mesh {
         open_edges(&self.triangles, &canon).len()
     }
 
+    /// Closes the holes of a shell meant to be closed whose open edges run
+    /// round simple loops lying nearly in a plane (a face missing from the
+    /// file), each with a face of its own; `tol`: how far a loop's corners
+    /// may lie off its plane, at least. Returns how many were closed.
+    pub fn fill_flat_holes(&mut self, tol: f64) -> usize {
+        let bits = |p: Vec3| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()];
+        let (canon, rep) = canonical(&self.positions, bits);
+        // Directed edges left without their opposite.
+        let mut e: Vec<(u32, u32)> = Vec::with_capacity(self.triangles.len() * 3);
+        for t in &self.triangles {
+            for k in 0..3 {
+                let (a, b) = (canon[t[k] as usize], canon[t[(k + 1) % 3] as usize]);
+                if a != b {
+                    e.push((a, b));
+                }
+            }
+        }
+        e.sort_unstable();
+        let mut open: Vec<(u32, u32)> = Vec::new();
+        for g in e.chunk_by(|x, y| x == y) {
+            let (a, b) = g[0];
+            let back = e.partition_point(|x| *x < (b, a));
+            let n_back = e[back..].iter().take_while(|x| **x == (b, a)).count();
+            if g.len() > n_back {
+                // Only sides of a hole: run once, never back.
+                if g.len() > 1 || n_back > 0 {
+                    return 0;
+                }
+                open.push((a, b));
+            }
+        }
+        if open.is_empty() || open.len() > 65_536 {
+            return 0;
+        }
+        // Each corner on the boundary once: simple loops.
+        open.sort_unstable();
+        if open.windows(2).any(|w| w[0].0 == w[1].0) {
+            return 0;
+        }
+        let mut used = vec![false; open.len()];
+        let mut loops: Vec<Vec<u32>> = Vec::new();
+        for k in 0..open.len() {
+            if used[k] {
+                continue;
+            }
+            let start = open[k].0;
+            let mut lp = vec![start];
+            used[k] = true;
+            let mut c = open[k].1;
+            while c != start {
+                let Ok(j) = open.binary_search_by_key(&c, |x| x.0) else {
+                    return 0;
+                };
+                if used[j] || lp.len() > open.len() {
+                    return 0;
+                }
+                used[j] = true;
+                lp.push(c);
+                c = open[j].1;
+            }
+            loops.push(lp);
+        }
+        if loops.len() > 64 {
+            return 0;
+        }
+        // Every loop closed, or none: a flat loop by a face in its plane,
+        // another (a crack between faces written apart) by the triangles
+        // of least area, when they are a sliver of the whole.
+        let total: f64 = self
+            .triangles
+            .iter()
+            .map(|t| {
+                let [a, b, c] = t.map(|i| self.positions[i as usize]);
+                (b - a).cross(c - a).length() / 2.0
+            })
+            .sum();
+        let mut caps: Vec<(Vec<u32>, Vec<[u32; 3]>)> = Vec::new();
+        let mut patched = 0.0;
+        for lp in &loops {
+            if lp.len() < 3 {
+                return 0;
+            }
+            let pts: Vec<Vec3> = lp
+                .iter()
+                .map(|&c| self.positions[rep[c as usize] as usize])
+                .collect();
+            if let Some(tris) = flat_cap(&pts, tol) {
+                caps.push((lp.clone(), tris));
+                continue;
+            }
+            let Some((tris, area)) = least_area_cap(&pts) else {
+                return 0;
+            };
+            patched += area;
+            caps.push((lp.clone(), tris));
+        }
+        if patched > total * 0.01 {
+            return 0;
+        }
+        let n = caps.len();
+        for (lp, tris) in caps {
+            for t in tris {
+                self.triangles.push(t.map(|k| rep[lp[k as usize] as usize]));
+            }
+        }
+        n
+    }
+
+    /// Removes triangles written twice the same way round (a face of a
+    /// shell repeated), keeping one of each; returns how many went.
+    pub fn drop_duplicates(&mut self) -> usize {
+        let bits = |p: Vec3| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()];
+        let (canon, _) = canonical(&self.positions, bits);
+        let mut keys: Vec<([u32; 3], u32)> = self
+            .triangles
+            .iter()
+            .enumerate()
+            .map(|(i, t)| {
+                let c = t.map(|k| canon[k as usize]);
+                // The same triangle from any of its corners.
+                let r = (0..3).min_by_key(|&k| c[k]).unwrap_or(0);
+                ([c[r], c[(r + 1) % 3], c[(r + 2) % 3]], i as u32)
+            })
+            .collect();
+        keys.sort_unstable();
+        let mut drop = vec![false; self.triangles.len()];
+        let mut n = 0;
+        for g in keys.chunk_by(|a, b| a.0 == b.0) {
+            for &(_, i) in &g[1..] {
+                drop[i as usize] = true;
+                n += 1;
+            }
+        }
+        if n > 0 {
+            let mut k = 0;
+            self.triangles.retain(|_| {
+                k += 1;
+                !drop[k - 1]
+            });
+        }
+        n
+    }
+
     /// Turns triangles over so that every edge shared by exactly two
     /// triangles runs opposite ways in them, as in a closed surface: a
     /// face written with its sense against the faces around it then agrees
@@ -703,6 +846,87 @@ impl Mesh {
     }
 }
 
+/// The face closing a loop lying nearly in a plane (within `tol`, or a
+/// thousandth of its size), running it the other way round; `None` too
+/// when the loop crosses itself in that plane.
+fn flat_cap(pts: &[Vec3], tol: f64) -> Option<Vec<[u32; 3]>> {
+    let nw = newell(pts) * -1.0;
+    let n = nw.normalized()?;
+    let mut b = Aabb::EMPTY;
+    pts.iter().for_each(|p| b.add(*p));
+    let size = (b.max - b.min).length();
+    let mid = pts.iter().fold(Vec3::ZERO, |s, p| s + *p) * (1.0 / pts.len() as f64);
+    let off = pts
+        .iter()
+        .map(|p| (*p - mid).dot(n).abs())
+        .fold(0.0, f64::max);
+    if off > tol.max(size * 1e-3) {
+        return None;
+    }
+    let u = if n.x.abs() < 0.9 { Vec3::X } else { Vec3::Y };
+    let u = n.cross(u).normalized()?;
+    let v = n.cross(u);
+    let flat: Vec<Vec2> = pts
+        .iter()
+        .map(|p| v2((*p - mid).dot(u), (*p - mid).dot(v)))
+        .collect();
+    let tris = crate::triangulate::triangulate_with(&flat, &[], true);
+    // Covering the loop's area once: a simple polygon.
+    let covered: f64 = tris
+        .iter()
+        .map(|t| {
+            let [a, b, c] = t.map(|k| flat[k as usize]);
+            ((b - a).x * (c - a).y - (b - a).y * (c - a).x).abs() / 2.0
+        })
+        .sum();
+    let want = nw.length() / 2.0;
+    (!tris.is_empty() && (covered - want).abs() <= want * 1e-6).then_some(tris)
+}
+
+/// The triangles of least area closing a loop (Liepa's hole filling),
+/// running it the other way round, with their area; up to 256 corners.
+fn least_area_cap(pts: &[Vec3]) -> Option<(Vec<[u32; 3]>, f64)> {
+    let n = pts.len();
+    if !(3..=256).contains(&n) {
+        return None;
+    }
+    let area =
+        |i: usize, m: usize, j: usize| (pts[m] - pts[i]).cross(pts[j] - pts[i]).length() / 2.0;
+    let mut w = vec![0.0f64; n * n];
+    let mut best = vec![0u16; n * n];
+    for len in 2..n {
+        for i in 0..n - len {
+            let j = i + len;
+            let (mut bw, mut bm) = (f64::INFINITY, i + 1);
+            for m in i + 1..j {
+                let c = w[i * n + m] + w[m * n + j] + area(i, m, j);
+                if c < bw {
+                    bw = c;
+                    bm = m;
+                }
+            }
+            w[i * n + j] = bw;
+            best[i * n + j] = bm as u16;
+        }
+    }
+    let total = w[n - 1];
+    if !total.is_finite() {
+        return None;
+    }
+    let mut tris = Vec::with_capacity(n - 2);
+    let mut stack = vec![(0usize, n - 1)];
+    while let Some((i, j)) = stack.pop() {
+        if j < i + 2 {
+            continue;
+        }
+        let m = best[i * n + j] as usize;
+        tris.push([j as u32, m as u32, i as u32]);
+        stack.push((i, m));
+        stack.push((m, j));
+    }
+    Some((tris, total))
+}
+
 /// For each position, the index of its class of positions with one key
 /// (ordered, not hashed: keys come from the file), and for each class one
 /// of its positions.
@@ -760,6 +984,61 @@ fn open_edges(triangles: &[[u32; 3]], canon: &[u32]) -> Vec<u64> {
 mod tests {
     use super::*;
     use crate::math::v3;
+
+    /// The faces of a unit cube, facing out, but those in `skip`.
+    fn cube_without(skip: &[usize]) -> Mesh {
+        let faces = [
+            [[0., 0., 0.], [0., 1., 0.], [1., 1., 0.], [1., 0., 0.]],
+            [[0., 0., 1.], [1., 0., 1.], [1., 1., 1.], [0., 1., 1.]],
+            [[0., 0., 0.], [1., 0., 0.], [1., 0., 1.], [0., 0., 1.]],
+            [[0., 1., 0.], [0., 1., 1.], [1., 1., 1.], [1., 1., 0.]],
+            [[0., 0., 0.], [0., 0., 1.], [0., 1., 1.], [0., 1., 0.]],
+            [[1., 0., 0.], [1., 1., 0.], [1., 1., 1.], [1., 0., 1.]],
+        ];
+        let mut m = Mesh::default();
+        for (k, f) in faces.iter().enumerate() {
+            if !skip.contains(&k) {
+                let pts: Vec<Vec3> = f.iter().map(|p| v3(p[0], p[1], p[2])).collect();
+                m.add_polygon(&pts, &[]);
+            }
+        }
+        m
+    }
+
+    #[test]
+    fn a_missing_flat_face_is_put_back() {
+        let mut m = cube_without(&[1]);
+        assert!(m.open_edge_count() > 0);
+        assert_eq!(m.fill_flat_holes(1e-7), 1);
+        assert_eq!(m.open_edge_count(), 0);
+        assert!((m.volume() - 1.0).abs() < 1e-12);
+        assert!((m.area() - 6.0).abs() < 1e-12);
+        // Two faces missing: one hole round a bend, not flat, and as
+        // large as a third of the rest: left open.
+        let mut m = cube_without(&[1, 5]);
+        assert_eq!(m.fill_flat_holes(1e-7), 0);
+    }
+
+    #[test]
+    fn a_crack_is_closed_by_the_least_area() {
+        // A loop running along a bent line and back 1e-4 beside it (a
+        // crack between faces written apart): closed by a strip as wide.
+        let line: Vec<Vec3> = (0..=20)
+            .map(|i| {
+                let t = i as f64 / 20.0;
+                v3(t, (t * 3.0).sin() * 0.3, t * t)
+            })
+            .collect();
+        let mut lp = line.clone();
+        lp.extend(line.iter().rev().map(|p| *p + v3(0.0, 0.0, 1e-4)));
+        let (tris, area) = least_area_cap(&lp).unwrap();
+        assert_eq!(tris.len(), lp.len() - 2);
+        let length: f64 = line.windows(2).map(|w| (w[1] - w[0]).length()).sum();
+        assert!(area < length * 1e-4 * 1.01, "{area}");
+        // Not flat: no face in a plane closes it.
+        assert!(flat_cap(&lp, 1e-7).is_none());
+    }
+
     #[test]
     fn thin_holes_are_filled() {
         // A unit cube whose top face is drawn as two halves that miss each

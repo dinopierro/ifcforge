@@ -382,9 +382,13 @@ impl Engine<'_> {
                 return self.advanced_brep(inst);
             }
             // Faces written against their neighbours are turned to agree.
+            // Faces written twice are kept once.
             let mut m = self.shell(&*r.need_inst(inst, "Outer")?)?;
             m.close_within(self.precision);
+            m.drop_duplicates();
             m.orient_consistently();
+            // A face missing from a closed shell, where the hole is flat.
+            m.fill_flat_holes(self.precision);
             m.orient_outward();
             if r.has_attr(inst, "Voids") {
                 for v in r.insts(inst, "Voids")? {
@@ -789,10 +793,20 @@ impl Engine<'_> {
             }
         }
         let mut m = Mesh::default();
+        // In a closed shell, a face written twice (once whole, once in
+        // pieces, or the same twice) is kept once: a face each of whose
+        // sides another face also runs the same way, with too few running
+        // it back, goes.
+        let mut spans = Vec::new();
         for (k, f) in faces.iter().enumerate() {
             if !merged[k] {
+                let t0 = m.triangles.len();
                 self.face(f, &mut m)?;
+                spans.push((t0, m.triangles.len()));
             }
+        }
+        if r.is(inst, "IfcClosedShell") {
+            drop_faces_written_twice(&mut m, &spans);
         }
         // Each merged face takes the orientation its edges have with the
         // faces around it.
@@ -1427,11 +1441,122 @@ fn against_neighbours(m: &Mesh, face: &Mesh) -> bool {
     same > opposite
 }
 
+/// Removes the faces (`spans` of triangles of `m`) written twice: every
+/// side of such a face is run the same way by another face and run back
+/// by fewer, so that without it the sides balance.
+fn drop_faces_written_twice(m: &mut Mesh, spans: &[(usize, usize)]) {
+    if spans.len() < 2 {
+        return;
+    }
+    let key = |v: u32| {
+        let p = m.positions[v as usize];
+        [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()]
+    };
+    type Edge = ([u64; 3], [u64; 3]);
+    // The sides of a face: its triangles' edges not run back inside it.
+    let sides = |t0: usize, t1: usize| -> Vec<Edge> {
+        let mut e: Vec<Edge> = Vec::new();
+        for t in &m.triangles[t0..t1] {
+            for k in 0..3 {
+                let (a, b) = (key(t[k]), key(t[(k + 1) % 3]));
+                if a != b {
+                    e.push((a, b));
+                }
+            }
+        }
+        e.sort_unstable();
+        e.iter()
+            .filter(|&&(a, b)| e.binary_search(&(b, a)).is_err())
+            .copied()
+            .collect()
+    };
+    let mut all: Vec<Edge> = Vec::new();
+    for t in &m.triangles {
+        for k in 0..3 {
+            let (a, b) = (key(t[k]), key(t[(k + 1) % 3]));
+            if a != b {
+                all.push((a, b));
+            }
+        }
+    }
+    all.sort_unstable();
+    let count = |all: &[Edge], e: Edge| {
+        let i = all.partition_point(|x| *x < e);
+        all[i..].iter().take_while(|x| **x == e).count()
+    };
+    let mut gone = vec![false; m.triangles.len()];
+    let mut any = false;
+    for &(t0, t1) in spans {
+        if t1 == t0 {
+            continue;
+        }
+        let sd = sides(t0, t1);
+        if sd.is_empty() {
+            continue;
+        }
+        let twice = sd.iter().all(|&(a, b)| {
+            let (f, r) = (count(&all, (a, b)), count(&all, (b, a)));
+            f >= 2 && f > r
+        });
+        if twice {
+            gone[t0..t1].iter_mut().for_each(|g| *g = true);
+            any = true;
+            // Its edges no longer count.
+            for t in &m.triangles[t0..t1] {
+                for k in 0..3 {
+                    let (a, b) = (key(t[k]), key(t[(k + 1) % 3]));
+                    if a != b
+                        && let Ok(i) = all.binary_search(&(a, b))
+                    {
+                        all.remove(i);
+                    }
+                }
+            }
+        }
+    }
+    if any {
+        let mut k = 0;
+        m.triangles.retain(|_| {
+            k += 1;
+            !gone[k - 1]
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::math::v2;
     use crate::profile::Region;
+
+    #[test]
+    fn a_face_written_twice_is_kept_once() {
+        // A unit cube whose top face is written twice: once whole and once
+        // as two triangles split the other way.
+        let mut m = Mesh::default();
+        let mut spans = Vec::new();
+        let faces: [&[[f64; 3]]; 8] = [
+            &[[0., 0., 0.], [0., 1., 0.], [1., 1., 0.], [1., 0., 0.]],
+            &[[0., 0., 1.], [1., 0., 1.], [1., 1., 1.], [0., 1., 1.]],
+            &[[0., 0., 1.], [1., 0., 1.], [0., 1., 1.]],
+            &[[1., 0., 1.], [1., 1., 1.], [0., 1., 1.]],
+            &[[0., 0., 0.], [1., 0., 0.], [1., 0., 1.], [0., 0., 1.]],
+            &[[0., 1., 0.], [0., 1., 1.], [1., 1., 1.], [1., 1., 0.]],
+            &[[0., 0., 0.], [0., 0., 1.], [0., 1., 1.], [0., 1., 0.]],
+            &[[1., 0., 0.], [1., 1., 0.], [1., 1., 1.], [1., 0., 1.]],
+        ];
+        for f in faces {
+            let t0 = m.triangles.len();
+            let pts: Vec<Vec3> = f.iter().map(|p| v3(p[0], p[1], p[2])).collect();
+            m.add_polygon(&pts, &[]);
+            spans.push((t0, m.triangles.len()));
+        }
+        assert!(m.open_edge_count() > 0);
+        drop_faces_written_twice(&mut m, &spans);
+        assert_eq!(m.open_edge_count(), 0);
+        assert!((m.volume() - 1.0).abs() < 1e-12);
+        assert!((m.area() - 6.0).abs() < 1e-12);
+    }
 
     #[test]
     fn extruded_square_is_a_closed_box() {

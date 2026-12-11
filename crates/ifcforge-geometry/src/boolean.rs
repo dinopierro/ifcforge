@@ -24,6 +24,11 @@ use crate::{Engine, GeomError};
 /// with a face (to rounding, or a slight tilt) leave no thin slivers.
 const EPS: f64 = 5e-5;
 
+/// Most open edges for which a result is computed again closing each
+/// step: gaps between cuts a rounding apart are few edges, while data
+/// with real gaps leaves many, where a second pass would only cost time.
+const RETRY_OPEN: usize = 256;
+
 #[derive(Debug, Clone, Copy)]
 struct Plane {
     n: Vec3,
@@ -85,6 +90,66 @@ fn split(
                 k
             })
             .collect();
+    // A face nearly parallel to the plane, clear of it at one end and
+    // within the tolerance of it, on its other side, at the other (a long
+    // face and a cutter tilted by a rounding): it is cut where it crosses
+    // the plane, and the part within the tolerance is sorted as coplanar.
+    if (kind == FRONT || kind == BACK)
+        && types.contains(&COPLANAR)
+        && plane.n.dot(p.plane.n).abs() > 1.0 - 1e-6
+    {
+        // At the plane itself when the face crosses it. A face reaching
+        // the plane meets the faces crossing it there: it is left whole.
+        // A face that stays within the tolerance without reaching the
+        // plane is cut where the tolerance ends, as the faces facing it.
+        let side = if kind == FRONT { 1.0 } else { -1.0 };
+        let t = t_of(plane, &p);
+        let crosses = t.iter().any(|d| d * side < 0.0);
+        let reaches = t.iter().any(|d| d.abs() < 1e-9);
+        let moved = Plane {
+            n: plane.n,
+            w: plane.w + side * EPS,
+        };
+        let at = if crosses {
+            plane
+        } else if reaches {
+            if kind == FRONT {
+                f.push(p)
+            } else {
+                b.push(p)
+            }
+            return;
+        } else {
+            &moved
+        };
+        let (mut bf, mut bb) = (Vec::new(), Vec::new());
+        let (mut x, mut y) = (Vec::new(), Vec::new());
+        split_exact(at, p, &mut x, &mut y, &mut bf, &mut bb);
+        let (clear, near) = if kind == FRONT { (bf, bb) } else { (bb, bf) };
+        if !clear.is_empty() && !near.is_empty() {
+            if kind == FRONT {
+                f.extend(clear);
+            } else {
+                b.extend(clear);
+            }
+            for q in near {
+                if plane.n.dot(q.plane.n) > 0.0 {
+                    cf.push(q)
+                } else {
+                    cb.push(q)
+                }
+            }
+            return;
+        }
+        // Not split: as it was.
+        let q = clear.into_iter().chain(near).chain(x).chain(y);
+        if kind == FRONT {
+            f.extend(q)
+        } else {
+            b.extend(q)
+        }
+        return;
+    }
     match kind {
         COPLANAR => {
             if plane.n.dot(p.plane.n) > 0.0 {
@@ -135,6 +200,111 @@ fn split(
             }
         }
     }
+}
+
+/// Splits `p` by `plane` exactly (no tolerance band): parts on either
+/// side; a polygon lying in the plane goes to `cf`/`cb`.
+fn t_of(plane: &Plane, p: &Poly) -> Vec<f64> {
+    p.v.iter().map(|v| plane.n.dot(*v) - plane.w).collect()
+}
+
+fn split_exact(
+    plane: &Plane,
+    p: Poly,
+    cf: &mut Vec<Poly>,
+    cb: &mut Vec<Poly>,
+    f: &mut Vec<Poly>,
+    b: &mut Vec<Poly>,
+) {
+    let t: Vec<f64> = p.v.iter().map(|v| plane.n.dot(*v) - plane.w).collect();
+    let (front, back) = (t.iter().any(|&d| d > 0.0), t.iter().any(|&d| d < 0.0));
+    if !front && !back {
+        if plane.n.dot(p.plane.n) > 0.0 {
+            cf.push(p)
+        } else {
+            cb.push(p)
+        }
+        return;
+    }
+    if !back {
+        f.push(p);
+        return;
+    }
+    if !front {
+        b.push(p);
+        return;
+    }
+    let n = p.v.len();
+    let (mut fv, mut bv) = (Vec::with_capacity(n + 1), Vec::with_capacity(n + 1));
+    for i in 0..n {
+        let j = (i + 1) % n;
+        let (vi, vj) = (p.v[i], p.v[j]);
+        if t[i] >= 0.0 {
+            fv.push(vi);
+        }
+        if t[i] <= 0.0 {
+            bv.push(vi);
+        }
+        if (t[i] > 0.0 && t[j] < 0.0) || (t[i] < 0.0 && t[j] > 0.0) {
+            let v = vi.lerp(vj, (t[i] / (t[i] - t[j])).clamp(0.0, 1.0));
+            fv.push(v);
+            bv.push(v);
+        }
+    }
+    if fv.len() >= 3 {
+        f.push(Poly {
+            v: fv,
+            plane: p.plane,
+        });
+    }
+    if bv.len() >= 3 {
+        b.push(Poly {
+            v: bv,
+            plane: p.plane,
+        });
+    }
+}
+
+/// Splits a polygon lying in the plane of `faces` (convex polygons) into
+/// the parts on one of them and the rest.
+fn on_faces(p: Poly, faces: &[&Poly]) -> (Vec<Poly>, Vec<Poly>) {
+    let (mut on, mut rest) = (Vec::new(), vec![p]);
+    for q in faces {
+        let n = q.v.len();
+        let mut next = Vec::new();
+        for p in rest {
+            // Cut by the planes through the edges of `q`, facing inward:
+            // what stays in front of all of them is on `q`.
+            let mut inside = vec![p];
+            for i in 0..n {
+                let (a, c) = (q.v[i], q.v[(i + 1) % n]);
+                let Some(m) = q.plane.n.cross(c - a).normalized() else {
+                    continue;
+                };
+                let edge = Plane { n: m, w: m.dot(a) };
+                let mut keep = Vec::new();
+                for p in inside {
+                    let (mut cf, mut cb, mut f, mut b) =
+                        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+                    split(&edge, p, &mut cf, &mut cb, &mut f, &mut b);
+                    keep.extend(f);
+                    keep.extend(cf);
+                    next.extend(b);
+                    next.extend(cb);
+                }
+                inside = keep;
+                if inside.is_empty() {
+                    break;
+                }
+            }
+            on.extend(inside);
+        }
+        rest = next;
+        if rest.is_empty() {
+            break;
+        }
+    }
+    (on, rest)
 }
 
 #[derive(Debug, Default)]
@@ -247,6 +417,29 @@ impl Bsp {
             for p in polys {
                 split(&plane, p, &mut cf, &mut cb, &mut f, &mut b);
             }
+            // Where the solid's own face in this plane faces the other way
+            // (a plane with faces both ways: a step in a wall and the
+            // bottom of a cut beside it), the parts on that face are
+            // sorted against it.
+            let mut flipped = Vec::new();
+            if !cf.is_empty() || !cb.is_empty() {
+                let opposite: Vec<&Poly> = node
+                    .polys
+                    .iter()
+                    .filter(|q| q.plane.n.dot(plane.n) < 0.0)
+                    .collect();
+                if !opposite.is_empty() {
+                    for (list, same) in [(&mut cf, true), (&mut cb, false)] {
+                        let mut rest = Vec::new();
+                        for p in list.drain(..) {
+                            let (on, off) = on_faces(p, &opposite);
+                            rest.extend(off);
+                            flipped.extend(on.into_iter().map(|p| (p, same)));
+                        }
+                        *list = rest;
+                    }
+                }
+            }
             if same_out {
                 f.extend(cf)
             } else {
@@ -256,6 +449,15 @@ impl Bsp {
                 f.extend(cb)
             } else {
                 b.extend(cb)
+            }
+            for (p, same_as_plane) in flipped {
+                // The face here faces against the plane: outside is behind.
+                let out = if same_as_plane {
+                    opposite_out
+                } else {
+                    same_out
+                };
+                if out { b.push(p) } else { f.push(p) }
             }
             if !f.is_empty() {
                 match node.front {
@@ -451,6 +653,22 @@ fn box_mesh(f: &Transform, min: Vec3, max: Vec3) -> Mesh {
 
 impl Engine<'_> {
     pub(crate) fn boolean_result(&self, inst: &Inst, depth: u32) -> Result<Mesh, GeomError> {
+        let m = self.boolean_chain(inst, depth, false)?;
+        // Corners a step leaves a rounding apart can be cut again by the
+        // next step along long thin triangles, so that their gaps grow
+        // beyond the precision: a result left open is computed again
+        // closing each step, and the one with fewer open edges is kept.
+        let open = m.open_edge_count();
+        if (1..=RETRY_OPEN).contains(&open) {
+            let each = self.boolean_chain(inst, depth, true)?;
+            if each.open_edge_count() < open {
+                return Ok(each);
+            }
+        }
+        Ok(m)
+    }
+
+    fn boolean_chain(&self, inst: &Inst, depth: u32, each: bool) -> Result<Mesh, GeomError> {
         let r = &self.r;
         // Chains of results on their first operand (a cut after a cut,
         // often hundreds long) are walked without recursion.
@@ -481,6 +699,15 @@ impl Engine<'_> {
                 _ => return Err(GeomError::at(node.id, "the boolean operator is unknown")),
             };
             let second = r.need_inst(node, "SecondOperand")?;
+            // A half space the operand lies wholly outside of (to the
+            // tolerance: often a clipping plane flush with an end face)
+            // removes nothing.
+            if op == BoolOp::Difference
+                && let Some((p, n)) = self.half_space_plane(&second)
+                && a.positions.iter().all(|q| (*q - p).dot(n) <= EPS)
+            {
+                continue;
+            }
             let (b, b_closed) = if r.is(&second, "IfcHalfSpaceSolid") {
                 (self.half_space(&second, &a.bounds())?, true)
             } else {
@@ -491,7 +718,15 @@ impl Engine<'_> {
             // A union with an open operand, or a cut of an open one, stays
             // open.
             a_closed = a_closed && (b_closed || op != BoolOp::Union);
+            if each {
+                a.split_t_junctions();
+                a.close_within(self.precision.max(EPS));
+            }
         }
+        // T-junctions closed, and the gaps where triangles under the
+        // tolerance were dropped.
+        a.split_t_junctions();
+        a.close_within(self.precision.max(EPS));
         Ok(a)
     }
 
@@ -524,6 +759,26 @@ impl Engine<'_> {
             || r.is(inst, "IfcOpenShell")
             || r.is(inst, "IfcFace")
             || (r.is(inst, "IfcConnectedFaceSet") && !r.is(inst, "IfcClosedShell"))
+    }
+
+    /// A point and the unit normal towards the material of a half space
+    /// bounded by a plane (also boxed or polygonal bounded ones, which are
+    /// within it).
+    fn half_space_plane(&self, inst: &Inst) -> Option<(Vec3, Vec3)> {
+        let r = &self.r;
+        if !r.is(inst, "IfcHalfSpaceSolid") {
+            return None;
+        }
+        let surface = r.need_inst(inst, "BaseSurface").ok()?;
+        if !r.is(&surface, "IfcPlane") {
+            return None;
+        }
+        let plane = self
+            .axis_placement(&*r.need_inst(&surface, "Position").ok()?)
+            .ok()?;
+        let agree = access::boolean(r.attr(inst, "AgreementFlag")).unwrap_or(true);
+        let n = plane.z.normalized()?;
+        Some((plane.t, if agree { -n } else { n }))
     }
 
     /// A half space bounded to a box enclosing `around`, as a closed mesh.
@@ -560,12 +815,17 @@ impl Engine<'_> {
         if r.is(inst, "IfcPolygonalBoundedHalfSpace") {
             // The half space within a prism along the z axis of Position.
             let pos = self.axis_placement(&*r.need_inst(inst, "Position")?)?;
-            let boundary = self.curve_points_2d(&*r.need_inst(inst, "PolygonalBoundary")?)?;
-            let mut region = crate::profile::Region {
+            // Spikes are kept: in boundaries whose segments do not meet,
+            // the retraced parts are where the cut was meant to be.
+            let mut boundary = self.curve_points_2d(&*r.need_inst(inst, "PolygonalBoundary")?)?;
+            crate::profile::clean(&mut boundary);
+            if crate::profile::signed_area(&boundary) < 0.0 {
+                boundary.reverse();
+            }
+            let region = crate::profile::Region {
                 outer: boundary,
                 holes: vec![],
             };
-            region.normalize();
             if region.outer.len() < 3 {
                 return Err(GeomError::at(
                     inst.id,
@@ -819,9 +1079,35 @@ impl Engine<'_> {
         for piece in &mut shape.pieces {
             let closed = !self.piece_is_surface(piece.item);
             let before = (!piece.mesh.uv.is_empty()).then(|| piece.mesh.clone());
-            for c in &cutters {
-                piece.mesh = boolean_with(&piece.mesh, c, BoolOp::Difference, closed, true);
+            // As for Boolean results: closed at the end, or, if that
+            // leaves it open, after each cut, whichever leaves fewer open
+            // edges.
+            let tol = self.precision.max(EPS);
+            let cut = |each: bool| {
+                let mut m = piece.mesh.clone();
+                for c in &cutters {
+                    if !m.bounds().overlaps(&c.bounds(), EPS * 10.0) {
+                        continue;
+                    }
+                    m = boolean_with(&m, c, BoolOp::Difference, closed, true);
+                    if each {
+                        m.split_t_junctions();
+                        m.close_within(tol);
+                    }
+                }
+                m.split_t_junctions();
+                m.close_within(tol);
+                m
+            };
+            let mut m = cut(false);
+            let open = m.open_edge_count();
+            if closed && (1..=RETRY_OPEN).contains(&open) {
+                let e = cut(true);
+                if e.open_edge_count() < open {
+                    m = e;
+                }
             }
+            piece.mesh = m;
             piece.mesh.compact();
             // Texture coordinates from the faces the cut ones come from.
             if let Some(src) = before {
@@ -856,6 +1142,93 @@ mod tests {
         assert!((u.volume() - 15.0).abs() < 1e-9, "{}", u.volume());
         let i = boolean(&a, &b, BoolOp::Intersection);
         assert!((i.volume() - 1.0).abs() < 1e-9, "{}", i.volume());
+    }
+
+    #[test]
+    fn cutter_face_within_the_tolerance_of_a_face() {
+        // A cutter whose side runs along the plate's face, 0.2 mm from it
+        // at one end and 0.014 mm at the other, without reaching it: the
+        // plate's face and the cutter's side are cut alike where the
+        // tolerance ends, and the result is closed.
+        use crate::math::v2;
+        use crate::profile::{Profile, Region};
+        let plate = cube(v3(0.0, -0.01, 0.0), v3(3.75, 0.0, 3.25));
+        let section = [
+            (0.0, -0.01),
+            (3.75, -0.01),
+            (3.75, 5.6e-8),
+            (3.73, 5.6e-8),
+            (3.73, -1.38e-5),
+            (0.0, -2.0e-4),
+        ];
+        let mut region = Region {
+            outer: section.map(|(x, y)| v2(x, y)).to_vec(),
+            holes: vec![],
+        };
+        region.normalize();
+        let p = Profile {
+            regions: vec![region],
+            open: vec![],
+        };
+        let s0 = crate::solid::place_profile(&p, &Transform::IDENTITY);
+        let s1 = crate::solid::place_profile(&p, &Transform::translation(v3(0.0, 0.0, 0.09)));
+        let mut cutter = crate::solid::loft(&[s0, s1], true);
+        cutter.orient_outward();
+        let mut m = boolean(&plate, &cutter, BoolOp::Difference);
+        m.close_within(EPS);
+        assert_eq!(m.open_edge_count(), 0);
+        let expected = plate.volume() - cutter.volume() + 0.02 * 5.6e-8 * 0.09;
+        assert!(
+            (m.volume() - expected).abs() < 2e-5,
+            "{} {expected}",
+            m.volume()
+        );
+    }
+
+    #[test]
+    fn stacked_cutters_leave_no_shared_face() {
+        // An opening written as boxes one behind the other through a wall
+        // whose own faces lie in the plane between them, cut one at a
+        // time: the face between the boxes goes.
+        use crate::math::v2;
+        use crate::profile::{Profile, Region};
+        let mut region = Region {
+            outer: [
+                (0.0, 0.0),
+                (2.923899, 0.0),
+                (2.923899, 0.2),
+                (2.623934, 0.2),
+                (2.623934, 0.4),
+                (0.373680, 0.4),
+                (0.373680, 0.2),
+                (0.198680, 0.2),
+                (0.198680, 0.38),
+                (0.0, 0.38),
+            ]
+            .map(|(x, y)| v2(x, y))
+            .to_vec(),
+            holes: vec![],
+        };
+        region.normalize();
+        let p = Profile {
+            regions: vec![region],
+            open: vec![],
+        };
+        let s0 = crate::solid::place_profile(&p, &Transform::IDENTITY);
+        let s1 = crate::solid::place_profile(&p, &Transform::translation(v3(0.0, 0.0, 2.58)));
+        let mut wall = crate::solid::loft(&[s0, s1], true);
+        wall.orient_outward();
+        let mut m = wall.clone();
+        let (x0, x1) = (0.8239234714659673, 1.9739234714659675);
+        for (y0, y1) in [(0.0, 0.2), (0.2, 0.38), (0.38, 0.4)] {
+            let c = cube(v3(x0, y0, 0.0), v3(x1, y1, 2.35));
+            m = boolean_with(&m, &c, BoolOp::Difference, true, true);
+        }
+        m.split_t_junctions();
+        m.close_within(EPS);
+        let expected = wall.volume() - (x1 - x0) * 0.4 * 2.35;
+        assert!((m.volume() - expected).abs() < 1e-9, "{}", m.volume());
+        assert_eq!(m.open_edge_count(), 0);
     }
 
     #[test]

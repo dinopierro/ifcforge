@@ -88,12 +88,18 @@ impl Engine<'_> {
         let Some(rep) = self.body_representation(&p)? else {
             return Ok(None);
         };
-        let placement = self.product_placement(product)?;
+        // A placement that cannot be read: the body where the product's
+        // own coordinates are, and the error.
+        let (placement, error) = match self.product_placement(product) {
+            Ok(t) => (t, None),
+            Err(e) => (self.frame(), Some(e)),
+        };
+        let placed = error.is_none();
         let mut shape = Shape {
             product,
             placement,
             pieces: Vec::new(),
-            errors: Vec::new(),
+            errors: error.into_iter().collect(),
         };
         for item in self.r.insts(&rep, "Items")? {
             match self.item(&item) {
@@ -108,7 +114,9 @@ impl Engine<'_> {
                 piece.color = Some(c);
             }
         }
-        if self.options.openings {
+        // Openings are placed relative to the element: not cut when its
+        // placement is unknown.
+        if self.options.openings && placed {
             self.subtract_openings(&p, &mut shape);
         }
         self.r.trim();

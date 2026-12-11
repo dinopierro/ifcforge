@@ -16,6 +16,7 @@ mod boolean;
 pub mod curve;
 pub mod export;
 mod georef;
+pub mod image;
 pub mod math;
 pub mod mesh;
 mod placement;
@@ -142,6 +143,9 @@ pub struct Engine<'m> {
     /// The texture of the last face meshed with an `IfcTextureMap`.
     pub(crate) face_texture: std::cell::Cell<Option<u64>>,
     pub(crate) curves: RefCell<HashMap<u64, std::rc::Rc<curve::Curve>>>,
+    /// Points closer than this are one (metres): the `Precision` of the
+    /// 3D model context, from 0.1 µm to 1 mm (0.01 mm when absent).
+    pub precision: f64,
 }
 
 impl std::fmt::Debug for Engine<'_> {
@@ -170,10 +174,38 @@ impl<'m> Engine<'m> {
             textures: RefCell::default(),
             face_texture: std::cell::Cell::default(),
             curves: RefCell::default(),
+            precision: 1e-5,
         };
+        e.precision = e.model_precision();
         let units = e.units.clone();
         e.location = Location::read(&e.r, &units, &e);
         e
+    }
+
+    /// The precision of the first 3D model context that gives one.
+    fn model_precision(&self) -> f64 {
+        let r = &self.r;
+        let ids = r
+            .model
+            .instances_of("IfcGeometricRepresentationContext", false)
+            .unwrap_or_default();
+        let mut best: Option<f64> = None;
+        for id in ids {
+            let Ok(c) = r.inst(id) else { continue };
+            let dim = access::number(r.attr(&c, "CoordinateSpaceDimension")).unwrap_or(0.0);
+            let Some(p) = access::number(r.attr(&c, "Precision")) else {
+                continue;
+            };
+            let model = access::text(r.attr(&c, "ContextType"))
+                .is_some_and(|t| t.eq_ignore_ascii_case("Model"));
+            if dim == 3.0 && p > 0.0 && p.is_finite() && (best.is_none() || model) {
+                best = Some(p * self.units.length);
+                if model {
+                    break;
+                }
+            }
+        }
+        best.unwrap_or(1e-5).clamp(1e-7, 1e-3)
     }
 
     pub fn reader(&self) -> &Reader<'m> {

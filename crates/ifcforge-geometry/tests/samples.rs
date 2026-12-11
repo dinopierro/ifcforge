@@ -285,6 +285,12 @@ fn advanced_brep_cylinder() {
     let a: f64 = shape.pieces.iter().map(|p| p.mesh.area()).sum();
     let pi = std::f64::consts::PI;
     assert!((v - 2.0 * pi).abs() < 0.01, "volume {v}");
+    // The faces meet along their edges: the mesh is closed.
+    let mut m = ifcforge_geometry::Mesh::default();
+    for p in &shape.pieces {
+        m.append(&p.mesh);
+    }
+    assert_eq!(m.open_edge_count(), 0);
     assert!((a - 6.0 * pi).abs() < 0.03, "area {a}");
 }
 
@@ -387,6 +393,20 @@ fn regressions_found_by_comparison() {
         0.005,
     );
     near("sector area", sector.area(), 4.939_501_653, 0.005);
+    // A placement missing from the file: meshed where the product's own
+    // coordinates are, with the error.
+    let unplaced = engine.product_shape(110).unwrap().unwrap();
+    assert_eq!(unplaced.errors.len(), 1);
+    assert!(
+        unplaced.errors[0].message.contains("99999"),
+        "{:?}",
+        unplaced.errors
+    );
+    let mut m = ifcforge_geometry::Mesh::default();
+    for p in &unplaced.pieces {
+        m.append(&p.mesh);
+    }
+    near("unplaced volume", m.volume(), sector.volume(), 1e-9);
     // A bar on a composite curve whose segments repeat their joints.
     let bar = mesh(200);
     near(
@@ -407,6 +427,36 @@ fn regressions_found_by_comparison() {
     let part = mesh(501);
     near("part volume", part.volume(), 0.99, 1e-9);
     near("part area", part.area(), 21.62, 1e-9);
+    // A clipping plane flush with the end face, tilted within the
+    // tolerance: nothing is cut and the beam stays closed.
+    let beam = mesh(800);
+    near("flush clipping volume", beam.volume(), 0.2, 1e-9);
+    // An outer bound crossing itself at a notch, with a hole: the hole is
+    // cut (the notch's lobe left out).
+    let slab = mesh(700);
+    near("self-crossing face area", slab.area(), 86.5, 1e-9);
+    // A face with a hole written as two faces on one plane (as Revit
+    // does: one bounded by the hole, one by the outer boundary): a frame.
+    let frame = mesh(990);
+    near(
+        "frame volume",
+        frame.volume(),
+        (1.04 * 1.35 - 0.88 * 1.19) * 0.035,
+        1e-9,
+    );
+    near("frame area", frame.area(), 1.0258, 1e-9);
+    assert_eq!(frame.open_edge_count(), 0);
+    // An opening through a wall, tilted within the tolerance, so that its
+    // faces meet the wall's faces only near the opening: cut through.
+    let wall = mesh(991);
+    near("tilted opening volume", wall.volume(), 10.791, 1e-5);
+    near("tilted opening area", wall.area(), 82.44, 1e-5);
+    assert_eq!(wall.open_edge_count(), 0);
+    // A wall cut by 27 openings, some of them a rounding apart, whose
+    // corners would drift apart cut after cut: closed.
+    let cut = mesh(3000);
+    assert_eq!(cut.open_edge_count(), 0);
+    near("wall with openings volume", cut.volume(), 62.19202, 1e-4);
 }
 
 /// The shape of a product in a test file: its pieces, without errors.

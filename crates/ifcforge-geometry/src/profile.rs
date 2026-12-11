@@ -67,12 +67,12 @@ impl Profile {
 impl Region {
     /// Outer anticlockwise, holes clockwise, no closing duplicate.
     pub fn normalize(&mut self) {
-        clean(&mut self.outer);
+        remove_spikes(&mut self.outer);
         if signed_area(&self.outer) < 0.0 {
             self.outer.reverse();
         }
         for h in &mut self.holes {
-            clean(h);
+            remove_spikes(h);
             if signed_area(h) > 0.0 {
                 h.reverse();
             }
@@ -99,6 +99,33 @@ pub fn clean(p: &mut Vec<Vec2>) {
     p.dedup_by(|a, b| (*a - *b).length() < 1e-9);
     while p.len() > 1 && (p[0] - p[p.len() - 1]).length() < 1e-9 {
         p.pop();
+    }
+}
+
+/// Removes spikes: corners where the outline turns back along itself,
+/// which enclose nothing but would be swept into faces without volume.
+pub fn remove_spikes(p: &mut Vec<Vec2>) {
+    clean(p);
+    // Each removal may make a new spike of its neighbours: until none.
+    let mut i = 0;
+    let mut steady = 0;
+    while p.len() >= 3 && steady < p.len() {
+        let n = p.len();
+        let (prev, cur, next) = (p[(i + n - 1) % n], p[i % n], p[(i + 1) % n]);
+        let (d1, d2) = (cur - prev, next - cur);
+        let back = d1.dot(d2) < 0.0 && d1.cross(d2).abs() <= 1e-9 * d1.length() * d2.length();
+        if back {
+            p.remove(i % n);
+            i = i.saturating_sub(1);
+            steady = 0;
+            p.dedup_by(|a, b| (*a - *b).length() < 1e-9);
+            while p.len() > 1 && (p[0] - p[p.len() - 1]).length() < 1e-9 {
+                p.pop();
+            }
+        } else {
+            i = (i + 1) % n;
+            steady += 1;
+        }
     }
 }
 
@@ -679,6 +706,34 @@ fn i_shape(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spikes_are_removed() {
+        // A square with a spike out to (-1, 0) and back, and one inside.
+        let mut p = vec![
+            v2(-1.0, 0.0),
+            v2(4.0, 0.0),
+            v2(5.0, 0.0),
+            v2(5.0, 5.0),
+            v2(2.0, 5.0),
+            v2(2.0, 3.0),
+            v2(2.0, 5.0),
+            v2(0.0, 5.0),
+            v2(0.0, 0.0),
+        ];
+        remove_spikes(&mut p);
+        assert_eq!(
+            p,
+            vec![
+                v2(4.0, 0.0),
+                v2(5.0, 0.0),
+                v2(5.0, 5.0),
+                v2(2.0, 5.0),
+                v2(0.0, 5.0),
+                v2(0.0, 0.0)
+            ]
+        );
+    }
 
     const TOL: Tol = Tol {
         chord: 1e-5,

@@ -45,8 +45,37 @@ fn main() {
             );
             continue;
         }
-        match engine.solid(&inst) {
+        let solid = if std::env::var_os("PRODUCT").is_some() {
+            match engine.product_shape(id) {
+                Ok(Some(s)) => {
+                    let mut m = ifcforge_geometry::mesh::Mesh::default();
+                    for p in &s.pieces {
+                        m.append(&p.mesh);
+                    }
+                    Ok(m)
+                }
+                Ok(None) => continue,
+                Err(e) => Err(e),
+            }
+        } else {
+            engine.solid(&inst)
+        };
+        match solid {
             Ok(m) => {
+                // OBJ=<dir>: the mesh as <dir>/<id>.obj, positions exact.
+                if let Some(dir) = std::env::var_os("OBJ") {
+                    let mut t = String::new();
+                    for p in &m.positions {
+                        t += &format!("v {:?} {:?} {:?}\n", p.x, p.y, p.z);
+                    }
+                    for f in &m.triangles {
+                        t += &format!("f {} {} {}\n", f[0] + 1, f[1] + 1, f[2] + 1);
+                    }
+                    let path = std::path::Path::new(&dir).join(format!("{id}.obj"));
+                    if let Err(e) = std::fs::write(&path, t) {
+                        eprintln!("{}: {e}", path.display());
+                    }
+                }
                 let b = m.bounds();
                 // Edges used once, or twice the same way, after welding.
                 let key = |i: u32| {

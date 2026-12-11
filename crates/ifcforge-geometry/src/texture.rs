@@ -402,12 +402,10 @@ impl Engine<'_> {
         let t = r.inst(id).ok()?;
         let repeat = |n: &str| crate::access::boolean(r.attr(&t, n)).unwrap_or(true);
         let (mime, data) = if r.is(&t, "IfcBlobTexture") {
-            let data = binary(r.attr(&t, "RasterCode"))?;
-            (sniff(&data)?, data)
+            embeddable(binary(r.attr(&t, "RasterCode"))?)?
         } else if r.is(&t, "IfcImageTexture") {
             let url = text(r.attr(&t, "URLReference"))?;
-            let data = self.read_image(url)?;
-            (sniff(&data)?, data)
+            embeddable(self.read_image(url)?)?
         } else if r.is(&t, "IfcPixelTexture") {
             let n = |a: &str| number(r.attr(&t, a)).map(|v| v as usize);
             let (w, h, c) = (n("Width")?, n("Height")?, n("ColourComponents")?);
@@ -473,6 +471,16 @@ fn binary(v: &ifcforge_model::Value) -> Option<Vec<u8>> {
         ifcforge_model::Value::Typed(_, inner) => binary(inner),
         _ => None,
     }
+}
+
+/// The image as PNG or JPEG: those as they are, BMP and GIF converted to
+/// PNG; `None` for other formats.
+fn embeddable(data: Vec<u8>) -> Option<(&'static str, Vec<u8>)> {
+    if let Some(mime) = sniff(&data) {
+        return Some((mime, data));
+    }
+    let img = crate::image::bmp(&data).or_else(|| crate::image::gif(&data))?;
+    Some(("image/png", img.to_png()))
 }
 
 /// The type of an image from its first bytes: PNG and JPEG only.

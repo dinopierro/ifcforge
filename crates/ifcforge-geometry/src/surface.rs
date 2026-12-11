@@ -15,7 +15,7 @@ use crate::access::{Inst, list, number};
 use crate::curve::{BSpline, Curve, uniform_knots};
 use crate::math::{Transform, Vec2, Vec3, v2, v3};
 use crate::mesh::Mesh;
-use crate::triangulate::triangulate;
+
 use crate::{Engine, GeomError};
 
 /// A rational B-spline surface (control points by u, then v).
@@ -329,8 +329,20 @@ fn unwrap(lp: &mut [Vec2], periods: (Option<f64>, Option<f64>)) {
     }
 }
 
-/// Sutherland-Hodgman clipping of a ring to a rectangle.
-fn clip_rect(ring: &[Vec2], lo: Vec2, hi: Vec2) -> Vec<Vec2> {
+/// A corner of a ring in parameter space: its parameters, its point
+/// when it lies on the face's boundary (the edge's own point, so that
+/// neighbouring faces meet exactly), and whether the side from it to the
+/// next corner runs along a cell line rather than the boundary.
+#[derive(Clone, Copy)]
+struct Corner {
+    uv: Vec2,
+    at: Option<Vec3>,
+    cell_line: bool,
+}
+
+/// Sutherland-Hodgman clipping of a ring to a rectangle. A corner cut on
+/// a side of the boundary lies on that side's chord in 3D too.
+fn clip_rect(ring: &[Corner], lo: Vec2, hi: Vec2) -> Vec<Corner> {
     let mut out = ring.to_vec();
     let edges: [(usize, f64, bool); 4] = [
         (0, lo.x, true),
@@ -342,8 +354,8 @@ fn clip_rect(ring: &[Vec2], lo: Vec2, hi: Vec2) -> Vec<Vec2> {
         if out.is_empty() {
             break;
         }
-        let inside = |p: &Vec2| {
-            let c = if axis == 0 { p.x } else { p.y };
+        let inside = |p: &Corner| {
+            let c = if axis == 0 { p.uv.x } else { p.uv.y };
             if keep_above { c >= k } else { c <= k }
         };
         let input = std::mem::take(&mut out);
@@ -351,22 +363,36 @@ fn clip_rect(ring: &[Vec2], lo: Vec2, hi: Vec2) -> Vec<Vec2> {
         for i in 0..n {
             let (a, b) = (input[(i + n - 1) % n], input[i]);
             let (ia, ib) = (inside(&a), inside(&b));
-            let cut = || {
-                let (ca, cb) = if axis == 0 { (a.x, b.x) } else { (a.y, b.y) };
+            let cut = |cell_line: bool| {
+                let (ca, cb) = if axis == 0 {
+                    (a.uv.x, b.uv.x)
+                } else {
+                    (a.uv.y, b.uv.y)
+                };
                 let t = if (cb - ca).abs() < 1e-300 {
                     0.0
                 } else {
                     (k - ca) / (cb - ca)
                 };
-                a.lerp(b, t)
+                let at = match (a.cell_line, a.at, b.at) {
+                    (false, Some(p), Some(q)) => Some(p.lerp(q, t)),
+                    _ => None,
+                };
+                Corner {
+                    uv: a.uv.lerp(b.uv, t),
+                    at,
+                    cell_line,
+                }
             };
             if ib {
                 if !ia {
-                    out.push(cut());
+                    // Entering: on to b along a's side.
+                    out.push(cut(a.cell_line));
                 }
                 out.push(b);
             } else if ia {
-                out.push(cut());
+                // Leaving: along the clip line to where the ring enters.
+                out.push(cut(true));
             }
         }
     }
@@ -381,6 +407,36 @@ fn mesh_uv(
     steps: (usize, usize),
     m: &mut Mesh,
 ) {
+    mesh_uv_at(surface, outer, &[], holes, &[], steps, m);
+}
+
+/// [`mesh_uv`] with the 3D points of the loops' corners (where known):
+/// they are kept as they are, so that faces sharing an edge meet.
+fn mesh_uv_at(
+    surface: &Surface,
+    outer: &[Vec2],
+    outer3: &[Option<Vec3>],
+    holes: &[Vec<Vec2>],
+    holes3: &[Vec<Option<Vec3>>],
+    steps: (usize, usize),
+    m: &mut Mesh,
+) {
+    let corners = |l: &[Vec2], l3: &[Option<Vec3>]| -> Vec<Corner> {
+        l.iter()
+            .enumerate()
+            .map(|(i, p)| Corner {
+                uv: *p,
+                at: l3.get(i).copied().flatten(),
+                cell_line: false,
+            })
+            .collect()
+    };
+    let outer_c = corners(outer, outer3);
+    let holes_c: Vec<Vec<Corner>> = holes
+        .iter()
+        .enumerate()
+        .map(|(k, h)| corners(h, holes3.get(k).map_or(&[], Vec::as_slice)))
+        .collect();
     let mut lo = v2(f64::INFINITY, f64::INFINITY);
     let mut hi = v2(f64::NEG_INFINITY, f64::NEG_INFINITY);
     for p in outer {
@@ -391,6 +447,7 @@ fn mesh_uv(
         return;
     }
     let (nu, nv) = (steps.0.clamp(1, 256), steps.1.clamp(1, 256));
+    let point = |c: &Corner| c.at.unwrap_or_else(|| surface.eval(c.uv.x, c.uv.y));
     for i in 0..nu {
         for j in 0..nv {
             let c0 = v2(
@@ -401,21 +458,26 @@ fn mesh_uv(
                 lo.x + (hi.x - lo.x) * (i + 1) as f64 / nu as f64,
                 lo.y + (hi.y - lo.y) * (j + 1) as f64 / nv as f64,
             );
-            let o = clip_rect(outer, c0, c1);
+            let o = clip_rect(&outer_c, c0, c1);
             if o.len() < 3 {
                 continue;
             }
-            let hs: Vec<Vec<Vec2>> = holes
+            let hs: Vec<Vec<Corner>> = holes_c
                 .iter()
                 .map(|h| clip_rect(h, c0, c1))
                 .filter(|h| h.len() >= 3)
                 .collect();
-            let hr: Vec<&[Vec2]> = hs.iter().map(|h| h.as_slice()).collect();
-            let tris = triangulate(&o, &hr);
+            let o2: Vec<Vec2> = o.iter().map(|c| c.uv).collect();
+            let h2: Vec<Vec<Vec2>> = hs
+                .iter()
+                .map(|h| h.iter().map(|c| c.uv).collect())
+                .collect();
+            let hr: Vec<&[Vec2]> = h2.iter().map(|h| h.as_slice()).collect();
+            let tris = crate::triangulate::triangulate_with(&o2, &hr, true);
             let base = m.positions.len() as u32;
-            m.positions.extend(o.iter().map(|p| surface.eval(p.x, p.y)));
+            m.positions.extend(o.iter().map(point));
             for h in &hs {
-                m.positions.extend(h.iter().map(|p| surface.eval(p.x, p.y)));
+                m.positions.extend(h.iter().map(point));
             }
             m.triangles
                 .extend(tris.iter().map(|t| [t[0] + base, t[1] + base, t[2] + base]));
@@ -885,6 +947,19 @@ impl Engine<'_> {
     pub(crate) fn advanced_brep(&self, inst: &Inst) -> Result<Mesh, GeomError> {
         let r = &self.r;
         let mut m = self.shell(&*r.need_inst(inst, "Outer")?)?;
+        // Faces meet where their edges do: corners cut on one face's
+        // boundary lie on the chords of the face next to it, which are
+        // split there. Gaps the data leaves are closed within the model
+        // precision when that leaves fewer open edges.
+        let mut wide = m.clone();
+        m.close_within(1e-7);
+        let open = m.open_edge_count();
+        if open > 0 && self.precision > 1e-7 {
+            wide.close_within(self.precision);
+            if wide.open_edge_count() < open {
+                m = wide;
+            }
+        }
         m.orient_outward();
         if r.is(inst, "IfcAdvancedBrepWithVoids") {
             for v in r.insts(inst, "Voids")? {
@@ -955,6 +1030,7 @@ impl Engine<'_> {
         for (is_outer, pts) in loops3 {
             let mut uv: Vec<Vec2> = pts.iter().map(|p| surface.invert(*p)).collect();
             unwrap(&mut uv, periods);
+            let mut at: Vec<Option<Vec3>> = pts.iter().copied().map(Some).collect();
             let (a, b) = (uv[0], uv[uv.len() - 1]);
             // Close the loop through the last edge back to the first point.
             let mut back = a;
@@ -977,15 +1053,16 @@ impl Engine<'_> {
             if (back - a).length() > 1e-6 {
                 // Goes round the surface: a band boundary.
                 uv.push(back);
-                open.push(uv);
+                at.push(Some(pts[0]));
+                open.push((uv, at));
             } else {
-                closed.push((is_outer, uv));
+                closed.push((is_outer, uv, at));
             }
         }
         // Two loops round a periodic surface bound a band between them.
         if open.len() == 2 {
-            let b = open.pop().unwrap_or_default();
-            let mut a = open.pop().unwrap_or_default();
+            let (b, b3) = open.pop().unwrap_or_default();
+            let (mut a, mut a3) = open.pop().unwrap_or_default();
             let shift = |l: &[Vec2], to: Vec2| -> Vec<Vec2> {
                 let d = l[0] - to;
                 let mut out = l.to_vec();
@@ -997,11 +1074,12 @@ impl Engine<'_> {
             };
             let b = shift(&b, a[a.len() - 1]);
             a.extend(b);
-            closed.push((true, a));
+            a3.extend(b3);
+            closed.push((true, a, a3));
         } else if !open.is_empty() {
             // A loop round a sphere pole or a single seam loop: close it
             // through the parameter box.
-            for mut l in open {
+            for (mut l, mut l3) in open {
                 if let (Some(f), Some(e)) = (l.first().copied(), l.last().copied()) {
                     let pole = if surface_is_sphere(surface) {
                         if f.y + e.y > 0.0 { PI / 2.0 } else { -PI / 2.0 }
@@ -1010,14 +1088,15 @@ impl Engine<'_> {
                     };
                     l.push(v2(e.x, pole));
                     l.push(v2(f.x, pole));
+                    l3.extend([None, None]);
                 }
-                closed.push((true, l));
+                closed.push((true, l, l3));
             }
         }
         if closed.is_empty() {
             return;
         }
-        let k = closed.iter().position(|(o, _)| *o).unwrap_or_else(|| {
+        let k = closed.iter().position(|(o, _, _)| *o).unwrap_or_else(|| {
             (0..closed.len())
                 .max_by(|&a, &b| {
                     area(&closed[a].1)
@@ -1026,8 +1105,9 @@ impl Engine<'_> {
                 })
                 .unwrap_or(0)
         });
-        let (_, outer) = closed.remove(k);
-        let holes: Vec<Vec<Vec2>> = closed.into_iter().map(|c| c.1).collect();
+        let (_, outer, outer3) = closed.remove(k);
+        let (holes, holes3): (Vec<Vec<Vec2>>, Vec<Vec<Option<Vec3>>>) =
+            closed.into_iter().map(|c| (c.1, c.2)).unzip();
         let mut lo = v2(f64::INFINITY, f64::INFINITY);
         let mut hi = v2(f64::NEG_INFINITY, f64::NEG_INFINITY);
         for p in &outer {
@@ -1035,10 +1115,12 @@ impl Engine<'_> {
             hi = v2(hi.x.max(p.x), hi.y.max(p.y));
         }
         let mut fm = Mesh::default();
-        mesh_uv(
+        mesh_uv_at(
             surface,
             &outer,
+            &outer3,
             &holes,
+            &holes3,
             self.steps(surface, lo, hi),
             &mut fm,
         );

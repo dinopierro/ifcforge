@@ -21,6 +21,14 @@ fn in_triangle(p: Vec2, a: Vec2, b: Vec2, c: Vec2, eps: f64) -> bool {
 /// polygon. The outer boundary may run either way; holes the other way
 /// round are accepted too.
 pub fn triangulate(outer: &[Vec2], holes: &[&[Vec2]]) -> Vec<[u32; 3]> {
+    triangulate_with(outer, holes, true)
+}
+
+/// As [`triangulate`]; `keep_straight`: the vertices where the boundary
+/// goes straight on are corners of the triangles too (planar faces, whose
+/// neighbours share them). Off for cells of a surface's parameter space,
+/// whose straight runs are the cell's own sides.
+pub fn triangulate_with(outer: &[Vec2], holes: &[&[Vec2]], keep_straight: bool) -> Vec<[u32; 3]> {
     // Turned a little, so that axis-aligned input (most of it) puts no two
     // vertices on one horizontal: bridges then never run along edges.
     let turn = |p: &Vec2| Vec2 {
@@ -31,20 +39,24 @@ pub fn triangulate(outer: &[Vec2], holes: &[&[Vec2]]) -> Vec<[u32; 3]> {
         Vec::with_capacity(outer.len() + holes.iter().map(|h| h.len()).sum::<usize>());
     pts.extend(outer.iter().map(turn));
     let mut ring: Vec<usize> = (0..outer.len()).collect();
-    if signed(&ring, &pts) < 0.0 {
-        ring.reverse();
-    }
     // Scale for the tolerances.
     let mut size: f64 = 0.0;
     for p in &pts {
         size = size.max(p.x.abs()).max(p.y.abs());
     }
     let eps = (size * size * 1e-14).max(1e-300);
+    // Crossings by less than a millionth of the size are rounding.
+    let near = size * 1e-6;
+    untangle(&mut ring, &pts, near);
+    if signed(&ring, &pts) < 0.0 {
+        ring.reverse();
+    }
     let mut hole_rings = Vec::new();
     for h in holes {
         let start = pts.len();
         pts.extend(h.iter().map(turn));
         let mut hr: Vec<usize> = (start..start + h.len()).collect();
+        untangle(&mut hr, &pts, near);
         if hr.len() < 3 {
             continue;
         }
@@ -65,7 +77,128 @@ pub fn triangulate(outer: &[Vec2], holes: &[&[Vec2]]) -> Vec<[u32; 3]> {
     for h in hole_rings {
         bridge(&mut ring, &h, &pts, eps);
     }
-    clip(ring, &pts, eps)
+    let mut out = Vec::new();
+    for piece in split_pinches(ring, &pts) {
+        out.extend(clip(piece, &pts, eps, keep_straight));
+    }
+    out
+}
+
+/// Splits a ring where it passes twice through one point by different
+/// vertices (a hole touching the outer boundary, or another hole, at two
+/// corners cuts the region in two), when both parts enclose area the
+/// same way: each part is then a polygon of its own.
+fn split_pinches(ring: Vec<usize>, pts: &[Vec2]) -> Vec<Vec<usize>> {
+    let mut todo = vec![ring];
+    let mut done = Vec::new();
+    while let Some(r) = todo.pop() {
+        if done.len() + todo.len() > 256 {
+            done.push(r);
+            continue;
+        }
+        match pinch(&r, pts) {
+            Some((i, j)) => {
+                let a: Vec<usize> = r[i..j].to_vec();
+                let mut b: Vec<usize> = r[j..].to_vec();
+                b.extend_from_slice(&r[..i]);
+                todo.push(a);
+                todo.push(b);
+            }
+            None => done.push(r),
+        }
+    }
+    done
+}
+
+/// Positions `i < j` of two different vertices at one point, not next to
+/// each other, whose split leaves two parts turning anticlockwise.
+fn pinch(r: &[usize], pts: &[Vec2]) -> Option<(usize, usize)> {
+    let n = r.len();
+    if n < 6 {
+        return None;
+    }
+    let key = |k: usize| (pts[r[k]].x.to_bits(), pts[r[k]].y.to_bits());
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_unstable_by_key(|&k| key(k));
+    for g in order.chunk_by(|&a, &b| key(a) == key(b)) {
+        for (x, &i) in g.iter().enumerate() {
+            for &j in &g[x + 1..] {
+                let (i, j) = (i.min(j), i.max(j));
+                if r[i] == r[j] || j - i < 3 || n - (j - i) < 3 {
+                    continue;
+                }
+                let a = signed(&r[i..j], pts);
+                let mut b: Vec<usize> = r[j..].to_vec();
+                b.extend_from_slice(&r[..i]);
+                if a > 0.0 && signed(&b, pts) > 0.0 {
+                    return Some((i, j));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Removes the loops a ring makes where it crosses itself (not valid,
+/// but written: small notches drawn back over their own edge), which ear
+/// clipping cannot handle. At each crossing the ring is cut in two and the
+/// part enclosing less is dropped, until the ring is simple.
+fn untangle(ring: &mut Vec<usize>, pts: &[Vec2], near: f64) {
+    let mut cuts = 0;
+    while ring.len() > 3 && cuts < 256 {
+        let Some((i, j)) = crossing(ring, pts, near) else {
+            return;
+        };
+        let inner: Vec<usize> = ring[i + 1..=j].to_vec();
+        let mut outer: Vec<usize> = ring[j + 1..].to_vec();
+        outer.extend_from_slice(&ring[..=i]);
+        *ring = if signed(&inner, pts).abs() < signed(&outer, pts).abs() {
+            outer
+        } else {
+            inner
+        };
+        cuts += 1;
+    }
+}
+
+/// Two edges `i < j` of a ring that cross each other properly, each end
+/// at least `near` (a distance) from the other edge's line, found by a
+/// sweep over x.
+fn crossing(ring: &[usize], pts: &[Vec2], near: f64) -> Option<(usize, usize)> {
+    let n = ring.len();
+    let edge = |i: usize| (pts[ring[i]], pts[ring[(i + 1) % n]]);
+    let mut order: Vec<(f64, usize)> = (0..n)
+        .map(|i| {
+            let (a, b) = edge(i);
+            (a.x.min(b.x), i)
+        })
+        .collect();
+    order.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (k, &(_, i)) in order.iter().enumerate() {
+        let (a, b) = edge(i);
+        let (xmax, ylo, yhi) = (a.x.max(b.x), a.y.min(b.y), a.y.max(b.y));
+        for &(xmin, j) in &order[k + 1..] {
+            if xmin > xmax {
+                break;
+            }
+            if (i + 1) % n == j || (j + 1) % n == i {
+                continue;
+            }
+            let (c, d) = edge(j);
+            if c.y.max(d.y) < ylo || c.y.min(d.y) > yhi {
+                continue;
+            }
+            let (d1, d2) = (area2(c, d, a), area2(c, d, b));
+            let (d3, d4) = (area2(a, b, c), area2(a, b, d));
+            // Each end at least `near` from the other edge's line.
+            let (lab, lcd) = ((b - a).length(), (d - c).length());
+            let clear = d1.abs().min(d2.abs()) > near * lcd && d3.abs().min(d4.abs()) > near * lab;
+            if clear && d1 * d2 < 0.0 && d3 * d4 < 0.0 {
+                return Some((i.min(j), i.max(j)));
+            }
+        }
+    }
+    None
 }
 
 fn signed(ring: &[usize], pts: &[Vec2]) -> f64 {
@@ -192,26 +325,24 @@ fn tri_contains(p: Vec2, a: Vec2, b: Vec2, c: Vec2, eps: f64) -> bool {
 }
 
 /// Removes vertices whose two edges are collinear (the turn within 1e-9
-/// radians), until none is left or three vertices remain.
-fn drop_straight(ring: &mut Vec<usize>, pts: &[Vec2]) {
+/// radians), until none is left or three vertices remain. `pos` indexes
+/// `ring`, so that the vertices dropped can be found again.
+fn drop_straight(pos: &mut Vec<usize>, ring: &[usize], pts: &[Vec2]) {
     let straight = |a: Vec2, b: Vec2, c: Vec2| {
         let (u, v) = (b - a, c - b);
         let (lu, lv) = (u.length(), v.length());
         lu < 1e-15 || lv < 1e-15 || u.cross(v).abs() <= 1e-9 * lu * lv
     };
+    let at = |p: usize| pts[ring[p]];
     let mut changed = true;
-    while changed && ring.len() > 3 {
+    while changed && pos.len() > 3 {
         changed = false;
         let mut k = 0;
-        while k < ring.len() && ring.len() > 3 {
-            let n = ring.len();
-            let (a, b, c) = (
-                pts[ring[(k + n - 1) % n]],
-                pts[ring[k]],
-                pts[ring[(k + 1) % n]],
-            );
+        while k < pos.len() && pos.len() > 3 {
+            let n = pos.len();
+            let (a, b, c) = (at(pos[(k + n - 1) % n]), at(pos[k]), at(pos[(k + 1) % n]));
             if straight(a, b, c) {
-                ring.remove(k);
+                pos.remove(k);
                 changed = true;
             } else {
                 k += 1;
@@ -220,8 +351,74 @@ fn drop_straight(ring: &mut Vec<usize>, pts: &[Vec2]) {
     }
 }
 
+/// Puts back the vertices `drop_straight` removed that lie inside the
+/// edge between two kept ones: the triangle on that edge is split into a
+/// fan, so that the triangles share every boundary vertex with the faces
+/// built along the same edge (the sides of an extrusion), and the mesh
+/// has no T-junctions there.
+fn restore_straight(out: &mut Vec<[u32; 3]>, ring: &[usize], kept: &[usize], pts: &[Vec2]) {
+    let (n, m) = (ring.len(), kept.len());
+    if m == n || m < 3 || out.is_empty() {
+        return;
+    }
+    let mut edges: Vec<(u32, u32, usize)> = Vec::with_capacity(out.len() * 3);
+    for (i, t) in out.iter().enumerate() {
+        for e in 0..3 {
+            edges.push((t[e], t[(e + 1) % 3], i));
+        }
+    }
+    edges.sort_unstable();
+    let has = |t: &[u32; 3], a: u32, c: u32| (0..3).find(|&e| t[e] == a && t[(e + 1) % 3] == c);
+    for k in 0..m {
+        let (p, q) = (kept[k], kept[(k + 1) % m]);
+        let (a, c) = (ring[p] as u32, ring[q] as u32);
+        let (pa, pc) = (pts[ring[p]], pts[ring[q]]);
+        let d = pc - pa;
+        let l2 = d.dot(d);
+        if l2 <= 0.0 {
+            continue;
+        }
+        // The vertices dropped between them, in order along the edge
+        // (spikes, which run out and back, are not on it).
+        let mut mids = Vec::new();
+        let mut last = 1e-9;
+        let mut g = (p + 1) % n;
+        while g != q {
+            let w = pts[ring[g]] - pa;
+            let t = w.dot(d) / l2;
+            if t > last && t < 1.0 - 1e-9 && d.cross(w).abs() <= 1e-7 * l2 {
+                mids.push(ring[g] as u32);
+                last = t;
+            }
+            g = (g + 1) % n;
+        }
+        if mids.is_empty() {
+            continue;
+        }
+        let from = edges.partition_point(|e| (e.0, e.1) < (a, c));
+        let found = edges[from..]
+            .iter()
+            .take_while(|e| (e.0, e.1) == (a, c))
+            .map(|e| e.2)
+            .find(|&i| has(&out[i], a, c).is_some())
+            .or_else(|| out.iter().position(|t| has(t, a, c).is_some()));
+        let Some(ti) = found else {
+            continue;
+        };
+        let Some(e) = has(&out[ti], a, c) else {
+            continue;
+        };
+        let x = out[ti][(e + 2) % 3];
+        out[ti] = [a, mids[0], x];
+        for w in mids.windows(2) {
+            out.push([w[0], w[1], x]);
+        }
+        out.push([mids[mids.len() - 1], c, x]);
+    }
+}
+
 /// Ear clipping of an anticlockwise ring (with bridges).
-fn clip(mut ring: Vec<usize>, pts: &[Vec2], eps: f64) -> Vec<[u32; 3]> {
+fn clip(mut ring: Vec<usize>, pts: &[Vec2], eps: f64, keep_straight: bool) -> Vec<[u32; 3]> {
     let mut out = Vec::with_capacity(ring.len().saturating_sub(2));
     // Drop consecutive duplicates.
     ring.dedup_by(|a, b| (pts[*a] - pts[*b]).length() < 1e-15);
@@ -231,7 +428,10 @@ fn clip(mut ring: Vec<usize>, pts: &[Vec2], eps: f64) -> Vec<[u32; 3]> {
     // Vertices where the boundary goes straight on (or turns back), within
     // rounding noise, are dropped: a diagonal through them could otherwise
     // leave the polygon. Their neighbours' triangles still cover the area.
-    drop_straight(&mut ring, pts);
+    let full = ring;
+    let mut kept: Vec<usize> = (0..full.len()).collect();
+    drop_straight(&mut kept, &full, pts);
+    let mut ring: Vec<usize> = kept.iter().map(|&p| full[p]).collect();
     let mut guard = 0usize;
     let mut i = 0usize;
     while ring.len() > 3 {
@@ -311,6 +511,9 @@ fn clip(mut ring: Vec<usize>, pts: &[Vec2], eps: f64) -> Vec<[u32; 3]> {
             out.push([a as u32, b as u32, c as u32]);
         }
     }
+    if keep_straight {
+        restore_straight(&mut out, &full, &kept, pts);
+    }
     out
 }
 
@@ -323,6 +526,81 @@ mod tests {
         tris.iter()
             .map(|t| area2(pts[t[0] as usize], pts[t[1] as usize], pts[t[2] as usize]) / 2.0)
             .sum()
+    }
+
+    #[test]
+    fn straight_vertices_are_kept() {
+        // A rectangle with a vertex in the middle of its top edge (as in
+        // a profile whose sides are built along it): every vertex is used,
+        // so that the cap meets the side faces without a T-junction.
+        let outer = [
+            v2(0.0, 0.0),
+            v2(4.0, 0.0),
+            v2(4.0, 1.0),
+            v2(2.0, 1.0),
+            v2(0.0, 1.0),
+        ];
+        let tris = triangulate(&outer, &[]);
+        assert_eq!(tris.len(), 3);
+        assert!((area(&outer, &tris) - 4.0).abs() < 1e-12);
+        for i in 0..5u32 {
+            assert!(tris.iter().any(|t| t.contains(&i)), "vertex {i} unused");
+        }
+        // A spike out of the top edge and back is not put back.
+        let spiked = [
+            v2(0.0, 0.0),
+            v2(4.0, 0.0),
+            v2(4.0, 1.0),
+            v2(2.0, 1.0),
+            v2(2.0, 3.0),
+            v2(2.0, 1.0),
+            v2(0.0, 1.0),
+        ];
+        let tris = triangulate(&spiked, &[]);
+        assert!((area(&spiked, &tris) - 4.0).abs() < 1e-12);
+        assert!(tris.iter().all(|t| !t.contains(&4)));
+    }
+
+    #[test]
+    fn self_crossing_notch_with_a_hole() {
+        // A 10 x 10 square whose top edge makes a small notch crossing
+        // itself, with a 4 x 4 hole: the hole is still cut.
+        let outer = [
+            v2(0.0, 0.0),
+            v2(10.0, 0.0),
+            v2(10.0, 10.0),
+            v2(5.0, 10.0),
+            v2(5.5, 9.5),
+            v2(6.0, 10.5),
+            v2(0.0, 10.0),
+        ];
+        let hole = [v2(3.0, 3.0), v2(3.0, 7.0), v2(7.0, 7.0), v2(7.0, 3.0)];
+        let t = triangulate(&outer, &[&hole]);
+        let mut pts = outer.to_vec();
+        pts.extend_from_slice(&hole);
+        let unsigned: f64 = t
+            .iter()
+            .map(|t| area2(pts[t[0] as usize], pts[t[1] as usize], pts[t[2] as usize]).abs() / 2.0)
+            .sum();
+        // No triangle overlaps another or the hole.
+        assert!((unsigned - area(&pts, &t)).abs() < 1e-9, "{unsigned}");
+        // The notch's lobe is dropped: the outline runs from (10, 10)
+        // straight to (6, 10.5), 102.5 m² less the hole.
+        assert!((unsigned - 86.5).abs() < 1e-9, "{unsigned}");
+    }
+
+    #[test]
+    fn closing_overshoot_is_not_a_crossing() {
+        // A quarter disc whose arc ends 4 nm past the corner it closes on:
+        // rounding, not a loop to remove.
+        let mut p = vec![v2(0.0, 0.1), v2(0.0, 0.0)];
+        for k in 0..=8 {
+            let a = std::f64::consts::FRAC_PI_2 * f64::from(k) / 8.0;
+            p.push(v2(0.1 * a.cos(), 0.1 * a.sin()));
+        }
+        *p.last_mut().unwrap() = v2(3e-9, 0.1 - 3e-9);
+        let t = triangulate(&p, &[]);
+        assert_eq!(t.len(), p.len() - 2);
     }
 
     #[test]
@@ -381,6 +659,31 @@ mod tests {
             .collect();
         let a = covered(&outer, &holes);
         assert!((a - (100.0 - 5.0 * 0.25)).abs() < 1e-9, "{a}");
+    }
+
+    #[test]
+    fn hole_touching_the_outer_boundary_twice() {
+        // A diamond hole whose left and right corners are corners of the
+        // outer boundary: the region falls in two parts, both covered.
+        let outer = [
+            (0.0, 0.0),
+            (4.0, 0.0),
+            (4.0, 2.0),
+            (4.0, 4.0),
+            (0.0, 4.0),
+            (0.0, 2.0),
+        ]
+        .map(|(x, y)| v2(x, y));
+        let hole = [(0.0, 2.0), (2.0, 1.0), (4.0, 2.0), (2.0, 3.0)].map(|(x, y)| v2(x, y));
+        let mut pts = outer.to_vec();
+        pts.extend_from_slice(&hole);
+        let tris = triangulate(&outer, &[&hole]);
+        assert!(
+            (area(&pts, &tris) - 12.0).abs() < 1e-9,
+            "{}",
+            area(&pts, &tris)
+        );
+        assert!((covered(&outer, &[hole.to_vec()]) - 12.0).abs() < 1e-9);
     }
 
     #[test]

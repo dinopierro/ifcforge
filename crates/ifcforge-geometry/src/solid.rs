@@ -366,21 +366,28 @@ impl Engine<'_> {
         if r.is(inst, "IfcSweptDiskSolid") {
             return self.swept_disk(inst);
         }
+        // Faces as written: points repeated a little apart are joined.
         if r.is(inst, "IfcTriangulatedFaceSet") || r.is(inst, "IfcTriangulatedIrregularNetwork") {
-            return self.triangulated_face_set(inst);
+            let mut m = self.triangulated_face_set(inst)?;
+            m.close_within(self.precision);
+            return Ok(m);
         }
         if r.is(inst, "IfcPolygonalFaceSet") {
-            return self.polygonal_face_set(inst);
+            let mut m = self.polygonal_face_set(inst)?;
+            m.close_within(self.precision);
+            return Ok(m);
         }
         if r.is(inst, "IfcManifoldSolidBrep") {
             if r.is(inst, "IfcAdvancedBrep") {
                 return self.advanced_brep(inst);
             }
             let mut m = self.shell(&*r.need_inst(inst, "Outer")?)?;
+            m.close_within(self.precision);
             m.orient_outward();
             if r.has_attr(inst, "Voids") {
                 for v in r.insts(inst, "Voids")? {
                     let mut h = self.shell(&v)?;
+                    h.close_within(self.precision);
                     h.orient_outward();
                     h.flip();
                     m.append(&h);
@@ -391,19 +398,25 @@ impl Engine<'_> {
         if r.is(inst, "IfcShellBasedSurfaceModel") {
             let mut m = Mesh::default();
             for s in r.insts(inst, "SbsmBoundary")? {
-                m.append(&self.shell(&s)?);
+                let mut sh = self.shell(&s)?;
+                sh.close_within(self.precision);
+                m.append(&sh);
             }
             return Ok(m);
         }
         if r.is(inst, "IfcFaceBasedSurfaceModel") {
             let mut m = Mesh::default();
             for s in r.insts(inst, "FbsmFaces")? {
-                m.append(&self.shell(&s)?);
+                let mut sh = self.shell(&s)?;
+                sh.close_within(self.precision);
+                m.append(&sh);
             }
             return Ok(m);
         }
         if r.is(inst, "IfcConnectedFaceSet") {
-            return self.shell(inst);
+            let mut m = self.shell(inst)?;
+            m.close_within(self.precision);
+            return Ok(m);
         }
         if r.is(inst, "IfcFace") {
             let mut m = Mesh::default();
@@ -736,9 +749,62 @@ impl Engine<'_> {
 
     /// The faces of a shell (closed, open or a connected face set).
     pub(crate) fn shell(&self, inst: &Inst) -> Result<Mesh, GeomError> {
+        let r = &self.r;
+        let faces = r.insts(inst, "CfsFaces")?;
+        // Faces on one plane instance, grouped (sorted: no hashing of
+        // file-chosen keys needed).
+        let mut on_plane: Vec<(u64, usize)> = Vec::new();
+        for (k, f) in faces.iter().enumerate() {
+            if r.is(f, "IfcFaceSurface")
+                && let Ok(Some(s)) = r.attr_inst(f, "FaceSurface")
+                && r.is(&s, "IfcPlane")
+            {
+                on_plane.push((s.id, k));
+            }
+        }
+        on_plane.sort_unstable();
+        let mut merged = vec![false; faces.len()];
+        let mut regions = Vec::new();
+        for group in on_plane.chunk_by(|a, b| a.0 == b.0) {
+            if group.len() < 2 {
+                continue;
+            }
+            let mut loops: Vec<(usize, Vec<Vec3>)> = Vec::new();
+            for &(_, k) in group {
+                for b in r.insts(&faces[k], "Bounds")? {
+                    let pts = self.bound_loop(&b)?;
+                    if pts.len() >= 3 {
+                        loops.push((k, pts));
+                    }
+                }
+            }
+            if let Some(polys) = overlapping_faces(&loops) {
+                for &(_, k) in group {
+                    merged[k] = true;
+                }
+                regions.push(polys);
+            }
+        }
         let mut m = Mesh::default();
-        for f in self.r.insts(inst, "CfsFaces")? {
-            self.face(&f, &mut m)?;
+        for (k, f) in faces.iter().enumerate() {
+            if !merged[k] {
+                self.face(f, &mut m)?;
+            }
+        }
+        // Each merged face takes the orientation its edges have with the
+        // faces around it.
+        for polys in regions {
+            let mut fm = Mesh::default();
+            for (outer, holes) in &polys {
+                fm.add_polygon(outer, holes);
+            }
+            if fm.triangles.is_empty() {
+                continue;
+            }
+            if against_neighbours(&m, &fm) {
+                fm.flip();
+            }
+            m.append(&fm);
         }
         Ok(m)
     }
@@ -882,16 +948,40 @@ impl Engine<'_> {
         let bounds = r.insts(face, "Bounds")?;
         let mut outer = None;
         let mut holes = Vec::new();
+        let mut more_outers = Vec::new();
         for b in &bounds {
             let pts = self.bound_loop(b)?;
             if pts.len() < 3 {
                 continue;
             }
-            if r.is(b, "IfcFaceOuterBound") && outer.is_none() {
-                outer = Some(pts);
+            if r.is(b, "IfcFaceOuterBound") {
+                if outer.is_none() {
+                    outer = Some(pts);
+                } else {
+                    more_outers.push(pts);
+                }
             } else {
                 holes.push(pts);
             }
+        }
+        // Several outer bounds (not valid, but written): each is a face
+        // of its own, with the holes inside it.
+        if let Some(first) = outer.as_ref().filter(|_| !more_outers.is_empty()) {
+            let mut outers = vec![first.clone()];
+            outers.append(&mut more_outers);
+            let mut of: Vec<Vec<Vec<Vec3>>> = vec![Vec::new(); outers.len()];
+            for h in holes {
+                if let Some(k) = outers
+                    .iter()
+                    .position(|o| crate::mesh::inside_loop(o, h[0]))
+                {
+                    of[k].push(h);
+                }
+            }
+            for (o, hs) in outers.iter().zip(&of) {
+                m.add_polygon(o, hs);
+            }
+            return Ok(());
         }
         let outer = match outer {
             Some(o) => o,
@@ -1210,6 +1300,128 @@ impl Engine<'_> {
         m.orient_outward();
         Ok(m)
     }
+}
+
+/// An outer loop with its holes.
+type Region3 = (Vec<Vec3>, Vec<Vec<Vec3>>);
+
+/// Loops of faces on one plane (with the face each comes from) that
+/// overlap: a face with holes written as several faces, one bounded by
+/// the hole and one by the outer boundary (as Revit does). Returns the
+/// regions they make together, each an outer loop with its holes
+/// (nesting: a loop inside an odd number of others is a hole), or `None`
+/// when no face lies inside another.
+fn overlapping_faces(loops: &[(usize, Vec<Vec3>)]) -> Option<Vec<Region3>> {
+    // Most corners of `a` inside `b`: `a` lies within `b` (corners on
+    // shared edges count either way).
+    // Only loops in one plane: a surface instance is sometimes shared
+    // by faces that do not lie on it.
+    let flat = |a: &[Vec3], b: &[Vec3]| {
+        let Some(n) = crate::mesh::newell(b).normalized() else {
+            return false;
+        };
+        let (mut lo, mut hi) = (b[0], b[0]);
+        for p in b {
+            lo = v3(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z));
+            hi = v3(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
+        }
+        let tol = ((hi - lo).length() * 1e-6).max(1e-7);
+        a.iter().all(|p| n.dot(*p - b[0]).abs() <= tol)
+    };
+    let within = |a: &[Vec3], b: &[Vec3]| {
+        if !flat(a, b) {
+            return false;
+        }
+        let n = a
+            .iter()
+            .filter(|p| crate::mesh::inside_loop(b, **p))
+            .count();
+        2 * n > a.len()
+    };
+    let n = loops.len();
+    if n > 256 {
+        return None;
+    }
+    let mut inside: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut overlap = false;
+    for i in 0..n {
+        for j in 0..n {
+            if i != j && within(&loops[i].1, &loops[j].1) {
+                inside[i].push(j);
+                overlap |= loops[i].0 != loops[j].0;
+            }
+        }
+    }
+    if !overlap {
+        return None;
+    }
+    let depth: Vec<usize> = inside.iter().map(Vec::len).collect();
+    let mut out: Vec<Region3> = Vec::new();
+    let mut slot = vec![usize::MAX; n];
+    for i in 0..n {
+        if depth[i] % 2 == 0 {
+            slot[i] = out.len();
+            out.push((loops[i].1.clone(), Vec::new()));
+        }
+    }
+    for i in 0..n {
+        if depth[i] % 2 == 1
+            && let Some(&p) = inside[i].iter().find(|&&j| depth[j] + 1 == depth[i])
+            && slot[p] != usize::MAX
+        {
+            let mut h = loops[i].1.clone();
+            // Holes turn against their outer loop.
+            let (no, nh) = (
+                crate::mesh::newell(&out[slot[p]].0),
+                crate::mesh::newell(&h),
+            );
+            if no.dot(nh) > 0.0 {
+                h.reverse();
+            }
+            out[slot[p]].1.push(h);
+        }
+    }
+    for (o, _) in &mut out {
+        // Outer loops all turn one way.
+        let n0 = crate::mesh::newell(&loops[0].1);
+        if crate::mesh::newell(o).dot(n0) < 0.0 {
+            o.reverse();
+        }
+    }
+    Some(out)
+}
+
+/// Whether the edges of `face` run the same way as those of `m` they
+/// meet (so the face is turned against its neighbours).
+fn against_neighbours(m: &Mesh, face: &Mesh) -> bool {
+    let key = |p: Vec3| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()];
+    let mut edges: Vec<([u64; 3], [u64; 3])> = m
+        .triangles
+        .iter()
+        .flat_map(|t| {
+            (0..3).map(move |k| {
+                (
+                    key(m.positions[t[k] as usize]),
+                    key(m.positions[t[(k + 1) % 3] as usize]),
+                )
+            })
+        })
+        .collect();
+    edges.sort_unstable();
+    let has = |e: &([u64; 3], [u64; 3])| edges.binary_search(e).is_ok();
+    let (mut same, mut opposite) = (0usize, 0usize);
+    for t in &face.triangles {
+        for k in 0..3 {
+            let a = key(face.positions[t[k] as usize]);
+            let b = key(face.positions[t[(k + 1) % 3] as usize]);
+            if has(&(a, b)) {
+                same += 1;
+            } else if has(&(b, a)) {
+                opposite += 1;
+            }
+        }
+    }
+    same > opposite
 }
 
 #[cfg(test)]

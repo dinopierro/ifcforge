@@ -43,7 +43,7 @@ The engine reads the body of each product. It prefers the representation with id
 | Alignments (IFC4.3) | `IfcCompositeCurve` of `IfcCurveSegment` on `IfcLine`, `IfcCircle`, `IfcClothoid`, `IfcSecondOrderPolynomialSpiral`, `IfcThirdOrderPolynomialSpiral`, `IfcSeventhOrderPolynomialSpiral`, `IfcSineSpiral`, `IfcCosineSpiral` and `IfcPolynomialCurve` (the curves behind lines, arcs, clothoids, cubic, Bloss, Helmert and Viennese bends, sine and cosine curves, and parabolic arcs); `IfcGradientCurve` (elevation by horizontal distance); `IfcSegmentedReferenceCurve` (cant); `IfcOffsetCurveByDistances`; `IfcLinearPlacement` and `IfcPointByDistanceExpression` |
 | Placements | `IfcLocalPlacement` (chains of any depth), `IfcGridPlacement`, `IfcLinearPlacement`, every `IfcAxis2Placement` and `IfcCartesianTransformationOperator` (also non-uniform) |
 
-Openings (`IfcRelVoidsElement`) are cut from their element with exact Boolean operations. Each cutter is first moved into the element's own coordinates.
+Openings (`IfcRelVoidsElement`) are cut from their element with exact Boolean operations. Each cutter is first moved into the element's own coordinates. Faces of the two operands within 0.05 mm of each other count as one face, so that cuts drawn flush with a face (to rounding, or a slight tilt) leave no slivers. A face nearly parallel to a face of the other operand, partly within that distance of it, is cut where it crosses the other face, or else where the distance ends, so that both faces are cut along the same line. A Boolean result or an element whose cuts leave a few open edges is cut again, closing the mesh after each step, and the result with fewer open edges is kept.
 
 A Boolean operand that is a surface (a surface model, a surface, or a face set declared open with `Closed` false) encloses no volume. A surface less a solid, or a surface within one, is clipped and stays open: no faces of the solid are added. A solid is left as it is by a surface, which has no inside to remove.
 
@@ -63,11 +63,11 @@ The texture's `TextureTransform` is applied to the coordinates, and `RepeatS` an
 
 The images are read from:
 
-- `IfcBlobTexture`: the PNG or JPEG bytes held in the file;
+- `IfcBlobTexture`: the image bytes held in the file;
 - `IfcPixelTexture`: the pixels (grey, grey and alpha, RGB, RGBA), written as PNG;
-- `IfcImageTexture`: a PNG or JPEG file, relative to the `textureDir` option. The console sets it to the model's folder; no file is read without it (nor in the browser), and URLs are never fetched.
+- `IfcImageTexture`: an image file, relative to the `textureDir` option. The console sets it to the model's folder; no file is read without it (nor in the browser), and URLs are never fetched.
 
-Formats other than PNG and JPEG (BMP, GIF) are not drawn: the piece keeps its colour. IFC2X3 textures (`IfcTextureMap` of texture vertices without faces) are drawn through the style, with projected coordinates.
+PNG and JPEG images are passed on as they are; BMP (every bit depth, with RLE and bit-field compressions) and GIF (the first image, with its transparency) are decoded and passed on as PNG. Other formats are not drawn: the piece keeps its colour. IFC2X3 textures (`IfcTextureMap` of texture vertices without faces) are drawn through the style, with projected coordinates.
 
 Colours come, in this order, from:
 
@@ -83,7 +83,9 @@ These products are left out:
 - spaces, spatial zones and external spatial elements, unless `spaces` is on;
 - annotations, curves and points (they have no surface).
 
-Item and nesting depth are limited, so a malformed or cyclic file is reported, never followed forever. A product that cannot be meshed yields an error naming the instance, and its other items are still meshed.
+Item and nesting depth are limited, so a malformed or cyclic file is reported, never followed forever. A product that cannot be meshed yields an error naming the instance, and its other items are still meshed. A product whose placement cannot be read is meshed where its representation puts it, with an error, and its openings are not cut.
+
+Meshes of faces written point by point (face sets, breps, surface models) and the results of Booleans are closed where the data leaves gaps the model cannot tell apart: corners on the open edges within the precision of the model's representation context (between 0.1 µm and 1 mm, 0.01 mm when it is not given) are joined, triangles thinner than it are dropped, and an edge with another face's corner on it is split there. A hole left between two faces cut a little differently (a sliver between two nearly equal intersection lines) is filled when every triangle it needs is thinner than four times that precision; real openings are never that thin. Corners of edges already shared never move, so thin closed parts keep their shape. A corner where the boundary of a planar face or profile goes straight on is kept in its triangles, so that a cap meets the side faces built along the same edge. A face with more than one outer boundary (not valid, but written) is drawn as one face for each, with the holes that fall inside it. Faces of one shell that lie on the same plane and overlap (a face with a hole written as two faces, one bounded by the hole and one by the outer boundary, as Revit does) are drawn as one face: a loop inside an odd number of the others is a hole, and the face takes the orientation of the faces around it. A hole that touches the outer boundary at two corners splits the face in two, and both parts are drawn. Curved faces of advanced breps keep the points of their edges as they are, and the corners their parameter cells add along an edge lie on the edge's chords, so that faces meet along their shared edges and the brep is closed.
 
 ## Options
 
@@ -178,7 +180,7 @@ The tests (`crates/ifcforge-geometry/tests`) cover the following:
 - Boolean union, difference and intersection have exact volumes;
 - surfaces bounded by curves in their parameter space, by 2D curves (with a hole) and by an implicit outer boundary, a band bounded by surface curves, a face with a subedge and corners on a curve and on a surface, half spaces bounded by a cylinder and a sphere, an open surface less a block, and a cube coloured by face have their exact area or volume within the tolerance (`tests/data/coverage.ifc`); so do the IFC2x3 crane rails and a Bézier curve of two pieces (`tests/data/coverage-2x3.ifc`);
 - every concrete geometric entity of IFC2X3, IFC4 and IFC4X3 is either meshed, read as part of another (loops, edges, vertices, point lists), or has no surface to mesh;
-- cases found by the comparison below have their exact volume or area (`tests/data/regressions.ifc`): an elliptic sector whose straight side runs against its line, a bar on a composite curve whose segments repeat their joints, a twisted prism with B-spline sides whose surfaces face inwards, a door cut by two touching blocks, and a wall part cut by the opening of its wall.
+- cases found by the comparison below have their exact volume or area (`tests/data/regressions.ifc`): an elliptic sector whose straight side runs against its line, a bar on a composite curve whose segments repeat their joints, a twisted prism with B-spline sides whose surfaces face inwards, a door cut by two touching blocks, a wall part cut by the opening of its wall, a window frame whose faces with a hole are written as two faces on one plane, a wall with an opening tilted within the tolerance, and a wall cut by 27 openings, some of them a rounding apart.
 
 On an Apple silicon laptop, each buildingSMART sample (up to 2.3 MB) is meshed and written as GLB in under 0.4 s, with a peak of about 27 MB at `--memory 64`. All 35 samples together (1084 products, 164,000 triangles) take 0.32 s.
 
@@ -186,24 +188,31 @@ On an Apple silicon laptop, each buildingSMART sample (up to 2.3 MB) is meshed a
 
 The engine was compared product by product with IfcOpenShell 0.8.4 on 371 public IFC files: the buildingSMART certification datasets and IFC 4.3 sample models, and the test files of IfcOpenShell and web-ifc. They are IFC2X3, IFC4 and IFC4X3 files of up to 73 MB, holding 54,975 products with a body (spaces, openings, annotations and grids aside). For each product, both engines give the bounds in project coordinates, the area, and the volume taken about the centre of the bounds. Bounds agree within 1 cm or 0.5% of the size, areas within 2% and volumes within 1%. Volumes are compared only where both meshes are closed (every edge shared by two triangles in opposite directions), because the volume of an open mesh depends on where it is taken.
 
-160 products differ (0.3%), and every file is read except one that is not an IFC file. Each kind of difference was traced to the source data:
+340 products differ (0.6%), and every file is read except one that is not an IFC file. Each kind of difference was traced to the source data:
 
 | Difference | Where it comes from |
 |---|---|
 | IfcOpenShell leaves out a Boolean operand, or a whole chain | the volume ifcforge gives equals the body less each cutter, checked step by step |
+| faces with a hole written as two faces on one plane (Revit doors, windows and fittings) | IfcOpenShell draws both faces, so its area is too large and its volume too small or negative; ifcforge's frame of a window has the exact volume |
+| advanced breps with curved faces closed by ifcforge | Monte Carlo sampling agrees with ifcforge (a fitting of 0.00562 m³: sampling 0.00561 ± 0.00007, IfcOpenShell 0.00719) |
 | a face with holes joined to its outer boundary by a slit is filled | the exact area of the face, without the holes |
 | closed meshes inside out (negative volume) | ifcforge turns closed meshes outwards |
 | sweeps (swept disks, sectioned solids, bars) without end caps | ifcforge closes them; their volume is the section times the length |
 | B-spline faces facing inwards in the buildingSMART twisted cube | the exact volume is 5/6 m³; ifcforge gives 0.3% less (tessellation), IfcOpenShell −0.17 m³ |
+| Boolean trees of faceted breps cut from a part, and a product whose placement is missing | Monte Carlo sampling of the operands, each meshed by IfcOpenShell, agrees with ifcforge |
+| a face whose outer boundary crosses itself at a notch, with holes | the area of the boundary less the holes; IfcOpenShell keeps less than half of it |
+| a closed shell of 1,863 faces in a surface model | the volume summed from the faces of the file equals the one ifcforge gives; IfcOpenShell gives 30% less |
+| a curved wall 25 mm thick | an arc approximated within the chord tolerance (1 mm by default) changes its volume by 2.4% (IfcOpenShell 1.4%); a smaller `chord_tolerance` brings it closer |
+| Boolean results with a cut by a polygonal bounded half space tilted by 0.004° | each step checked by hand (prisms cut by planes) and by Monte Carlo sampling (3.1867 ± 0.0066 m³ for ifcforge's 3.1862, IfcOpenShell 3.3456) |
 
-The comparison found these errors in ifcforge, now fixed: trapezium profiles not centred; sweep parameters on composite, trimmed and polyline directrices; points of a polygon in a straight line, holes on one horizontal and several holes joined to one corner, all of which could leave triangles outside the polygon; Boolean classification against open partial trees; flush cuts leaving slivers; closed edges, periodic B-spline surfaces and profiles with 3D curves in advanced faces; the orientation of curved faces whose surface faces inwards; end sections of sweeps; repeated points along a directrix; trimmed lines running against their line; negative segment lengths, elevation jumps and slopes at the ends of alignments; openings of elements cutting their parts; openings made of touching blocks.
+The comparison found these errors in ifcforge, now fixed: trapezium profiles not centred; sweep parameters on composite, trimmed and polyline directrices; points of a polygon in a straight line, holes on one horizontal and several holes joined to one corner, all of which could leave triangles outside the polygon; Boolean classification against open partial trees; flush cuts leaving slivers; closed edges, periodic B-spline surfaces and profiles with 3D curves in advanced faces; the orientation of curved faces whose surface faces inwards; end sections of sweeps; repeated points along a directrix; trimmed lines running against their line; negative segment lengths, elevation jumps and slopes at the ends of alignments; openings of elements cutting their parts; openings made of touching blocks; profiles running back along themselves; faces with more than one outer boundary, and outer boundaries crossing themselves; a clipping plane flush with an end face, tilted within the tolerance; gaps in face sets and Boolean results within the model precision; corners of a profile in a straight line left out of its caps; slivers between nearly equal intersection lines in Boolean results; blocks of an opening one behind the other on a plane where the element has faces facing both ways; faces with holes written as two overlapping faces; curved faces of advanced breps meeting with gaps along their edges; holes touching the outer boundary at two corners; a long face and an opening tilted within the tolerance, meeting only near the opening, which left the opening closed; a cutter's side running along a face within the tolerance without reaching it; corners a cut leaves a rounding apart, cut again by the next opening along long thin triangles until the gap outgrew the precision. Of the 13,430 products whose meshes were also checked for open edges, none is open in ifcforge but closed in IfcOpenShell (1,036 before these fixes), 1,039 the other way round, and 4,582 open in both (surfaces, or data with real gaps). Over all 55,193 products, the pieces of advanced breps left open went from 1,025 to 15; the rest of the open pieces are surfaces (face sets declared or left open, surface models), breps with gaps wider than the model precision, and solids whose data cross themselves.
 
 On an Apple silicon laptop (8 cores), meshing and writing a GLB:
 
 | File | Size | Products | ifcforge (1 thread) | IfcOpenShell (8 threads) |
 |---|---|---|---|---|
-| a building (ISSUE_098 of web-ifc) | 73 MB | 11,124 | 3.8 s, 79 MiB | 49.5 s, 1,018 MiB |
-| a viaduct on an IFC 4.3 alignment | 33 MB | 6,546 | 1.4 s, 134 MiB | 101 s, 1,641 MiB |
+| a building (ISSUE_098 of web-ifc) | 73 MB | 11,124 | 4.4 s, 81 MiB | 49.5 s, 1,018 MiB |
+| a viaduct on an IFC 4.3 alignment | 33 MB | 6,546 | 3.1 s, 136 MiB | 101 s, 1,641 MiB |
 
 Times are wall-clock times and memory is the peak resident size. IfcOpenShell computes the meshes only; ifcforge also writes them as GLB.
 

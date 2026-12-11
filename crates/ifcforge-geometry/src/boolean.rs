@@ -571,7 +571,93 @@ pub fn boolean_with(a: &Mesh, b: &Mesh, op: BoolOp, a_closed: bool, b_closed: bo
     out
 }
 
+/// How far a corner of the second operand may lie off a face of the first
+/// and still be moved on to it ([`snap_to_planes`]).
+const SNAP: f64 = 2.0 * EPS;
+
+/// The corners of `b` lying just off the plane of a face of `a` (written
+/// a little out of plane: a cutter meant to be flush with a wall), moved
+/// on to it, so that their faces lie in the face's plane as meant.
+fn snap_to_planes(b: &Mesh, a: &Mesh) -> Option<Mesh> {
+    // The planes of `a`, each with the box of its faces.
+    let mut planes: Vec<(Plane, Aabb)> = Vec::new();
+    let mut keys: Vec<([i64; 4], usize)> = Vec::new();
+    for t in &a.triangles {
+        let v = t.map(|i| a.positions[i as usize]);
+        let Some(p) = Plane::of(&v) else {
+            continue;
+        };
+        let q = 1.0 / EPS;
+        let key = [
+            (p.n.x * 1e9).round() as i64,
+            (p.n.y * 1e9).round() as i64,
+            (p.n.z * 1e9).round() as i64,
+            (p.w * q).round() as i64,
+        ];
+        keys.push((key, planes.len()));
+        let mut bx = Aabb::EMPTY;
+        v.iter().for_each(|p| bx.add(*p));
+        planes.push((p, bx));
+    }
+    keys.sort_unstable();
+    let mut merged: Vec<(Plane, Aabb)> = Vec::new();
+    for g in keys.chunk_by(|x, y| x.0 == y.0) {
+        let (p, mut bx) = planes[g[0].1];
+        for &(_, k) in &g[1..] {
+            bx.add(planes[k].1.min);
+            bx.add(planes[k].1.max);
+        }
+        merged.push((p, bx));
+    }
+    if merged.len().saturating_mul(b.positions.len()) > 4_000_000 {
+        return None;
+    }
+    let mut out = b.clone();
+    let mut moved = false;
+    for p in out.positions.iter_mut() {
+        for (plane, bx) in &merged {
+            let d = plane.n.dot(*p) - plane.w;
+            if d != 0.0 && d.abs() < SNAP {
+                let mut pb = Aabb::EMPTY;
+                pb.add(*p);
+                if bx.overlaps(&pb, SNAP) {
+                    *p -= plane.n * d;
+                    moved = true;
+                }
+            }
+        }
+    }
+    moved.then_some(out)
+}
+
 fn boolean_closed(a: &Mesh, b: &Mesh, op: BoolOp) -> Mesh {
+    let (ba, bb) = (a.bounds(), b.bounds());
+    if a.is_empty() || b.is_empty() || !ba.overlaps(&bb, EPS * 10.0) {
+        return boolean_disjoint(a, b, op);
+    }
+    let plain = boolean_closed_as_is(a, b, op);
+    // A cutter written a little off the faces it is flush with leaves
+    // slivers and gaps: moved on to them, it is kept when that closes
+    // more of the result.
+    let Some(snapped) = snap_to_planes(b, a) else {
+        return plain;
+    };
+    let other = boolean_closed_as_is(a, &snapped, op);
+    let open = |m: &Mesh| {
+        let mut m = m.clone();
+        m.split_t_junctions();
+        m.close_within(EPS);
+        m.open_edge_count()
+    };
+    let n = open(&plain);
+    if n > 0 && open(&other) < n {
+        other
+    } else {
+        plain
+    }
+}
+
+fn boolean_closed_as_is(a: &Mesh, b: &Mesh, op: BoolOp) -> Mesh {
     let (ba, bb) = (a.bounds(), b.bounds());
     if a.is_empty() || b.is_empty() || !ba.overlaps(&bb, EPS * 10.0) {
         return boolean_disjoint(a, b, op);
@@ -1229,6 +1315,122 @@ mod tests {
         let expected = wall.volume() - (x1 - x0) * 0.4 * 2.35;
         assert!((m.volume() - expected).abs() < 1e-9, "{}", m.volume());
         assert_eq!(m.open_edge_count(), 0);
+    }
+
+    /// A cutter from S_Office, in micrometres: its faces on the wall's
+    /// face at y = 0.11 are written up to 54 um off it.
+    const CUTTER_UM: [[i32; 3]; 30] = [
+        [0, 110000, 0],
+        [0, 110000, 65000],
+        [0, 110000, 2715000],
+        [0, 110000, 2730000],
+        [0, 110000, 3900000],
+        [0, 125000, 0],
+        [0, 125000, 65000],
+        [0, 125000, 2715000],
+        [0, 125000, 3900000],
+        [1825000, 110000, 65000],
+        [1825000, 110000, 2730000],
+        [1825000, 110026, 2715000],
+        [1825000, 110026, 2730000],
+        [1825000, 125000, 65000],
+        [1825000, 125000, 2715000],
+        [1915000, 110000, 65000],
+        [1915000, 110000, 2730000],
+        [1915000, 110028, 2715000],
+        [1915000, 110028, 2730000],
+        [1915000, 125000, 65000],
+        [1915000, 125000, 2715000],
+        [3750000, 110000, 0],
+        [3750000, 110000, 65000],
+        [3750000, 110054, 2715000],
+        [3750000, 110054, 2730000],
+        [3750000, 110054, 3900000],
+        [3750000, 125000, 0],
+        [3750000, 125000, 65000],
+        [3750000, 125000, 2715000],
+        [3750000, 125000, 3900000],
+    ];
+    const CUTTER_TRIS: [[u32; 3]; 56] = [
+        [25, 24, 28],
+        [28, 29, 25],
+        [24, 23, 28],
+        [17, 23, 24],
+        [24, 18, 17],
+        [17, 20, 28],
+        [28, 23, 17],
+        [14, 7, 8],
+        [14, 8, 29],
+        [29, 28, 20],
+        [14, 29, 20],
+        [13, 14, 20],
+        [13, 20, 19],
+        [19, 27, 26],
+        [13, 19, 26],
+        [13, 26, 5],
+        [5, 6, 13],
+        [8, 4, 25],
+        [25, 29, 8],
+        [3, 12, 25],
+        [25, 4, 3],
+        [12, 18, 25],
+        [18, 24, 25],
+        [15, 19, 20],
+        [15, 20, 17],
+        [15, 17, 18],
+        [18, 16, 15],
+        [2, 7, 14],
+        [14, 11, 2],
+        [2, 3, 8],
+        [8, 7, 2],
+        [3, 4, 8],
+        [15, 22, 27],
+        [27, 19, 15],
+        [26, 27, 22],
+        [22, 21, 26],
+        [26, 21, 0],
+        [0, 5, 26],
+        [0, 1, 6],
+        [6, 5, 0],
+        [9, 13, 6],
+        [6, 1, 9],
+        [11, 14, 13],
+        [11, 13, 9],
+        [11, 9, 10],
+        [10, 12, 11],
+        [12, 3, 2],
+        [2, 11, 12],
+        [12, 10, 16],
+        [16, 18, 12],
+        [9, 1, 0],
+        [9, 0, 21],
+        [21, 22, 15],
+        [9, 21, 15],
+        [10, 9, 15],
+        [15, 16, 10],
+    ];
+
+    #[test]
+    fn cutter_a_little_off_the_faces_it_is_flush_with() {
+        let wall = cube(v3(0.0, 0.11, 0.0), v3(3.75, 0.125, 3.9));
+        let cutter = Mesh {
+            positions: CUTTER_UM
+                .iter()
+                .map(|p| v3(p[0] as f64, p[1] as f64, p[2] as f64) * 1e-6)
+                .collect(),
+            triangles: CUTTER_TRIS.to_vec(),
+            ..Mesh::default()
+        };
+        let mut m = boolean(&wall, &cutter, BoolOp::Difference);
+        m.split_t_junctions();
+        m.close_within(EPS);
+        assert_eq!(m.open_edge_count(), 0);
+        // Within the volume the cutter loses where it is moved on to the face.
+        assert!(
+            (m.volume() - (wall.volume() - cutter.volume())).abs() < 2e-4,
+            "{}",
+            m.volume()
+        );
     }
 
     #[test]

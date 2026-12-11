@@ -650,6 +650,14 @@ impl Engine<'_> {
             || r.is(inst, "IfcDirection")
             || r.is(inst, "IfcPlacement")
             || r.is(inst, "IfcBoundingBox")
+            || r.is(inst, "IfcPlanarExtent")
+            // Drawing and presentation items, drawn by `drawing.rs`.
+            || r.is(inst, "IfcStyledItem")
+            || r.is(inst, "IfcDraughtingCallout")
+            || r.is(inst, "IfcDefinedSymbol")
+            || r.is(inst, "IfcAnnotationSurface")
+            || r.is(inst, "IfcFillAreaStyleTileSymbolWithStyle")
+            || r.is(inst, "IfcLightSource")
         {
             // Not a surface or a solid: nothing to mesh.
             return Ok(Mesh::default());

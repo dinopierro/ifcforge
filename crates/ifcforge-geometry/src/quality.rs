@@ -79,6 +79,8 @@ impl Engine<'_> {
             let mut found: Vec<(Finding, Option<u64>, u64, String)> = Vec::new();
             match self.product_shape(id) {
                 Ok(None) => continue,
+                // Lines, texts and lights only: nothing to mesh.
+                Ok(Some(shape)) if shape.pieces.is_empty() && shape.errors.is_empty() => continue,
                 Ok(Some(shape)) => {
                     g.with_body += 1;
                     let tris: usize = shape.pieces.iter().map(|p| p.mesh.triangles.len()).sum();
@@ -220,7 +222,13 @@ impl Engine<'_> {
         if self.r.is(&i, "IfcTessellatedFaceSet") {
             return crate::access::boolean(self.r.attr(&i, "Closed")) == Some(true);
         }
-        !self.is_surface_item(&i)
+        // Fill areas, filled symbols and annotation surfaces are flat.
+        let drawing = [
+            "IfcAnnotationFillArea",
+            "IfcDefinedSymbol",
+            "IfcAnnotationSurface",
+        ];
+        !drawing.iter().any(|e| self.r.is(&i, e)) && !self.is_surface_item(&i)
     }
 
     /// The entity, GlobalId and Name of a product.

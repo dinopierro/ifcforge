@@ -800,7 +800,11 @@ class GeometryParser:
     ``color`` or None, ``texture`` or None, ``repeat`` (s, t) when
     textured, ``positions`` as ``array('f')`` in product coordinates,
     ``uv`` as ``array('f')`` (s, t, t up) or None, ``indices`` as
-    ``array('I')``) and ``errors``."""
+    ``array('I')``), ``lines`` (``item``, ``color``, ``points`` as
+    ``array('f')``), ``texts`` (``item``, ``color``, ``text``,
+    ``placement``, ``size``, ``extent``, ``path``, ``alignment``,
+    ``font``), ``lights`` (``item``, ``kind``, ``name``, ``color``,
+    ``intensity``, ``position``, ``direction``...) and ``errors``."""
 
     def __init__(self, on_shape):
         self._on_shape = on_shape
@@ -821,16 +825,42 @@ class GeometryParser:
                 return None
             flags, v, t = struct.unpack_from("<III", b, p + 32)
             p += 44 + v * 12 + (v * 8 if flags & 1 else 0) + t * 12
+
+        def strings(p, k):
+            for _ in range(k):
+                if p + 4 > end:
+                    return None
+                n = struct.unpack_from("<I", b, p)[0]
+                p += 4 + ((n + 3) & ~3)
+            return p
+
+        # Lines, texts (104 bytes and 3 strings), lights (92 bytes and a
+        # name), errors (an instance and a message).
         if p + 4 > end:
             return None
-        errors = struct.unpack_from("<I", b, p)[0]
+        lines = struct.unpack_from("<I", b, p)[0]
         p += 4
-        for _ in range(errors):
-            if p + 12 > end:
+        for _ in range(lines):
+            if p + 28 > end:
                 return None
-            n = struct.unpack_from("<I", b, p + 8)[0]
-            p += 12 + ((n + 3) & ~3)
+            p += 28 + struct.unpack_from("<I", b, p + 24)[0] * 12
+        for fixed, k in ((104, 3), (92, 1), (8, 1)):
+            if p + 4 > end:
+                return None
+            count = struct.unpack_from("<I", b, p)[0]
+            p += 4
+            for _ in range(count):
+                p = strings(p + fixed, k)
+                if p is None:
+                    return None
+        if p > end:
+            return None
         return p - at
+
+    @staticmethod
+    def _string(b, p):
+        n = struct.unpack_from("<I", b, p)[0]
+        return bytes(b[p + 4 : p + 4 + n]).decode("utf-8", "replace"), p + 4 + ((n + 3) & ~3)
 
     def _parse(self, b, at):
         product = struct.unpack_from("<Q", b, at)[0]
@@ -871,15 +901,91 @@ class GeometryParser:
             if flags & 1:
                 piece["repeat"] = (bool(flags & 2), bool(flags & 4))
             pieces.append(piece)
+
+        def opt(v):
+            return None if v < 0 else v
+
+        lines = []
+        count = struct.unpack_from("<I", b, p)[0]
+        p += 4
+        for _ in range(count):
+            item = struct.unpack_from("<Q", b, p)[0]
+            color = list(struct.unpack_from("<4f", b, p + 8))
+            n = struct.unpack_from("<I", b, p + 24)[0]
+            points = array.array("f")
+            points.frombytes(bytes(b[p + 28 : p + 28 + n * 12]))
+            if sys.byteorder == "big":
+                points.byteswap()
+            lines.append({"item": item, "color": None if color[3] < 0 else color, "points": points})
+            p += 28 + n * 12
+        texts = []
+        count = struct.unpack_from("<I", b, p)[0]
+        p += 4
+        for _ in range(count):
+            item = struct.unpack_from("<Q", b, p)[0]
+            color = list(struct.unpack_from("<4f", b, p + 8))
+            placement_t = list(struct.unpack_from("<16f", b, p + 24))
+            size, w, h = struct.unpack_from("<3f", b, p + 88)
+            path = struct.unpack_from("<I", b, p + 100)[0]
+            literal, p = self._string(b, p + 104)
+            alignment, p = self._string(b, p)
+            font, p = self._string(b, p)
+            texts.append(
+                {
+                    "item": item,
+                    "color": None if color[3] < 0 else color,
+                    "text": literal,
+                    "placement": placement_t,
+                    "size": opt(size),
+                    "extent": None if w < 0 else (w, h),
+                    "path": ("left", "right", "up", "down")[path] if path < 4 else "right",
+                    "alignment": alignment or None,
+                    "font": font or None,
+                }
+            )
+        lights = []
+        count = struct.unpack_from("<I", b, p)[0]
+        p += 4
+        kinds = ("ambient", "directional", "positional", "spot", "goniometric")
+        for _ in range(count):
+            item, kind = struct.unpack_from("<QI", b, p)
+            v = struct.unpack_from("<20f", b, p + 12)
+            name, p = self._string(b, p + 92)
+            lights.append(
+                {
+                    "item": item,
+                    "kind": kinds[kind] if kind < len(kinds) else "ambient",
+                    "name": name,
+                    "color": list(v[0:3]),
+                    "intensity": opt(v[3]),
+                    "ambientIntensity": opt(v[4]),
+                    "position": list(v[5:8]),
+                    "direction": list(v[8:11]),
+                    "radius": opt(v[11]),
+                    "attenuation": list(v[12:15]),
+                    "spreadAngle": opt(v[15]),
+                    "beamWidthAngle": opt(v[16]),
+                    "concentrationExponent": opt(v[17]),
+                    "luminousFlux": opt(v[18]),
+                    "colourTemperature": opt(v[19]),
+                }
+            )
         errors = []
         count = struct.unpack_from("<I", b, p)[0]
         p += 4
         for _ in range(count):
-            instance, n = struct.unpack_from("<QI", b, p)
-            message = bytes(b[p + 12 : p + 12 + n]).decode("utf-8", "replace")
+            instance = struct.unpack_from("<Q", b, p)[0]
+            message, p = self._string(b, p + 8)
             errors.append({"instance": None if instance == 2**64 - 1 else instance, "message": message})
-            p += 12 + ((n + 3) & ~3)
-        return {"product": product, "placement": placement, "pieces": pieces, "errors": errors}
+        return {
+            "product": product,
+            "placement": placement,
+            "pieces": pieces,
+            "lines": lines,
+            "texts": texts,
+            "lights": lights,
+            "errors": errors,
+        }
 
     def push(self, chunk):
         self._buf += chunk
@@ -888,8 +994,8 @@ class GeometryParser:
         b = self._buf
         at = 0
         if not self._header:
-            if bytes(b[:8]) != b"IFCGEOM\0" or struct.unpack_from("<I", b, 8)[0] != 2:
-                raise ValueError("not an ifcforge geometry stream of version 2")
+            if bytes(b[:8]) != b"IFCGEOM\0" or struct.unpack_from("<I", b, 8)[0] != 3:
+                raise ValueError("not an ifcforge geometry stream of version 3")
             self._header = True
             at = 16
         while True:

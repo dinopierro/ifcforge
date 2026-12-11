@@ -273,8 +273,20 @@ class BindingTest(unittest.TestCase):
         record += struct.pack("<Q4fQIII", 9, -1, -1, -1, -1, 21, 0b011, 3, 1)
         record += struct.pack("<9f", 0, 0, 0, 1, 0, 0, 0, 1, 0)
         record += struct.pack("<6f", 0, 0, 1, 0, 0, 1) + struct.pack("<3I", 0, 1, 2)
+
+        def text(s):
+            b = s.encode()
+            return struct.pack("<I", len(b)) + b + b"\0" * (-len(b) % 4)
+
+        # A line of two points, a text, a spot light.
+        record += struct.pack("<IQ4fI6f", 1, 4, -1, -1, -1, -1, 2, 0, 0, 0, 1, 1, 0)
+        ident = [1.0 if i % 5 == 0 else 0.0 for i in range(16)]
+        record += struct.pack("<IQ4f16f3fI", 1, 6, 1, 0, 0, 1, *ident, 0.5, -1, -1, 1)
+        record += text("A1") + text("") + text("Arial")
+        light = (1, 1, 1, 0.5, -1, 0, 0, 3, 0, 0, -1, 10, 1, 0, 0, 0.5, 0.25, 2, -1, -1)
+        record += struct.pack("<IQI20f", 1, 8, 3, *light) + text("lamp")
         record += struct.pack("<IQI", 1, 5, 3) + b"bad\0"
-        stream = b"IFCGEOM\0" + struct.pack("<II", 2, 0) + record
+        stream = b"IFCGEOM\0" + struct.pack("<II", 3, 0) + record
         for step in (1, 3, 7, len(stream)):
             shapes = []
             parser = ifcforge.GeometryParser(shapes.append)
@@ -290,6 +302,13 @@ class BindingTest(unittest.TestCase):
             self.assertEqual(s["pieces"][0]["repeat"], (True, False))
             self.assertEqual(list(s["pieces"][0]["uv"]), [0, 0, 1, 0, 0, 1])
             self.assertEqual(s["errors"], [{"instance": 5, "message": "bad"}])
+            self.assertEqual(list(s["lines"][0]["points"]), [0, 0, 0, 1, 1, 0])
+            self.assertIsNone(s["lines"][0]["color"])
+            [t] = s["texts"]
+            self.assertEqual((t["text"], t["size"], t["extent"], t["path"], t["alignment"], t["font"]), ("A1", 0.5, None, "right", None, "Arial"))
+            [li] = s["lights"]
+            self.assertEqual((li["kind"], li["name"], li["position"], li["spreadAngle"]), ("spot", "lamp", [0, 0, 3], 0.5))
+            self.assertIsNone(li["ambientIntensity"])
         cut = ifcforge.GeometryParser(lambda s: None)
         cut.push(stream[:40])
         with self.assertRaises(ValueError):

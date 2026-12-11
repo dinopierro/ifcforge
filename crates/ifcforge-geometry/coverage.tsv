@@ -1,9 +1,8 @@
 # Every geometry entity that can be instantiated in IFC2X3_TC1, IFC4_ADD2_TC1
 # and IFC4X3_ADD2, with its group and what the engine does with it:
-#   shape    meshed into the shape of a product
+#   shape    meshed or drawn into the shape of a product (drawings: lines, texts, lights)
 #   part     handled as part of another item (a curve, a profile, a placement...)
 #   nothing  describes no shape (meshed as nothing on purpose)
-#   drawing  drawing and presentation: annotations, dimensions, lights, hatches
 # tests/coverage.rs checks that every entity is listed, and that every shape and
 # part entity appears in a test file of tests/data. It writes the coverage
 # tables of docs/coverage.md and web/coverage.html from this file.
@@ -157,36 +156,36 @@ IfcGeometricCurveSet	Mapped items, sets and styles	nothing
 IfcGeometricSet	Mapped items, sets and styles	shape
 IfcMappedItem	Mapped items, sets and styles	shape
 IfcStyledItem	Mapped items, sets and styles	part
-IfcAngularDimension	Drawing and presentation	drawing
-IfcAnnotationCurveOccurrence	Drawing and presentation	drawing
-IfcAnnotationFillArea	Drawing and presentation	drawing
-IfcAnnotationFillAreaOccurrence	Drawing and presentation	drawing
-IfcAnnotationSurface	Drawing and presentation	drawing
-IfcAnnotationSurfaceOccurrence	Drawing and presentation	drawing
-IfcAnnotationSymbolOccurrence	Drawing and presentation	drawing
-IfcAnnotationTextOccurrence	Drawing and presentation	drawing
-IfcDefinedSymbol	Drawing and presentation	drawing
-IfcDiameterDimension	Drawing and presentation	drawing
-IfcDimensionCurve	Drawing and presentation	drawing
-IfcDimensionCurveDirectedCallout	Drawing and presentation	drawing
-IfcDimensionCurveTerminator	Drawing and presentation	drawing
-IfcDraughtingCallout	Drawing and presentation	drawing
-IfcFillAreaStyleHatching	Drawing and presentation	drawing
-IfcFillAreaStyleTileSymbolWithStyle	Drawing and presentation	drawing
-IfcFillAreaStyleTiles	Drawing and presentation	drawing
-IfcLightSourceAmbient	Drawing and presentation	drawing
-IfcLightSourceDirectional	Drawing and presentation	drawing
-IfcLightSourceGoniometric	Drawing and presentation	drawing
-IfcLightSourcePositional	Drawing and presentation	drawing
-IfcLightSourceSpot	Drawing and presentation	drawing
-IfcLinearDimension	Drawing and presentation	drawing
-IfcOneDirectionRepeatFactor	Drawing and presentation	drawing
-IfcPlanarBox	Drawing and presentation	drawing
-IfcPlanarExtent	Drawing and presentation	drawing
-IfcProjectionCurve	Drawing and presentation	drawing
-IfcRadiusDimension	Drawing and presentation	drawing
-IfcStructuredDimensionCallout	Drawing and presentation	drawing
-IfcTerminatorSymbol	Drawing and presentation	drawing
-IfcTextLiteral	Drawing and presentation	drawing
-IfcTextLiteralWithExtent	Drawing and presentation	drawing
-IfcTwoDirectionRepeatFactor	Drawing and presentation	drawing
+IfcAngularDimension	Drawing and presentation	shape
+IfcAnnotationCurveOccurrence	Drawing and presentation	shape
+IfcAnnotationFillArea	Drawing and presentation	shape
+IfcAnnotationFillAreaOccurrence	Drawing and presentation	shape
+IfcAnnotationSurface	Drawing and presentation	shape
+IfcAnnotationSurfaceOccurrence	Drawing and presentation	shape
+IfcAnnotationSymbolOccurrence	Drawing and presentation	shape
+IfcAnnotationTextOccurrence	Drawing and presentation	shape
+IfcDefinedSymbol	Drawing and presentation	shape
+IfcDiameterDimension	Drawing and presentation	shape
+IfcDimensionCurve	Drawing and presentation	shape
+IfcDimensionCurveDirectedCallout	Drawing and presentation	shape
+IfcDimensionCurveTerminator	Drawing and presentation	shape
+IfcDraughtingCallout	Drawing and presentation	shape
+IfcFillAreaStyleHatching	Drawing and presentation	part
+IfcFillAreaStyleTileSymbolWithStyle	Drawing and presentation	part
+IfcFillAreaStyleTiles	Drawing and presentation	part
+IfcLightSourceAmbient	Drawing and presentation	shape
+IfcLightSourceDirectional	Drawing and presentation	shape
+IfcLightSourceGoniometric	Drawing and presentation	shape
+IfcLightSourcePositional	Drawing and presentation	shape
+IfcLightSourceSpot	Drawing and presentation	shape
+IfcLinearDimension	Drawing and presentation	shape
+IfcOneDirectionRepeatFactor	Drawing and presentation	part
+IfcPlanarBox	Drawing and presentation	shape
+IfcPlanarExtent	Drawing and presentation	part
+IfcProjectionCurve	Drawing and presentation	shape
+IfcRadiusDimension	Drawing and presentation	shape
+IfcStructuredDimensionCallout	Drawing and presentation	shape
+IfcTerminatorSymbol	Drawing and presentation	shape
+IfcTextLiteral	Drawing and presentation	shape
+IfcTextLiteralWithExtent	Drawing and presentation	shape
+IfcTwoDirectionRepeatFactor	Drawing and presentation	part

@@ -14,6 +14,7 @@ mod access;
 mod alignment;
 mod boolean;
 pub mod curve;
+pub mod drawing;
 pub mod export;
 mod georef;
 pub mod image;
@@ -38,6 +39,7 @@ use ifcforge_model::Model;
 
 pub use access::Reader;
 pub use curve::{Curve, Tol};
+pub use drawing::{Light, LightKind, Line, Text, TextPath};
 pub use export::ExportSummary;
 pub use georef::{Crs, GeorefMethod, Georeference, Location, SiteLocation};
 pub use math::{Aabb, Transform, Vec2, Vec3};
@@ -83,6 +85,30 @@ impl std::fmt::Display for GeomError {
 
 impl std::error::Error for GeomError {}
 
+/// One level of [`Engine::nesting`], released when dropped.
+pub(crate) struct Nested<'a>(&'a std::cell::Cell<u32>);
+
+impl Drop for Nested<'_> {
+    fn drop(&mut self) {
+        self.0.set(self.0.get().saturating_sub(1));
+    }
+}
+
+impl Engine<'_> {
+    /// Enters a point defined by other geometry, refusing past 16 levels.
+    pub(crate) fn nest(&self, at: u64) -> Result<Nested<'_>, GeomError> {
+        let n = self.nesting.get();
+        if n >= 16 {
+            return Err(GeomError::at(
+                at,
+                "points defined on curves are nested too deeply (or on themselves)",
+            ));
+        }
+        self.nesting.set(n + 1);
+        Ok(Nested(&self.nesting))
+    }
+}
+
 /// The coordinate system of the results.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Coordinates {
@@ -114,6 +140,10 @@ pub struct Options {
     /// The folder image textures (`IfcImageTexture`) are read from, when
     /// their reference is a relative path; `None`: no files are read.
     pub texture_dir: Option<std::path::PathBuf>,
+    /// Whether drawings are produced: annotations and grids (lines, texts,
+    /// fill areas, symbols), the curves, texts and fill areas of bodies,
+    /// and light sources.
+    pub drawings: bool,
 }
 
 impl Default for Options {
@@ -126,6 +156,7 @@ impl Default for Options {
             openings: true,
             spaces: false,
             texture_dir: None,
+            drawings: true,
         }
     }
 }
@@ -146,6 +177,11 @@ pub struct Engine<'m> {
     /// The texture of the last face meshed with an `IfcTextureMap`.
     pub(crate) face_texture: std::cell::Cell<Option<u64>>,
     pub(crate) curves: RefCell<HashMap<u64, std::rc::Rc<curve::Curve>>>,
+    /// The styled item of each item (drawing styles).
+    pub(crate) draw_styles: RefCell<Option<HashMap<u64, u64>>>,
+    /// Points defined on curves and surfaces being computed, one inside
+    /// another (a curve placed on a point of itself never ends).
+    pub(crate) nesting: std::cell::Cell<u32>,
     /// Points closer than this are one (metres): the `Precision` of the
     /// 3D model context, from 0.1 µm to 1 mm (0.01 mm when absent).
     pub precision: f64,
@@ -177,6 +213,8 @@ impl<'m> Engine<'m> {
             textures: RefCell::default(),
             face_texture: std::cell::Cell::default(),
             curves: RefCell::default(),
+            draw_styles: RefCell::default(),
+            nesting: std::cell::Cell::new(0),
             precision: 1e-5,
         };
         e.precision = e.model_precision();

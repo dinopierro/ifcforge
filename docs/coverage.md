@@ -88,9 +88,10 @@ The geometry engine (see [geometry](geometry.md)) turns the body of every produc
 | Surfaces | 5 of 5 (100%) | 11 of 11 (100%) | 12 of 12 (100%) |
 | Surface models and tessellations | 2 of 2 (100%) | 6 of 6 (100%) | 7 of 7 (100%) |
 | Mapped items, sets and styles | 3 of 3 (100%) | 3 of 3 (100%) | 3 of 3 (100%) |
-| **All geometry** | **93 of 93 (100%)** | **119 of 119 (100%)** | **138 of 138 (100%)** |
+| Drawing and presentation | 33 of 33 (100%) | 12 of 12 (100%) | 12 of 12 (100%) |
+| **All geometry** | **126 of 126 (100%)** | **131 of 131 (100%)** | **150 of 150 (100%)** |
 
-Not counted: entities that describe no shape (5 in IFC2x3 TC1, 5 in IFC4 ADD2 TC1, 5 in IFC4.3 ADD2: a bare profile, vertex, loop or path, a set of curves only), and drawing and presentation entities (33 in IFC2x3 TC1, 12 in IFC4 ADD2 TC1, 12 in IFC4.3 ADD2: annotations, dimensions, text, hatches, lights).
+Not counted: entities that describe no shape (5 in IFC2x3 TC1, 5 in IFC4 ADD2 TC1, 5 in IFC4.3 ADD2: a bare profile, vertex, loop or path, a set of curves only).
 <!-- geometry coverage: end -->
 
 How it is verified:

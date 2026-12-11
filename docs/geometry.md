@@ -49,7 +49,7 @@ A Boolean operand that is a surface (a surface model, a surface, or a face set d
 
 Curved surfaces are tessellated within the chord tolerance (`tolerance` option, 1 mm by default). For B-spline surfaces the error is measured on the surface itself, and steps are added until it falls within the tolerance (at most 65,536 cells a face).
 
-Not meshed, because they hold no surface or volume: curves, curve sets and the curves and points of geometric sets, points, text and annotations, light sources, and the fill styles of annotations.
+Not meshed, because they hold no surface or volume: curves, curve sets and the curves and points of geometric sets, and points. Curves, texts and light sources are drawn instead (see [Drawings](#drawings)).
 
 ## Textures
 
@@ -81,11 +81,38 @@ These products are left out:
 
 - openings and other subtractions;
 - spaces, spatial zones and external spatial elements, unless `spaces` is on;
-- annotations, curves and points (they have no surface).
+- products with no body and nothing to draw.
 
 Item and nesting depth are limited, so a malformed or cyclic file is reported, never followed forever. A product that cannot be meshed yields an error naming the instance, and its other items are still meshed. A product whose placement cannot be read is meshed where its representation puts it, with an error, and its openings are not cut.
 
 Meshes of faces written point by point (face sets, breps, surface models) and the results of Booleans are closed where the data leaves gaps the model cannot tell apart: corners on the open edges within the precision of the model's representation context (between 0.1 µm and 1 mm, 0.01 mm when it is not given) are joined, triangles thinner than it are dropped, and an edge with another face's corner on it is split there. A hole left between two faces cut a little differently (a sliver between two nearly equal intersection lines) is filled when every triangle it needs is thinner than four times that precision; real openings are never that thin. Corners of edges already shared never move, so thin closed parts keep their shape. A corner where the boundary of a planar face or profile goes straight on is kept in its triangles, so that a cap meets the side faces built along the same edge. A face with more than one outer boundary (not valid, but written) is drawn as one face for each, with the holes that fall inside it. Faces of one shell that lie on the same plane and overlap (a face with a hole written as two faces, one bounded by the hole and one by the outer boundary, as Revit does) are drawn as one face: a loop inside an odd number of the others is a hole, and the face takes the orientation of the faces around it. A hole that touches the outer boundary at two corners splits the face in two, and both parts are drawn. Faces whose sense is written against the faces around them (an edge used the same way by both its faces) are turned to agree with them: every edge shared by two triangles then runs opposite ways in them. Curved faces of advanced breps keep the points of their edges as they are, and the corners their parameter cells add along an edge lie on the edge's chords, so that faces meet along their shared edges and the brep is closed.
+
+## Drawings
+
+Besides its meshes, a shape holds lines, texts and lights, in product coordinates and metres (`drawings` option, on by default):
+
+- **lines**: polylines with the colour of their curve style (or none);
+- **texts**: the literal, an orthonormal placement (x along the text, z out of the page), the path (`left`, `right`, `up`, `down`), the extent of its box, its alignment, the first font family and the size, with the colour of the text style;
+- **lights**: ambient, directional, positional, spot and goniometric sources, with colour, intensity, ambient intensity, position, direction, radius, attenuation (constant, distance, quadratic), spread and beam width angles (radians), concentration exponent, luminous flux and colour temperature, as written in the file.
+
+What is drawn:
+
+- annotations (`IfcAnnotation`) and grids (`IfcGrid`): every representation but `Box`. A grid whose representations draw no lines or no texts gets its axes and their tags at the start of each axis;
+- a product with no body: every representation but `Box`, as lines and texts (alignment axes, referents, plan symbols);
+- any product: the representations with identifier `Lighting` or type `LightSource`;
+- the curves and texts of a body representation, beside its meshes.
+
+| Kind | Entities |
+|---|---|
+| Curves | every curve the engine reads, also inside `IfcGeometricCurveSet`, `IfcGeometricSet` and `IfcMappedItem` |
+| Fill areas | `IfcAnnotationFillArea` (with inner boundaries): filled with its fill colour, its boundary drawn with a curve style, hatched (`IfcFillAreaStyleHatching`: lines clipped by the even-odd rule) or tiled (`IfcFillAreaStyleTiles`: the tile repeated over the area and clipped), from the fill style target point |
+| Texts | `IfcTextLiteral`, `IfcTextLiteralWithExtent` (`IfcPlanarExtent`), `IfcTextStyle` with `IfcTextStyleFontModel` (font family, size) and `IfcTextStyleForDefinedFont` (colour); the IFC2x3 `IfcTextStyleWithBoxCharacteristics` (box height as size) |
+| Boxes and surfaces | `IfcPlanarBox` as a rectangle; `IfcAnnotationSurface` meshed |
+| Styles | `IfcStyledItem` (also as an item, as in IFC2x3), `IfcPresentationStyleAssignment`, `IfcCurveStyle`, `IfcFillAreaStyle`, `IfcSymbolStyle`; colours from `IfcColourRgb` and `IfcDraughtingPreDefinedColour` |
+| IFC2x3 annotations | the occurrences (`IfcAnnotationCurveOccurrence`, `IfcAnnotationFillAreaOccurrence`, `IfcAnnotationSurfaceOccurrence`, `IfcAnnotationSymbolOccurrence`, `IfcAnnotationTextOccurrence`), `IfcProjectionCurve`, `IfcDimensionCurve`, `IfcDimensionCurveTerminator`, `IfcTerminatorSymbol`, callouts and dimensions (`IfcDraughtingCallout`, `IfcDimensionCurveDirectedCallout`, `IfcStructuredDimensionCallout`, `IfcLinearDimension`, `IfcAngularDimension`, `IfcDiameterDimension`, `IfcRadiusDimension`), `IfcDefinedSymbol` with predefined terminators (arrows, dots, boxes, slash), point markers and dimension symbols (drawn as their glyph), `IfcFillAreaStyleTileSymbolWithStyle`, `IfcOneDirectionRepeatFactor`, `IfcTwoDirectionRepeatFactor` |
+| Lights | `IfcLightSourceAmbient`, `IfcLightSourceDirectional`, `IfcLightSourcePositional`, `IfcLightSourceSpot`, `IfcLightSourceGoniometric` (placed by its `Position`, shining along its −z) |
+
+Limits: externally defined symbols and hatch styles are not drawn; a hatching or tiling of more than 20,000 lines or tiles is not drawn and is reported; texts are not laid out into glyphs, which is left to the viewer; the intensity distribution of a goniometric source is not read. The path of a text is given as written: some applications write `LEFT` for ordinary text.
 
 ## Options
 
@@ -96,6 +123,7 @@ Meshes of faces written point by point (face sets, breps, surface models) and th
 | `angle` | `0.2` | Largest angle in radians between two consecutive chords of a curve. |
 | `openings` | `true` | Cut openings from their elements. |
 | `spaces` | `false` | Include spaces, spatial zones and external spatial elements. |
+| `drawings` | `true` | Draw lines, texts and lights (see [Drawings](#drawings)). |
 | `textureDir` | none | The folder image textures (`IfcImageTexture`) are read from. |
 
 Circles and arcs get at most 128 segments. Alignments are always sampled at 0.1 mm, so placements along them stay exact.
@@ -111,16 +139,20 @@ Circles and arcs get at most 128 segments. Alignments are always sampled at 0.1 
 - the root node's `extras.coordinates` is `"map"` or `"project"`, and `extras.origin` is in metres;
 - positions are 32-bit floats relative to the product, indices are 32-bit;
 - one material per colour and texture (double sided, blended when transparent);
-- textured pieces have `TEXCOORD_0`, and each image is embedded once with its sampler (repeat or clamp).
+- textured pieces have `TEXCOORD_0`, and each image is embedded once with its sampler (repeat or clamp);
+- lines are line primitives (mode 1) with unlit materials (`KHR_materials_unlit`);
+- each text is a child node of its product, placed by its matrix, with `extras` holding `text`, `path`, `color`, `size`, `extent`, `alignment`, `font` and `item`;
+- each light is a child node with `extras` holding its values; directional, positional, spot and goniometric lights are also `KHR_lights_punctual` lights (shining along the node's −z; a goniometric intensity is its flux over 4π).
 
 **OBJ** (Wavefront):
 
 - positions in full precision, z up, in the output coordinates;
 - one object per product (`o <entity>_<id> <GlobalId>`);
 - `usemtl` names point to a `.mtl` file written next to the OBJ;
-- textured pieces have `vt` coordinates, and their materials a `map_Kd` image written next to the OBJ (`<name>_texture_<id>.png` or `.jpg`).
+- textured pieces have `vt` coordinates, and their materials a `map_Kd` image written next to the OBJ (`<name>_texture_<id>.png` or `.jpg`);
+- lines are `l` statements with their colour; texts and lights are not written.
 
-**Binary stream** (`ifc_model_geometry_stream`; `stream_geometry`, `StreamGeometry` and `streamGeometry` in the bindings): every product with a body, a product at a time, as it is meshed. One engine serves the whole model, so styles, materials and openings are read once. Positions are 32-bit floats in product coordinates and placements are doubles, so map coordinates keep full precision. A textured piece also has its texture, whether the image repeats, and its texture coordinates; the image itself comes from `ifc_model_texture` (`texture` or `Texture` in the bindings). The format (version 2) is in `ifcforge.h`. This is what the [web viewer](web.md#view-a-file-in-3d) uses.
+**Binary stream** (`ifc_model_geometry_stream`; `stream_geometry`, `StreamGeometry` and `streamGeometry` in the bindings): every product with a body or a drawing, a product at a time, as it is meshed. One engine serves the whole model, so styles, materials and openings are read once. Positions are 32-bit floats in product coordinates and placements are doubles, so map coordinates keep full precision. A textured piece also has its texture, whether the image repeats, and its texture coordinates; the image itself comes from `ifc_model_texture` (`texture` or `Texture` in the bindings). Lines, texts and lights follow the pieces of each product. The format (version 3) is in `ifcforge.h`. This is what the [web viewer](web.md#view-a-file-in-3d) uses.
 
 **Shapes as JSON** (`geometry()` in the bindings), per product:
 
@@ -133,6 +165,9 @@ Circles and arcs get at most 128 segments. Alignments are always sampled at 0.1 
   - `positions` (x, y, z, ... in product coordinates, metres);
   - `uv` (s, t, ... per position, only when textured);
   - `indices` (three per triangle, counter-clockwise seen from outside);
+- `lines`: `item`, `color`, `points` (x, y, z, ...);
+- `texts`: `item`, `color`, `text`, `placement` (16 numbers by column), `path`, `extent`, `alignment`, `font`, `size`;
+- `lights`: `item`, `kind`, `name`, `color`, `intensity`, `ambientIntensity`, `position`, `direction`, `radius`, `attenuation`, `spreadAngle`, `beamWidthAngle`, `concentrationExponent`, `luminousFlux`, `colourTemperature`;
 - `errors`.
 
 Ask for products in batches to bound memory: each call meshes only the products named. Every call builds its own engine, so for the whole model the binary stream is faster.

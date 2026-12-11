@@ -26,6 +26,7 @@ impl Engine<'_> {
                 .then_some(p)
                 .ok_or_else(|| GeomError::at(inst.id, "a coordinate is not a finite number"));
         }
+        let _nested = self.nest(inst.id)?;
         if r.is(inst, "IfcPointByDistanceExpression") {
             return Ok(self.distance_expression(inst)?.t);
         }

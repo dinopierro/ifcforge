@@ -264,8 +264,10 @@ int32_t ifc_model_write_to(const IfcModel *m, int32_t format, IfcWrite write,
  * map coordinates when the file is georeferenced (else project ones).
  * options is JSON or NULL: {"coordinates": "map"|"project", "tolerance":
  * metres (default 0.001), "angle": radians (0.2), "openings": true,
- * "spaces": false, "textureDir": the folder image textures are read from
- * (default: none)}. Progress stage: "geometry" (products). */
+ * "spaces": false, "drawings": true (annotations, grids, the curves,
+ * texts and fill areas of bodies, light sources), "textureDir": the folder
+ * image textures are read from (default: none)}. Progress stage:
+ * "geometry" (products). */
 #define IFC_GEOMETRY_GLB 0 /* glTF 2.0 binary, a node per product, y up */
 #define IFC_GEOMETRY_OBJ 1 /* Wavefront OBJ, z up, double precision */
 int32_t ifc_model_geometry_write(const IfcModel *m, int32_t format,
@@ -277,7 +279,7 @@ int32_t ifc_model_geometry_write_to(const IfcModel *m, int32_t format,
                                     void *user, IfcProgress progress,
                                     void *progress_user);
 /* Streams every product's shape to write, in binary (little-endian): a
- * 16-byte header ("IFCGEOM\0", the format version 2 as uint32, 4 zero
+ * 16-byte header ("IFCGEOM\0", the format version 3 as uint32, 4 zero
  * bytes), then a record per product, every record a multiple of 4 bytes:
  *   uint64 product, double[16] placement by column (product to output
  *   coordinates), uint32 pieces; per piece: uint64 item, float[4] colour
@@ -287,8 +289,23 @@ int32_t ifc_model_geometry_write_to(const IfcModel *m, int32_t format,
  *   uint32 triangles, float[3] per vertex (product coordinates, metres),
  *   float[2] per vertex when bit 0 is set (s, t; t up), uint32[3] per
  *   triangle;
- *   uint32 errors; per error: uint64 instance (UINT64_MAX: none), uint32
- *   length, the UTF-8 message, zero bytes to a multiple of 4.
+ *   uint32 lines; per line: uint64 item, float[4] colour (all -1: none),
+ *   uint32 points, float[3] per point (product coordinates);
+ *   uint32 texts; per text: uint64 item, float[4] colour, float[16]
+ *   placement by column (product coordinates, orthonormal, x along the
+ *   baseline, y up the characters), float size, float[2] extent (-1:
+ *   none), uint32 path (0 left, 1 right, 2 up, 3 down), then the literal,
+ *   the box alignment and the font family as strings;
+ *   uint32 lights; per light: uint64 item, uint32 kind (0 ambient,
+ *   1 directional, 2 positional, 3 spot, 4 goniometric), float[3] colour,
+ *   float intensity, float ambient intensity, float[3] position, float[3]
+ *   direction, float radius, float[3] attenuation, float spread angle,
+ *   float beam width angle, float concentration exponent, float luminous
+ *   flux, float colour temperature (-1: none), then the name as a string;
+ *   uint32 errors; per error: uint64 instance (UINT64_MAX: none), then
+ *   the message as a string.
+ * A string is a uint32 byte length, the UTF-8 bytes and zero bytes to a
+ * multiple of 4.
  * A product is meshed, written and forgotten before the next one. */
 int32_t ifc_model_geometry_stream(const IfcModel *m, const char *options,
                                   IfcWrite write, void *user,
@@ -296,7 +313,11 @@ int32_t ifc_model_geometry_stream(const IfcModel *m, const char *options,
 /* [{"product", "placement": 16 numbers by column, "pieces": [{"item",
  * "color": [r,g,b,a] or null, "texture": id or null, "positions":
  * [x,y,z,...] in product coordinates (metres), "uv": [s,t,...] (when
- * textured), "indices": [i,j,k,...]}], "errors": [...]}] for
+ * textured), "indices": [i,j,k,...]}], "lines": [{"item", "color",
+ * "points": [x,y,z,...]}], "texts": [{"item", "color", "text",
+ * "placement", "path", "extent", "alignment", "font", "size"}], "lights":
+ * [{"item", "kind", "name", "color", "intensity", "position",
+ * "direction", ...}], "errors": [...]}] for
  * ids[0..count], or every product when count is 0. */
 char *ifc_model_geometry_json(const IfcModel *m, const uint64_t *ids,
                               size_t count, const char *options);

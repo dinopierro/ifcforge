@@ -48,6 +48,8 @@ public sealed record GeometryOptions
     public bool? Openings { get; init; }
     /// <summary>Whether spaces and spatial zones are included (default false).</summary>
     public bool? Spaces { get; init; }
+    /// <summary>Whether annotations, grids, texts, hatching and light sources are produced (default true).</summary>
+    public bool? Drawings { get; init; }
     /// <summary>The folder image textures (IfcImageTexture) are read from (default: none read).</summary>
     public string? TextureDir { get; init; }
 
@@ -60,6 +62,7 @@ public sealed record GeometryOptions
         if (o.Angle is not null) j["angle"] = o.Angle;
         if (o.Openings is not null) j["openings"] = o.Openings;
         if (o.Spaces is not null) j["spaces"] = o.Spaces;
+        if (o.Drawings is not null) j["drawings"] = o.Drawings;
         if (o.TextureDir is not null) j["textureDir"] = o.TextureDir;
         return j.ToJsonString();
     }
@@ -76,8 +79,39 @@ public sealed record GeometryPiece(ulong Item, float[]? Color, float[] Positions
 /// <summary>An error met meshing a product: the instance (if known) and the message.</summary>
 public sealed record GeometryError(ulong? Instance, string Message);
 
-/// <summary>A product's shape from <see cref="Model.StreamGeometry"/>: the placement (16 numbers by column, product to output coordinates) and the pieces.</summary>
-public sealed record GeometryShape(ulong Product, double[] Placement, IReadOnlyList<GeometryPiece> Pieces, IReadOnlyList<GeometryError> Errors);
+/// <summary>A polyline of a streamed shape: three coordinates per point, in product coordinates (metres).</summary>
+public sealed record GeometryLine(ulong Item, float[]? Color, float[] Points);
+
+/// <summary>
+/// A text of a streamed shape: the literal, its placement (16 numbers by
+/// column, product coordinates, x along the baseline, y up the characters),
+/// the character height and the extent (metres) when known, the path
+/// ("left", "right", "up", "down"), the box alignment and the font family.
+/// </summary>
+public sealed record GeometryText(ulong Item, float[]? Color, string Text, float[] Placement, float? Size, float[]? Extent, string Path, string? Alignment, string? Font);
+
+/// <summary>
+/// A light source of a streamed shape, as the file gives it: kind
+/// ("ambient", "directional", "positional", "spot", "goniometric"), colour,
+/// intensities (ratios), position and direction (product coordinates),
+/// radius, attenuation (constant, distance, quadric), the spot's spread
+/// and beam width angles (radians) and concentration exponent, the
+/// luminous flux (lumens) and colour temperature (kelvins).
+/// </summary>
+public sealed record GeometryLight(ulong Item, string Kind, string Name, float[] Color, float? Intensity, float? AmbientIntensity,
+    float[] Position, float[] Direction, float? Radius, float[] Attenuation, float? SpreadAngle, float? BeamWidthAngle,
+    float? ConcentrationExponent, float? LuminousFlux, float? ColourTemperature);
+
+/// <summary>A product's shape from <see cref="Model.StreamGeometry"/>: the placement (16 numbers by column, product to output coordinates), the pieces, and its lines, texts and lights.</summary>
+public sealed record GeometryShape(ulong Product, double[] Placement, IReadOnlyList<GeometryPiece> Pieces, IReadOnlyList<GeometryError> Errors)
+{
+    /// <summary>The polylines drawn for the product.</summary>
+    public IReadOnlyList<GeometryLine> Lines { get; init; } = [];
+    /// <summary>The texts drawn for the product.</summary>
+    public IReadOnlyList<GeometryText> Texts { get; init; } = [];
+    /// <summary>The light sources of the product.</summary>
+    public IReadOnlyList<GeometryLight> Lights { get; init; } = [];
+}
 
 /// <summary>
 /// A parser of the binary geometry stream (ifcforge.h,
@@ -99,8 +133,8 @@ public sealed class GeometryParser(Action<GeometryShape> onShape)
         int at = 0;
         if (!header)
         {
-            if (!b[..8].SequenceEqual("IFCGEOM\0"u8) || BinaryPrimitives.ReadUInt32LittleEndian(b[8..]) != 2)
-                throw new InvalidDataException("not an ifcforge geometry stream of version 2");
+            if (!b[..8].SequenceEqual("IFCGEOM\0"u8) || BinaryPrimitives.ReadUInt32LittleEndian(b[8..]) != 3)
+                throw new InvalidDataException("not an ifcforge geometry stream of version 3");
             header = true;
             at = 16;
         }
@@ -141,13 +175,31 @@ public sealed class GeometryParser(Action<GeometryShape> onShape)
             p += 44 + v * 12 + ((U32(b, (int)p + 32) & 1) != 0 ? v * 8 : 0) + (long)U32(b, (int)p + 40) * 12;
         }
         if (p + 4 > b.Length) return null;
-        uint errors = U32(b, (int)p);
+        uint lines = U32(b, (int)p);
         p += 4;
-        for (uint i = 0; i < errors; i++)
+        for (uint i = 0; i < lines; i++)
         {
-            if (p + 12 > b.Length) return null;
-            p += 12 + ((U32(b, (int)p + 8) + 3) & ~3u);
+            if (p + 28 > b.Length) return null;
+            p += 28 + (long)U32(b, (int)p + 24) * 12;
         }
+        // Texts (104 bytes and 3 strings), lights (92 bytes and a name),
+        // errors (an instance and a message).
+        foreach (var (fix, strings) in new[] { (104, 3), (92, 1), (8, 1) })
+        {
+            if (p + 4 > b.Length) return null;
+            uint count = U32(b, (int)p);
+            p += 4;
+            for (uint i = 0; i < count; i++)
+            {
+                p += fix;
+                for (int k = 0; k < strings; k++)
+                {
+                    if (p + 4 > b.Length) return null;
+                    p += 4 + ((U32(b, (int)p) + 3) & ~3u);
+                }
+            }
+        }
+        if (p > b.Length) return null;
         return checked((int)(p - at));
     }
 
@@ -185,17 +237,72 @@ public sealed class GeometryParser(Action<GeometryShape> onShape)
             pieces.Add(new GeometryPiece(item, color[3] < 0 ? null : color, positions, indices,
                 uv is null ? null : texture, uv, (flags & 2) != 0 || uv is null, (flags & 4) != 0 || uv is null));
         }
+        float F(ReadOnlySpan<byte> s, int o) => BinaryPrimitives.ReadSingleLittleEndian(s[o..]);
+        float[] Fs(ReadOnlySpan<byte> s, int o, int n)
+        {
+            var a = new float[n];
+            for (int k = 0; k < n; k++) a[k] = F(s, o + k * 4);
+            return a;
+        }
+        static float? Opt(float v) => v < 0 ? null : v;
+        string Str(ReadOnlySpan<byte> s, ref int o)
+        {
+            int n = (int)U32(s, o);
+            string text = Encoding.UTF8.GetString(s.Slice(o + 4, n));
+            o += 4 + ((n + 3) & ~3);
+            return text;
+        }
+        var lines = new List<GeometryLine>();
+        count = U32(b, p);
+        p += 4;
+        for (uint i = 0; i < count; i++)
+        {
+            ulong item = BinaryPrimitives.ReadUInt64LittleEndian(b[p..]);
+            var color = Fs(b, p + 8, 4);
+            int n = (int)U32(b, p + 24);
+            lines.Add(new GeometryLine(item, color[3] < 0 ? null : color, Fs(b, p + 28, n * 3)));
+            p += 28 + n * 12;
+        }
+        var texts = new List<GeometryText>();
+        count = U32(b, p);
+        p += 4;
+        string[] paths = ["left", "right", "up", "down"];
+        for (uint i = 0; i < count; i++)
+        {
+            ulong item = BinaryPrimitives.ReadUInt64LittleEndian(b[p..]);
+            var color = Fs(b, p + 8, 4);
+            var place = Fs(b, p + 24, 16);
+            float size = F(b, p + 88), w = F(b, p + 92), h = F(b, p + 96);
+            uint path = U32(b, p + 100);
+            p += 104;
+            string literal = Str(b, ref p), alignment = Str(b, ref p), font = Str(b, ref p);
+            texts.Add(new GeometryText(item, color[3] < 0 ? null : color, literal, place, Opt(size), w < 0 ? null : [w, h],
+                path < 4 ? paths[path] : "right", alignment.Length == 0 ? null : alignment, font.Length == 0 ? null : font));
+        }
+        var lights = new List<GeometryLight>();
+        count = U32(b, p);
+        p += 4;
+        string[] kinds = ["ambient", "directional", "positional", "spot", "goniometric"];
+        for (uint i = 0; i < count; i++)
+        {
+            ulong item = BinaryPrimitives.ReadUInt64LittleEndian(b[p..]);
+            uint kind = U32(b, p + 8);
+            var v = Fs(b, p + 12, 20);
+            p += 92;
+            string name = Str(b, ref p);
+            lights.Add(new GeometryLight(item, kind < 5 ? kinds[kind] : "ambient", name, v[0..3], Opt(v[3]), Opt(v[4]), v[5..8], v[8..11],
+                Opt(v[11]), v[12..15], Opt(v[15]), Opt(v[16]), Opt(v[17]), Opt(v[18]), Opt(v[19])));
+        }
         var errors = new List<GeometryError>();
         count = U32(b, p);
         p += 4;
         for (uint i = 0; i < count; i++)
         {
             ulong instance = BinaryPrimitives.ReadUInt64LittleEndian(b[p..]);
-            int n = (int)U32(b, p + 8);
-            errors.Add(new GeometryError(instance == ulong.MaxValue ? null : instance, Encoding.UTF8.GetString(b.Slice(p + 12, n))));
-            p += 12 + ((n + 3) & ~3);
+            p += 8;
+            errors.Add(new GeometryError(instance == ulong.MaxValue ? null : instance, Str(b, ref p)));
         }
-        return new GeometryShape(product, placement, pieces, errors);
+        return new GeometryShape(product, placement, pieces, errors) { Lines = lines, Texts = texts, Lights = lights };
     }
 }
 

@@ -201,7 +201,7 @@ ifcforge geometry bridge.ifcZIP bridge.obj --coordinates project --tolerance 5
 ifcforge geometry site.ifc --info
 ```
 
-`geometry` computes the shape of every product and writes it as glTF binary (`.glb`: a node per product, y up, ready for any glTF viewer) or Wavefront OBJ (`.obj` and its `.mtl`, z up, full precision). Openings are cut from the elements that host them (`--no-openings`: not), and spaces are left out (`--spaces`: included).
+`geometry` computes the shape of every product and writes it as glTF binary (`.glb`: a node per product, y up, ready for any glTF viewer) or Wavefront OBJ (`.obj` and its `.mtl`, z up, full precision). Openings are cut from the elements that host them (`--no-openings`: not), and spaces are left out (`--spaces`: included). Annotations, grids, texts, hatching and lights are drawn too: lines as line primitives, texts and lights as nodes in GLB, lines only in OBJ (`--no-drawings`: not drawn).
 
 When the file is georeferenced, the output is in map coordinates: the conversion to the CRS (scale, rotation and offsets) is applied to every product. `--coordinates project` keeps project coordinates. `--info` prints the units, the CRS, the offsets, rotation and scale, and the site, for example:
 

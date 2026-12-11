@@ -696,7 +696,7 @@ fn exports_are_well_formed() {
                 }
             }
             assert!(
-                json["nodes"].as_array().unwrap().len() <= s.products + 1,
+                json["nodes"].as_array().unwrap().len() <= s.products + s.texts + s.lights + 1,
                 "{name}"
             );
         }
@@ -720,6 +720,283 @@ fn exports_are_well_formed() {
                 s.triangles
             );
         }
+    }
+}
+
+/// tests/data/drawing.ifc (IFC4, millimetres) and drawing-2x3.ifc: lines,
+/// fill areas with their hatching and tiles, texts, symbols, dimensions,
+/// grids and light sources.
+#[test]
+fn drawings_of_both_schemas() {
+    use ifcforge_geometry::{LightKind, Shape, TextPath};
+    let Some(mut lib) = library() else { return };
+    let close = |a: f64, b: f64| (a - b).abs() < 1e-6;
+    let length = |p: &[Vec3]| p.windows(2).map(|w| (w[1] - w[0]).length()).sum::<f64>();
+    let rgb = |c: Option<ifcforge_geometry::Color>| c.map(|c| (c.r, c.g, c.b));
+    for (file, two) in [("drawing.ifc", false), ("drawing-2x3.ifc", true)] {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/data")
+            .join(file);
+        let model = Model::open(&path, &mut lib, OpenOptions::default()).unwrap();
+        let engine = Engine::new(&model, Options::default());
+        let shape = |id: u64| -> Shape { engine.product_shape(id).unwrap().unwrap() };
+        let (annotation, grid, light) = if two {
+            (201, 316, 422)
+        } else {
+            (106, 319, 422)
+        };
+        let a = shape(annotation);
+        assert!(a.errors.is_empty(), "{file}: {:?}", a.errors);
+        let lines_of = |item: u64| a.lines.iter().filter(move |l| l.item == item);
+        // The red line.
+        let red: Vec<_> = lines_of(22).collect();
+        assert_eq!(red.len(), 1, "{file}");
+        assert!(close(length(&red[0].points), 4.0) && rgb(red[0].color) == Some((1.0, 0.0, 0.0)));
+        // The fill area: yellow, 2 x 2 less a 1 x 1 hole; blue hatch lines
+        // every 0.25 m (cut by the hole), cyan ones every 0.5 m.
+        let fill: Vec<_> = a.pieces.iter().filter(|p| p.item == 40).collect();
+        assert_eq!(fill.len(), 1, "{file}");
+        assert!(
+            close(fill[0].mesh.area(), 3.0),
+            "{file}: {}",
+            fill[0].mesh.area()
+        );
+        assert_eq!(rgb(fill[0].color), Some((1.0, 1.0, 0.0)));
+        let total = |c: (f32, f32, f32)| {
+            let l: Vec<_> = lines_of(40).filter(|l| rgb(l.color) == Some(c)).collect();
+            (l.len(), l.iter().map(|l| length(&l.points)).sum::<f64>())
+        };
+        let (n, len) = total((0.0, 0.0, 1.0));
+        assert!(n == 12 && close(len, 12.0), "{file}: blue {n} {len}");
+        let (n, len) = total((0.0, 1.0, 1.0));
+        assert!(n == 6 && close(len, 6.0), "{file}: cyan {n} {len}");
+        // The boundary, drawn with the curve style of the IFC4 fill area.
+        let (n, len) = total((0.0, 0.0, 0.0));
+        assert_eq!(
+            (n, close(len, 12.0)),
+            if two { (0, false) } else { (2, true) },
+            "{file}"
+        );
+        // Tiles: crosses of 0.2 m every 0.5 m over (3, 1)-(5, 3), clipped:
+        // 64 half-diagonals.
+        let tiles: Vec<_> = lines_of(65).collect();
+        let len: f64 = tiles.iter().map(|l| length(&l.points)).sum();
+        assert!(close(len, 64.0 * 0.02f64.sqrt()), "{file}: tiles {len}");
+        assert!(tiles.iter().all(|l| rgb(l.color) == Some((0.0, 1.0, 0.0))));
+        assert!(
+            tiles
+                .iter()
+                .flat_map(|l| &l.points)
+                .all(|p| (3.0 - 1e-9..=5.0 + 1e-9).contains(&p.x)
+                    && (1.0 - 1e-9..=3.0 + 1e-9).contains(&p.y))
+        );
+        // Texts.
+        let text = |s: &str| {
+            a.texts
+                .iter()
+                .find(|t| t.literal == s)
+                .unwrap_or_else(|| panic!("{file}: {s}"))
+        };
+        let room = text("Room 1");
+        assert!(close(room.size.unwrap(), 0.3) && room.font.as_deref() == Some("Arial"));
+        assert_eq!(rgb(room.color), Some((0.0, 1.0, 0.0)));
+        assert!(
+            (room.placement.t
+                - Vec3 {
+                    x: 0.0,
+                    y: 4.0,
+                    z: 0.0
+                })
+            .length()
+                < 1e-9
+        );
+        assert_eq!(room.extent.is_some(), two);
+        let note = text("Note");
+        assert_eq!(note.path, TextPath::Up);
+        assert!(close(note.extent.unwrap()[0], 1.0) && close(note.extent.unwrap()[1], 0.2));
+        assert_eq!(note.alignment.as_deref(), Some("center"));
+        // The planar box, as a rectangle.
+        let (bx, perimeter) = if two { (103, 2.4) } else { (102, 1.2) };
+        let b: Vec<_> = lines_of(bx).collect();
+        assert!(
+            b.len() == 1 && close(length(&b[0].points), perimeter),
+            "{file}: box"
+        );
+        if two {
+            // The plus marker, the red annotation surface, the dimension
+            // with its arrows and value, the diameter glyph, the slash.
+            assert_eq!(lines_of(113).count(), 2);
+            let surface: Vec<_> = a.pieces.iter().filter(|p| p.item == 128).collect();
+            assert!(surface.len() == 1 && close(surface[0].mesh.area(), 1.0));
+            assert_eq!(rgb(surface[0].color), Some((1.0, 0.0, 0.0)));
+            for arrow in [146, 150] {
+                assert!(a.pieces.iter().any(|p| p.item == arrow), "arrow {arrow}");
+                assert_eq!(lines_of(arrow).count(), 1);
+            }
+            assert!(close(length(&lines_of(142).next().unwrap().points), 4.0));
+            text("4.00");
+            text("S");
+            assert!(close(text("⌀").size.unwrap(), 0.2));
+            assert_eq!(lines_of(193).count(), 1);
+            assert_eq!(lines_of(189).count(), 1);
+        }
+        // The grid: its axes and their tags at their starts.
+        let g = shape(grid);
+        assert_eq!(g.lines.len(), 4, "{file}");
+        let mut tags: Vec<_> = g.texts.iter().map(|t| t.literal.as_str()).collect();
+        tags.sort_unstable();
+        assert_eq!(tags, ["1", "2", "A", "B"]);
+        let tag_a = g.texts.iter().find(|t| t.literal == "A").unwrap();
+        assert!(
+            (tag_a.placement.t
+                - Vec3 {
+                    x: 0.0,
+                    y: 10.0,
+                    z: 0.0
+                })
+            .length()
+                < 1e-9
+        );
+        // The light fitting: its body and five sources, in metres.
+        let l = shape(light);
+        assert!(!l.pieces.is_empty());
+        let kinds: Vec<_> = l.lights.iter().map(|x| x.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                LightKind::Ambient,
+                LightKind::Directional,
+                LightKind::Positional,
+                LightKind::Spot,
+                LightKind::Goniometric
+            ]
+        );
+        let bulb = &l.lights[2];
+        assert!(
+            (bulb.position
+                - Vec3 {
+                    x: 1.0,
+                    y: 1.0,
+                    z: 2.5
+                })
+            .length()
+                < 1e-9
+        );
+        assert!(close(bulb.radius.unwrap(), 5.0) && bulb.attenuation == [1.0, 0.0, 0.0]);
+        let spot = &l.lights[3];
+        assert!(
+            close(spot.spread_angle.unwrap(), 0.5) && close(spot.beam_width_angle.unwrap(), 0.25)
+        );
+        assert!(
+            (spot.direction
+                - Vec3 {
+                    x: 0.0,
+                    y: 0.0,
+                    z: -1.0
+                })
+            .length()
+                < 1e-9
+        );
+        let led = &l.lights[4];
+        assert!(
+            close(led.luminous_flux.unwrap(), 1000.0)
+                && close(led.colour_temperature.unwrap(), 3000.0)
+        );
+        assert!(
+            (led.position
+                - Vec3 {
+                    x: 3.0,
+                    y: 3.0,
+                    z: 2.5
+                })
+            .length()
+                < 1e-9
+        );
+        assert_eq!(rgb(Some(led.color)), Some((1.0, 0.9, 0.8)));
+        if !two {
+            // A plan symbol of a product with a body is not drawn; the axis
+            // of a product without one is.
+            assert!(shape(506).lines.is_empty());
+            let axis = shape(602);
+            assert!(axis.lines.len() == 1 && close(length(&axis.lines[0].points), 4.0));
+        }
+        // Exports: lines as line primitives, texts as nodes, lights.
+        let mut glb = Vec::new();
+        let s = engine
+            .write_glb(&mut glb, std::io::Cursor::new(Vec::new()), None)
+            .unwrap();
+        let jlen = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+        let json: serde_json::Value = serde_json::from_slice(&glb[20..20 + jlen]).unwrap();
+        let nodes = json["nodes"].as_array().unwrap();
+        assert_eq!(
+            nodes
+                .iter()
+                .filter(|n| n["extras"]["text"].is_string())
+                .count(),
+            s.texts
+        );
+        assert_eq!(
+            nodes
+                .iter()
+                .filter(|n| n["extras"]["light"].is_string())
+                .count(),
+            5
+        );
+        assert_eq!(
+            json["extensions"]["KHR_lights_punctual"]["lights"]
+                .as_array()
+                .unwrap()
+                .len(),
+            4
+        );
+        let used = json["extensionsUsed"].as_array().unwrap();
+        assert!(
+            used.iter().any(|u| u == "KHR_materials_unlit")
+                && used.iter().any(|u| u == "KHR_lights_punctual")
+        );
+        let line_prims = json["meshes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|m| m["primitives"].as_array().unwrap())
+            .filter(|p| p["mode"] == 1)
+            .count();
+        assert!(line_prims > 0);
+        for n in nodes {
+            for c in n["children"].as_array().into_iter().flatten() {
+                assert!((c.as_u64().unwrap() as usize) < nodes.len());
+            }
+        }
+        let mut obj = Vec::new();
+        let o = engine.write_obj(&mut obj, None, None).unwrap();
+        let text = String::from_utf8(obj).unwrap();
+        assert_eq!(
+            text.lines().filter(|l| l.starts_with("l ")).count(),
+            o.lines
+        );
+        let mut stream = Vec::new();
+        let st = engine.write_stream(&mut stream, None).unwrap();
+        assert!(
+            st.lines == o.lines && st.texts == s.texts && st.lights == 5 && stream.len() % 4 == 0
+        );
+        // Without drawings: the annotation is not a shape, the fitting has
+        // no lights.
+        let plain = Engine::new(
+            &model,
+            Options {
+                drawings: false,
+                ..Options::default()
+            },
+        );
+        assert!(plain.product_shape(annotation).unwrap().is_none());
+        assert!(
+            plain
+                .product_shape(light)
+                .unwrap()
+                .unwrap()
+                .lights
+                .is_empty()
+        );
     }
 }
 

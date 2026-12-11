@@ -273,8 +273,9 @@ test("geometry stream parser, a byte at a time", () => {
   const u64 = (v) => { const b = new Uint8Array(8); new DataView(b.buffer).setBigUint64(0, BigInt(v), true); parts.push(b); };
   const f32 = (v) => { const b = new Uint8Array(4); new DataView(b.buffer).setFloat32(0, v, true); parts.push(b); };
   const f64 = (v) => { const b = new Uint8Array(8); new DataView(b.buffer).setFloat64(0, v, true); parts.push(b); };
+  const str = (s) => { const b = new TextEncoder().encode(s); u32(b.length); parts.push(b, new Uint8Array((4 - (b.length % 4)) % 4)); };
   parts.push(new TextEncoder().encode("IFCGEOM\0"));
-  u32(2);
+  u32(3);
   u32(0);
   u64(7);
   for (let i = 0; i < 16; i++) f64(i % 5 === 0 ? 1 : 0);
@@ -288,6 +289,26 @@ test("geometry stream parser, a byte at a time", () => {
   for (const v of [0, 0, 0, 1, 0, 0, 0, 1, 0]) f32(v);
   for (const v of [0, 0, 1, 0, 0, 1]) f32(v);
   for (const v of [0, 1, 2]) u32(v);
+  // A line of two points, a text, a spot light.
+  u32(1);
+  u64(4);
+  for (let i = 0; i < 4; i++) f32(-1);
+  u32(2);
+  for (const v of [0, 0, 0, 1, 1, 0]) f32(v);
+  u32(1);
+  u64(6);
+  for (const v of [1, 0, 0, 1]) f32(v);
+  for (let i = 0; i < 16; i++) f32(i % 5 === 0 ? 1 : 0);
+  for (const v of [0.5, -1, -1]) f32(v);
+  u32(1);
+  str("A1");
+  str("");
+  str("Arial");
+  u32(1);
+  u64(8);
+  u32(3);
+  for (const v of [1, 1, 1, 0.5, -1, 0, 0, 3, 0, 0, -1, 10, 1, 0, 0, 0.5, 0.25, 2, -1, -1]) f32(v);
+  str("lamp");
   u32(1);
   u64(5);
   u32(3);
@@ -311,6 +332,12 @@ test("geometry stream parser, a byte at a time", () => {
     assert.deepEqual(s.pieces[0].repeat, [true, false]);
     assert.deepEqual(Array.from(s.pieces[0].uv), [0, 0, 1, 0, 0, 1]);
     assert.deepEqual(s.errors, [{ instance: 5, message: "bad" }]);
+    assert.deepEqual(Array.from(s.lines[0].points), [0, 0, 0, 1, 1, 0]);
+    assert.equal(s.lines[0].color, null);
+    const [t] = s.texts;
+    assert.deepEqual([t.text, t.size, t.extent, t.path, t.alignment, t.font], ["A1", 0.5, null, "right", null, "Arial"]);
+    const [l] = s.lights;
+    assert.deepEqual([l.kind, l.name, l.position, l.spreadAngle, l.ambientIntensity], ["spot", "lamp", [0, 0, 3], 0.5, null]);
   }
   const cut = geometryParser(() => {});
   cut.push(stream.slice(0, 40));

@@ -21,12 +21,16 @@ use crate::live::Live;
 
 pub(crate) const USAGE: &str = "\
     ifcforge geometry <IN> [<OUT.glb|OUT.obj>] [--info] [--coordinates map|project]
-        [--tolerance MM] [--no-openings] [--spaces] [--memory MiB]
+        [--tolerance MM] [--no-openings] [--spaces] [--no-drawings]
+        [--memory MiB]
         [--schemas DIR] [--offline] [--quiet]
         Compute the geometry of every product of IN (any format) and write
         it to OUT: glTF binary (.glb, a node per product, y up) or Wavefront
         OBJ (.obj, with its .mtl, z up). Openings are cut from the elements
-        that host them (--no-openings: not). Coordinates are map
+        that host them (--no-openings: not). Annotations, grids, texts,
+        hatching and light sources are written too (--no-drawings: not):
+        lines as line primitives, texts and lights as nodes (GLB), lines as
+        OBJ lines. Coordinates are map
         coordinates when the file is georeferenced (IfcMapConversion,
         IfcMapConversionScaled, IfcRigidOperation or the IFC2x3 property
         sets: scale, rotation and offsets applied), else project
@@ -81,6 +85,7 @@ fn args(raw: &[&str]) -> Result<Args, Failure> {
             }
             "--no-openings" => a.options.openings = false,
             "--spaces" => a.options.spaces = true,
+            "--no-drawings" => a.options.drawings = false,
             "--memory" => {
                 let mib: usize = value()?.parse().map_err(|_| Failure::Usage)?;
                 a.memory = Some(mib.saturating_mul(1 << 20));
@@ -336,9 +341,15 @@ pub(crate) fn run(raw: &[&str]) -> Result<ExitCode, Failure> {
             }
         );
         println!(
-            "products  {} with a body, {} triangles",
+            "products  {} with a body or a drawing, {} triangles",
             summary.products, summary.triangles
         );
+        if summary.lines + summary.texts + summary.lights > 0 {
+            println!(
+                "drawing   {} lines, {} texts, {} lights",
+                summary.lines, summary.texts, summary.lights
+            );
+        }
         if !summary.errors.is_empty() {
             println!(
                 "problems  {} items could not be meshed:",

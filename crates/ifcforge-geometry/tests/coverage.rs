@@ -83,7 +83,7 @@ fn read_list() -> (Vec<String>, BTreeMap<String, Entry>) {
         let f: Vec<&str> = line.split('\t').collect();
         assert_eq!(f.len(), 3, "coverage.tsv: {line}");
         assert!(
-            matches!(f[2], "shape" | "part" | "nothing" | "drawing" | "missing"),
+            matches!(f[2], "shape" | "part" | "nothing" | "missing"),
             "coverage.tsv: {line}"
         );
         if !groups.iter().any(|g| g == f[1]) {
@@ -240,10 +240,7 @@ fn tables(groups: &[String], counts: &[BTreeMap<(String, String), usize>]) -> (S
     md.push('\n');
     html.push_str("</tr></thead>\n<tbody>\n");
     let mut total = vec![(0usize, 0usize); SCHEMAS.len()];
-    for g in groups
-        .iter()
-        .filter(|g| g.as_str() != "Drawing and presentation")
-    {
+    for g in groups {
         md.push_str(&format!("| {g} |"));
         html.push_str(&format!("<tr><th>{g}</th>"));
         for (i, c) in counts.iter().enumerate() {
@@ -290,7 +287,7 @@ fn tables(groups: &[String], counts: &[BTreeMap<(String, String), usize>]) -> (S
             })
             .collect()
     };
-    let (nothing, drawing) = (other("nothing"), other("drawing"));
+    let nothing = other("nothing");
     let join = |v: &[usize]| {
         SCHEMAS
             .iter()
@@ -300,9 +297,8 @@ fn tables(groups: &[String], counts: &[BTreeMap<(String, String), usize>]) -> (S
             .join(", ")
     };
     let note = format!(
-        "Not counted: entities that describe no shape ({}: a bare profile, vertex, loop or path, a set of curves only), and drawing and presentation entities ({}: annotations, dimensions, text, hatches, lights).",
-        join(&nothing),
-        join(&drawing)
+        "Not counted: entities that describe no shape ({}: a bare profile, vertex, loop or path, a set of curves only).",
+        join(&nothing)
     );
     md.push_str(&format!("\n{note}\n"));
     html.push_str(&format!("<p class=\"muted\">{note}</p>\n"));

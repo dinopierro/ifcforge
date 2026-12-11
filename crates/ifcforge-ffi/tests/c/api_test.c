@@ -366,7 +366,7 @@ int main(int argc, char **argv) {
     CHECK(ifc_last_error_code() == IFC_ERR_ARGUMENT);
     Output stream = {NULL, 0};
     CHECK(ifc_model_geometry_stream(m, NULL, collect, &stream, NULL, NULL) == IFC_OK);
-    CHECK(stream.len > 16 + 8 + 128 + 4 && memcmp(stream.data, "IFCGEOM\0\2\0\0\0", 12) == 0);
+    CHECK(stream.len > 16 + 8 + 128 + 4 && memcmp(stream.data, "IFCGEOM\0\3\0\0\0", 12) == 0);
     CHECK(stream.len % 4 == 0);
     free(stream.data);
     CHECK(ifc_model_geometry_stream(m, NULL, NULL, NULL, NULL, NULL) == IFC_ERR_ARGUMENT);

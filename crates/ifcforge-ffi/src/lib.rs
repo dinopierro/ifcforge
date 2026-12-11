@@ -613,7 +613,7 @@ pub const GEOMETRY_OBJ: i32 = 1;
 
 /// Geometry options from JSON (`null` or absent fields: the defaults):
 /// `{"coordinates": "map"|"project", "tolerance": metres, "angle": radians,
-/// "openings": bool, "spaces": bool, "textureDir": path}`.
+/// "openings": bool, "spaces": bool, "drawings": bool, "textureDir": path}`.
 pub fn geometry_options(json: Option<&str>) -> Result<ifcforge_geometry::Options> {
     let mut o = ifcforge_geometry::Options::default();
     let Some(text) = json.filter(|t| !t.trim().is_empty()) else {
@@ -654,6 +654,9 @@ pub fn geometry_options(json: Option<&str>) -> Result<ifcforge_geometry::Options
                 o.openings = v.as_bool().ok_or_else(|| argument("openings: a boolean"))?
             }
             "spaces" => o.spaces = v.as_bool().ok_or_else(|| argument("spaces: a boolean"))?,
+            "drawings" => {
+                o.drawings = v.as_bool().ok_or_else(|| argument("drawings: a boolean"))?
+            }
             "textureDir" => {
                 o.texture_dir = Some(
                     v.as_str()
@@ -758,14 +761,14 @@ pub fn geometry_json(h: &Handle, ids: &[u64], options: Option<&str>) -> Result<S
             Ok(None) => {
                 let _ = write!(
                     s,
-                    "{{\"product\":{id},\"placement\":null,\"pieces\":[],\"errors\":[]}}"
+                    "{{\"product\":{id},\"placement\":null,\"pieces\":[],\"lines\":[],\"texts\":[],\"lights\":[],\"errors\":[]}}"
                 );
                 continue;
             }
             Err(e) => {
                 let _ = write!(
                     s,
-                    "{{\"product\":{id},\"placement\":null,\"pieces\":[],\"errors\":[{{\"instance\":{},\"message\":{}}}]}}",
+                    "{{\"product\":{id},\"placement\":null,\"pieces\":[],\"lines\":[],\"texts\":[],\"lights\":[],\"errors\":[{{\"instance\":{},\"message\":{}}}]}}",
                     e.instance.map_or("null".into(), |i| i.to_string()),
                     quote(&e.message)
                 );
@@ -837,7 +840,9 @@ pub fn geometry_json(h: &Handle, ids: &[u64], options: Option<&str>) -> Result<S
             }
             s.push_str("]}");
         }
-        s.push_str("],\"errors\":[");
+        s.push_str("],");
+        drawing_json(&mut s, &shape);
+        s.push_str(",\"errors\":[");
         for (j, e) in shape.errors.iter().enumerate() {
             let _ = write!(
                 s,
@@ -851,6 +856,89 @@ pub fn geometry_json(h: &Handle, ids: &[u64], options: Option<&str>) -> Result<S
     }
     s.push(']');
     Ok(s)
+}
+
+/// `"lines":[...],"texts":[...],"lights":[...]` of a shape.
+fn drawing_json(s: &mut String, shape: &ifcforge_geometry::Shape) {
+    let num = |v: f64| {
+        if v.is_finite() {
+            format!("{v}")
+        } else {
+            "null".into()
+        }
+    };
+    let opt = |v: Option<f64>| v.map_or("null".into(), num);
+    let color = |c: Option<ifcforge_geometry::Color>| {
+        c.map_or("null".into(), |c| {
+            format!("[{},{},{},{}]", c.r, c.g, c.b, c.a)
+        })
+    };
+    let vec3 = |v: ifcforge_geometry::Vec3| format!("[{},{},{}]", num(v.x), num(v.y), num(v.z));
+    let ostr = |v: &Option<String>| v.as_deref().map_or("null".into(), quote);
+    s.push_str("\"lines\":[");
+    for (i, l) in shape.lines.iter().enumerate() {
+        let pts: Vec<String> = l
+            .points
+            .iter()
+            .map(|p| format!("{},{},{}", num(p.x), num(p.y), num(p.z)))
+            .collect();
+        let _ = write!(
+            s,
+            "{}{{\"item\":{},\"color\":{},\"points\":[{}]}}",
+            if i > 0 { "," } else { "" },
+            l.item,
+            color(l.color),
+            pts.join(",")
+        );
+    }
+    s.push_str("],\"texts\":[");
+    for (i, t) in shape.texts.iter().enumerate() {
+        let cols: Vec<String> = t.placement.to_columns().iter().map(|v| num(*v)).collect();
+        let _ = write!(
+            s,
+            "{}{{\"item\":{},\"color\":{},\"text\":{},\"placement\":[{}],\"path\":\"{}\",\"extent\":{},\"alignment\":{},\"font\":{},\"size\":{}}}",
+            if i > 0 { "," } else { "" },
+            t.item,
+            color(t.color),
+            quote(&t.literal),
+            cols.join(","),
+            t.path.name(),
+            t.extent
+                .map_or("null".into(), |[w, h]| format!("[{},{}]", num(w), num(h))),
+            ostr(&t.alignment),
+            ostr(&t.font),
+            opt(t.size)
+        );
+    }
+    s.push_str("],\"lights\":[");
+    for (i, l) in shape.lights.iter().enumerate() {
+        let c = l.color;
+        let _ = write!(
+            s,
+            "{}{{\"item\":{},\"kind\":\"{}\",\"name\":{},\"color\":[{},{},{}],\"intensity\":{},\"ambientIntensity\":{},\"position\":{},\"direction\":{},\"radius\":{},\"attenuation\":[{},{},{}],\"spreadAngle\":{},\"beamWidthAngle\":{},\"concentrationExponent\":{},\"luminousFlux\":{},\"colourTemperature\":{}}}",
+            if i > 0 { "," } else { "" },
+            l.item,
+            l.kind.name(),
+            quote(&l.name),
+            c.r,
+            c.g,
+            c.b,
+            opt(l.intensity),
+            opt(l.ambient_intensity),
+            vec3(l.position),
+            vec3(l.direction),
+            opt(l.radius),
+            num(l.attenuation[0]),
+            num(l.attenuation[1]),
+            num(l.attenuation[2]),
+            opt(l.spread_angle),
+            opt(l.beam_width_angle),
+            opt(l.concentration),
+            opt(l.luminous_flux),
+            opt(l.colour_temperature)
+        );
+    }
+    s.push(']');
 }
 
 /// The image of a texture (`IfcSurfaceTexture`): PNG or JPEG bytes.

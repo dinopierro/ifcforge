@@ -34,7 +34,11 @@ export const GEOMETRY_OBJ = 1;
 /**
  * A parser of the binary geometry stream (ifcforge.h,
  * ifc_model_geometry_stream): `push(chunk)` takes the bytes as they come
- * and calls `onShape` with each complete product.
+ * and calls `onShape` with each complete product: `product`,
+ * `placement`, `pieces` (triangles), `lines` (`points` in product
+ * coordinates), `texts` (`text`, `placement`, `size`, `extent`, `path`,
+ * `alignment`, `font`), `lights` (`kind`, `position`, `direction`,
+ * `color`, `intensity`...) and `errors`.
  */
 export function geometryParser(onShape) {
   let parts = [];
@@ -63,12 +67,27 @@ export function geometryParser(onShape) {
       p += 44 + v * 12 + (dv.getUint32(p + 32, true) & 1 ? v * 8 : 0) + dv.getUint32(p + 40, true) * 12;
     }
     if (p + 4 > end) return { need: p + 4 - at };
-    const errors = dv.getUint32(p, true);
+    const lines = dv.getUint32(p, true);
     p += 4;
-    for (let i = 0; i < errors; i++) {
-      if (p + 12 > end) return { need: p + 12 - at };
-      p += 12 + ((dv.getUint32(p + 8, true) + 3) & ~3);
+    for (let i = 0; i < lines; i++) {
+      if (p + 28 > end) return { need: p + 28 - at };
+      p += 28 + dv.getUint32(p + 24, true) * 12;
     }
+    // Texts (104 bytes and 3 strings), lights (92 bytes and a name),
+    // errors (an instance and a message).
+    for (const [fixed, strings] of [[104, 3], [92, 1], [8, 1]]) {
+      if (p + 4 > end) return { need: p + 4 - at };
+      const count = dv.getUint32(p, true);
+      p += 4;
+      for (let i = 0; i < count; i++) {
+        p += fixed;
+        for (let k = 0; k < strings; k++) {
+          if (p + 4 > end) return { need: p + 4 - at };
+          p += 4 + ((dv.getUint32(p, true) + 3) & ~3);
+        }
+      }
+    }
+    if (p > end) return { need: p - at };
     return { length: p - at };
   };
   const decoder = new TextDecoder();
@@ -102,19 +121,75 @@ export function geometryParser(onShape) {
       if (uv) piece.repeat = [Boolean(flags & 2), Boolean(flags & 4)];
       pieces.push(piece);
     }
+    const string = () => {
+      const len = dv.getUint32(p, true);
+      const text = decoder.decode(buf.subarray(p + 4, p + 4 + len));
+      p += 4 + ((len + 3) & ~3);
+      return text;
+    };
+    const opt = (v) => (v < 0 ? null : v);
+    const f32s = (offset, n) => Array.from({ length: n }, (_, k) => dv.getFloat32(offset + k * 4, true));
+    const lines = [];
+    const lineCount = dv.getUint32(p, true);
+    p += 4;
+    for (let i = 0; i < lineCount; i++) {
+      const item = Number(dv.getBigUint64(p, true));
+      const c = f32s(p + 8, 4);
+      const n = dv.getUint32(p + 24, true);
+      lines.push({ item, color: c[3] < 0 ? null : c, points: copy(Float32Array, p + 28, n * 3) });
+      p += 28 + n * 12;
+    }
+    const texts = [];
+    const textCount = dv.getUint32(p, true);
+    p += 4;
+    for (let i = 0; i < textCount; i++) {
+      const item = Number(dv.getBigUint64(p, true));
+      const c = f32s(p + 8, 4);
+      const placement = new Float32Array(f32s(p + 24, 16));
+      const [size, w, h] = f32s(p + 88, 3);
+      const path = ["left", "right", "up", "down"][dv.getUint32(p + 100, true)] ?? "right";
+      p += 104;
+      const text = string();
+      const alignment = string() || null;
+      const font = string() || null;
+      texts.push({ item, color: c[3] < 0 ? null : c, text, placement, size: opt(size), extent: w < 0 ? null : [w, h], path, alignment, font });
+    }
+    const lights = [];
+    const lightCount = dv.getUint32(p, true);
+    p += 4;
+    const kinds = ["ambient", "directional", "positional", "spot", "goniometric"];
+    for (let i = 0; i < lightCount; i++) {
+      const item = Number(dv.getBigUint64(p, true));
+      const kind = kinds[dv.getUint32(p + 8, true)] ?? "ambient";
+      const v = f32s(p + 12, 20);
+      p += 92;
+      lights.push({
+        item,
+        kind,
+        name: string(),
+        color: v.slice(0, 3),
+        intensity: opt(v[3]),
+        ambientIntensity: opt(v[4]),
+        position: v.slice(5, 8),
+        direction: v.slice(8, 11),
+        radius: opt(v[11]),
+        attenuation: v.slice(12, 15),
+        spreadAngle: opt(v[15]),
+        beamWidthAngle: opt(v[16]),
+        concentrationExponent: opt(v[17]),
+        luminousFlux: opt(v[18]),
+        colourTemperature: opt(v[19]),
+      });
+    }
     const errors = [];
     const errorCount = dv.getUint32(p, true);
     p += 4;
     for (let i = 0; i < errorCount; i++) {
       const id = dv.getBigUint64(p, true);
-      const len = dv.getUint32(p + 8, true);
-      errors.push({
-        instance: id === 0xffffffffffffffffn ? null : Number(id),
-        message: decoder.decode(buf.subarray(p + 12, p + 12 + len)),
-      });
-      p += 12 + ((len + 3) & ~3);
+      p += 8;
+      errors.push({ instance: id === 0xffffffffffffffffn ? null : Number(id), message: string() });
     }
-    return { product, placement, pieces, errors };
+    return { product, placement, pieces, lines, texts, lights, errors };
   };
   return {
     push(chunk) {
@@ -125,8 +200,8 @@ export function geometryParser(onShape) {
       const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
       let at = 0;
       if (!header) {
-        if (decoder.decode(buf.subarray(0, 7)) !== "IFCGEOM" || dv.getUint32(8, true) !== 2) {
-          throw new Error("not an ifcforge geometry stream of version 2");
+        if (decoder.decode(buf.subarray(0, 7)) !== "IFCGEOM" || dv.getUint32(8, true) !== 3) {
+          throw new Error("not an ifcforge geometry stream of version 3");
         }
         header = true;
         at = 16;

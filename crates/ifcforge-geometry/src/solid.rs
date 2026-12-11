@@ -47,6 +47,144 @@ pub(crate) fn place_profile(p: &Profile, t: &Transform) -> Vec<Ring3> {
 /// ends. Sections run along the sweep; profile loops are anticlockwise
 /// about the sweep direction (holes clockwise).
 pub(crate) fn loft(sections: &[Vec<Ring3>], caps: bool) -> Mesh {
+    match cut_seams(sections) {
+        Some((sections, skip)) => loft_skipping(&sections, caps, &skip),
+        None => loft_skipping(sections, caps, &[]),
+    }
+}
+
+/// A ring that runs back over a stretch of itself (a profile whose parts
+/// touch along a side, written as one outline) would sweep that stretch
+/// twice, the two walls facing each other with nothing between them: a
+/// sheet inside the solid. The corners of a ring lying on another of its
+/// sides are put in that side (in every section alike), and the sides
+/// then run both ways are marked to be left out: per region, loop (outer
+/// first) and side. `None` where there are none.
+#[allow(clippy::type_complexity)]
+fn cut_seams(sections: &[Vec<Ring3>]) -> Option<(Vec<Vec<Ring3>>, Vec<Vec<Vec<bool>>>)> {
+    let first = sections.first()?;
+    // Every section with the same rings, corner for corner.
+    let shape = |s: &Vec<Ring3>| -> Vec<Vec<usize>> {
+        s.iter()
+            .map(|r| {
+                std::iter::once(r.outer.len())
+                    .chain(r.holes.iter().map(Vec::len))
+                    .collect()
+            })
+            .collect()
+    };
+    let want = shape(first);
+    if sections.iter().any(|s| shape(s) != want) {
+        return None;
+    }
+    let loops = |r: &Ring3| -> Vec<Vec<Vec3>> {
+        std::iter::once(r.outer.clone())
+            .chain(r.holes.iter().cloned())
+            .collect()
+    };
+    let mut out: Vec<Vec<Ring3>> = sections.to_vec();
+    let mut skip = Vec::with_capacity(first.len());
+    let mut any = false;
+    for (ri, ring) in first.iter().enumerate() {
+        let ls = loops(ring);
+        let n: usize = ls.iter().map(Vec::len).sum();
+        if n > 4096 {
+            skip.push(ls.iter().map(|l| vec![false; l.len()]).collect());
+            continue;
+        }
+        let corners: Vec<(usize, usize)> = ls
+            .iter()
+            .enumerate()
+            .flat_map(|(li, l)| (0..l.len()).map(move |i| (li, i)))
+            .collect();
+        // For each side, the corners lying inside it, by position.
+        let mut extra: Vec<Vec<Vec<(f64, usize, usize)>>> =
+            ls.iter().map(|l| vec![Vec::new(); l.len()]).collect();
+        let mut found = false;
+        for (li, l) in ls.iter().enumerate() {
+            for j in 0..l.len() {
+                let (a, b) = (l[j], l[(j + 1) % l.len()]);
+                let d = b - a;
+                let len2 = d.length_squared();
+                if len2 <= 0.0 {
+                    continue;
+                }
+                let tol = 1e-9 * (1.0 + a.length().max(b.length()));
+                for &(lk, i) in &corners {
+                    let p = ls[lk][i];
+                    if p == a || p == b {
+                        continue;
+                    }
+                    let t = (p - a).dot(d) / len2;
+                    if t <= 0.0 || t >= 1.0 || (a + d * t - p).length() > tol {
+                        continue;
+                    }
+                    extra[li][j].push((t, lk, i));
+                    found = true;
+                }
+            }
+        }
+        if !found {
+            skip.push(ls.iter().map(|l| vec![false; l.len()]).collect());
+            continue;
+        }
+        // The new loops of section 0, to find sides run both ways.
+        let grown = |sec: &Ring3| -> Vec<Vec<Vec3>> {
+            let src = loops(sec);
+            src.iter()
+                .enumerate()
+                .map(|(li, l)| {
+                    let mut v = Vec::with_capacity(l.len());
+                    for j in 0..l.len() {
+                        v.push(l[j]);
+                        let mut e = extra[li][j].clone();
+                        e.sort_by(|x, y| x.0.total_cmp(&y.0));
+                        e.dedup_by(|x, y| src[x.1][x.2] == src[y.1][y.2]);
+                        v.extend(e.iter().map(|&(_, lk, i)| src[lk][i]));
+                    }
+                    v
+                })
+                .collect()
+        };
+        let g0 = grown(ring);
+        let key = |p: Vec3| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()];
+        let mut sides: Vec<([u64; 3], [u64; 3])> = g0
+            .iter()
+            .flat_map(|l| (0..l.len()).map(move |j| (key(l[j]), key(l[(j + 1) % l.len()]))))
+            .collect();
+        sides.sort_unstable();
+        let marks: Vec<Vec<bool>> = g0
+            .iter()
+            .map(|l| {
+                (0..l.len())
+                    .map(|j| {
+                        let (a, b) = (l[j], l[(j + 1) % l.len()]);
+                        a != b && sides.binary_search(&(key(b), key(a))).is_ok()
+                    })
+                    .collect()
+            })
+            .collect();
+        if !marks.iter().flatten().any(|&x| x) {
+            skip.push(ls.iter().map(|l| vec![false; l.len()]).collect());
+            continue;
+        }
+        any = true;
+        for (sec, o) in sections.iter().zip(out.iter_mut()) {
+            let mut g = grown(&sec[ri]);
+            let outer = g.remove(0);
+            o[ri] = Ring3 { outer, holes: g };
+        }
+        skip.push(marks);
+    }
+    any.then_some((out, skip))
+}
+
+/// As [`loft`], with every side swept, also those a ring runs back over.
+pub(crate) fn loft_as_written(sections: &[Vec<Ring3>], caps: bool) -> Mesh {
+    loft_skipping(sections, caps, &[])
+}
+
+fn loft_skipping(sections: &[Vec<Ring3>], caps: bool, skip: &[Vec<Vec<bool>>]) -> Mesh {
     let mut m = Mesh::default();
     let quad = |m: &mut Mesh, a: Vec3, b: Vec3, c: Vec3, d: Vec3| {
         let (ia, ib, ic, id) = (m.push(a), m.push(b), m.push(c), m.push(d));
@@ -58,12 +196,16 @@ pub(crate) fn loft(sections: &[Vec<Ring3>], caps: bool) -> Mesh {
         }
     };
     for w in sections.windows(2) {
-        for (r0, r1) in w[0].iter().zip(&w[1]) {
+        for (ri, (r0, r1)) in w[0].iter().zip(&w[1]).enumerate() {
             let loops0 = std::iter::once(&r0.outer).chain(&r0.holes);
             let loops1 = std::iter::once(&r1.outer).chain(&r1.holes);
-            for (l0, l1) in loops0.zip(loops1) {
+            for (li, (l0, l1)) in loops0.zip(loops1).enumerate() {
                 let n = l0.len().min(l1.len());
+                let marks = skip.get(ri).and_then(|r| r.get(li));
                 for j in 0..n {
+                    if marks.and_then(|m| m.get(j)).copied().unwrap_or(false) {
+                        continue;
+                    }
                     let k = (j + 1) % n;
                     quad(&mut m, l0[j], l0[k], l1[k], l1[j]);
                 }
@@ -1567,6 +1709,45 @@ mod tests {
         assert_eq!(m.open_edge_count(), 0);
         assert!((m.volume() - 1.0).abs() < 1e-12);
         assert!((m.area() - 6.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_profile_running_back_over_itself_leaves_no_sheet() {
+        // A hollow box on a plate, written as one outline (D32-600-25 of
+        // 1015): the foot of the right web runs back over the plate's top
+        // edge for 5.2 mm. Swept 1 mm.
+        let pts = [
+            (-206.153846150584, 148.0),
+            (-295.0, -160.0),
+            (430.0, -160.0),
+            (430.0, -185.0),
+            (-430.0, -185.0),
+            (-430.0, -160.0),
+            (-300.203868892379, -160.0),
+            (-209.804117952663, 153.385803256511),
+            (-205.0, 160.0),
+            (205.0, 160.0),
+            (209.804117952663, 153.385803256511),
+            (300.203868900426, -160.0),
+            (295.0, -160.0),
+            (206.153846158631, 148.0),
+        ];
+        let ring = |z: f64| Ring3 {
+            outer: pts.iter().map(|&(x, y)| v3(x, y, z) * 1e-3).collect(),
+            holes: vec![],
+        };
+        let sections = [vec![ring(0.0)], vec![ring(1.0)]];
+        let written = loft_as_written(&sections, true);
+        let m = loft(&sections, true);
+        assert_eq!(m.open_edge_count(), 0);
+        let seam = (300.203868900426 - 295.0) * 1e-3;
+        assert!(
+            (written.area() - m.area() - 2.0 * seam * 1e-3).abs() < 1e-12,
+            "{} {}",
+            written.area(),
+            m.area()
+        );
+        assert!((written.volume().abs() - m.volume().abs()).abs() < 1e-12);
     }
 
     #[test]

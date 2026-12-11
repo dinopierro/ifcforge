@@ -969,7 +969,7 @@ impl Engine<'_> {
             let ring = |z: f64| -> Vec<Vec3> {
                 region.outer.iter().map(|p| pos.point(p.to3(z))).collect()
             };
-            let mut prism = loft(
+            let mut prism = crate::solid::loft_as_written(
                 &[
                     vec![Ring3 {
                         outer: ring(zmin),

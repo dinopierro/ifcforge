@@ -18,6 +18,7 @@ ifcforge-schema.workspace = true
 ifcforge-step.workspace = true
 ifcforge-eval.workspace = true
 ifcforge-check.workspace = true
+ifcforge-crs.workspace = true
 ifcforge-model.workspace = true
 ifcforge-geometry.workspace = true
 ifcforge-rules.workspace = true

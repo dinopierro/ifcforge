@@ -5,6 +5,7 @@
 
 mod check;
 mod convert;
+mod crs;
 mod geometry;
 mod live;
 mod step;
@@ -79,10 +80,11 @@ USAGE:
 
 fn usage() -> String {
     let commands = format!(
-        "{}\n\n{}\n\n{}",
+        "{}\n\n{}\n\n{}\n\n{}",
         check::USAGE.trim_end_matches('\n'),
         convert::USAGE.trim_end_matches('\n'),
-        geometry::USAGE.trim_end_matches('\n')
+        geometry::USAGE.trim_end_matches('\n'),
+        crs::USAGE.trim_end_matches('\n')
     );
     USAGE_REST.replace("{CHECK}", &commands)
 }
@@ -138,6 +140,7 @@ fn main() -> ExitCode {
                 }
             };
         }
+        ["crs", rest @ ..] => crs::run(rest),
         ["schema", "list"] => schema_list(),
         ["schema", "resolve", name] => schema_resolve(name),
         ["schema", "compile", rest @ ..] => schema_compile(rest),

@@ -25,6 +25,10 @@ pub(crate) const ENUMS: &[(&str, &[&str])] = &[
         &["including subtypes", "excluding subtypes"],
     ),
     ("first_or_final", &["first", "final"]),
+    (
+        "geodetic_or_vertical_datum",
+        &["geodetic datum", "vertical datum"],
+    ),
     ("absence_or_presence", &["absence", "presence"]),
     (
         "equal_or_not_equal",

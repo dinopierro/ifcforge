@@ -12,6 +12,7 @@ exclude = ["gherkin/test"]
 
 [dependencies]
 ifcforge-check.workspace = true
+ifcforge-crs.workspace = true
 ifcforge-model.workspace = true
 ifcforge-schema.workspace = true
 ifcforge-step.workspace = true

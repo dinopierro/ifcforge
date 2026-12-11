@@ -8,6 +8,7 @@
 
 mod alignment;
 mod attributes;
+mod crs;
 mod entities;
 mod existence;
 mod psets;
@@ -116,6 +117,7 @@ pub(crate) fn registry() -> Vec<StepDef> {
     entities::selection(&mut d);
     psets::psets(&mut d);
     psets::representation(&mut d);
+    crs::steps(&mut d);
     d.0
 }
 

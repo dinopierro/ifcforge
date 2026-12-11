@@ -1,0 +1,15 @@
+[package]
+name = "ifcforge-crs"
+description = "Coordinate reference systems for IFC georeferencing: the EPSG Dataset, map projections and datum transformations"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+include = ["src/**", "data/**", "NOTICE.md", "Cargo.toml"]
+
+[dependencies]
+
+[lints]
+workspace = true

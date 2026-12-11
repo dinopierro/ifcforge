@@ -106,13 +106,13 @@ The normative rules of the buildingSMART Validation Service ([ifc-gherkin-rules]
 <!-- rules coverage: start -->
 | | Rules | Test files with the expected outcome |
 |---|---|---|
-| Run natively | 97 of 97 enabled rules | 707 of 753 (94%) |
-| Every test file of the rule as expected | 94 of 97 rules with test files | |
+| Run natively | 97 of 97 enabled rules | 753 of 753 (100%) |
+| Every test file of the rule as expected | 97 of 97 rules with test files | |
 
-Rules short of it: `GRF004`, `GRF005`, `GRF007`.
+Every rule gives the outcome of the validation service on every one of its test files.
 <!-- rules coverage: end -->
 
-The rules short of it need the EPSG geodetic parameter data (to compare the coordinate reference system of a file with its EPSG code), which is not embedded yet; they report that they could not be run. The other rules give the outcome of the validation service on every one of their test files.
+The rules on coordinate reference systems (`GRF004`, `GRF005`, `GRF007`) read the EPSG Geodetic Parameter Dataset built into `ifcforge-crs`, the same dataset the validation service reads through pyproj.
 
 ## From your code: C, Python, .NET, JavaScript
 

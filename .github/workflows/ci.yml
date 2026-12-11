@@ -42,7 +42,7 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release --target wasm32-unknown-unknown -p ifcforge-express -p ifcforge-schema -p ifcforge-step -p ifcforge-eval -p ifcforge-check -p ifcforge-model -p ifcforge-ffi -p ifcforge-web
+      - run: cargo build --release --target wasm32-unknown-unknown -p ifcforge-express -p ifcforge-schema -p ifcforge-step -p ifcforge-eval -p ifcforge-check -p ifcforge-model -p ifcforge-crs -p ifcforge-ffi -p ifcforge-web
 
   console:
     name: console on ${{ matrix.os }}

@@ -216,6 +216,18 @@ rotation  60.000000000° anticlockwise from grid east, scale 0.001
 
 `--tolerance` is the largest distance between a curve and its chords, in millimetres (default 1). `--memory`, `--schemas` and `--offline` work as for `check`. The output is written to `<output>.part` and renamed when complete, so an interrupted run never leaves a truncated file. The exit status is 0 when written, 1 when written but some items could not be meshed (listed), 2 when nothing was written and 3 for a usage error. What is read and how coordinates are computed is in [geometry](geometry.md).
 
+## Coordinate reference systems
+
+```bash
+ifcforge crs info EPSG:25832
+ifcforge crs find 45.0703 7.6869
+ifcforge crs to-latlon EPSG:3003 1396659.856 4991618.230
+ifcforge crs to-map EPSG:25832 45.0703 7.6869
+ifcforge crs map-conversion EPSG:7415 52.3731 4.8922 --height 2.5 --true-north 12 --unit mm
+```
+
+`crs` works with the coordinate reference systems of the EPSG Dataset built into ifcforge: `info` describes a CRS, `find` lists the projected CRS usable at a latitude and longitude (WGS 84), `to-latlon` and `to-map` convert between map coordinates and WGS 84, and `map-conversion` writes the `IfcProjectedCRS`, `IfcMapConversion` and `IfcSite` attributes that place a project's origin at a site. Everything is in [coordinate reference systems](crs.md).
+
 ## Other commands
 
 The program also exposes lower-level tools: `ifcforge step info` (header, sections, statistics and speed of a Part 21 file), `ifcforge step check`, `ifcforge step get <file> #<id>` (decode one instance), and the `ifcforge schema` commands. `ifcforge --help` lists them all.

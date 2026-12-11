@@ -1,0 +1,958 @@
+# EPSG Dataset v12.029 (2025-10-02), from PROJ 9.8.1 (pyproj 3.8.0).
+# The EPSG Dataset is owned by IOGP (International Association of Oil & Gas Producers)
+# and used under its terms of use: https://epsg.org/terms-of-use.html
+# Written by scripts/build-epsg.py; do not edit.
+# code	kind	deprecated	name	semi-major axis (m)	inverse flattening	prime meridian (degrees)
+# kind: G geodetic frame, D dynamic geodetic frame, N geodetic ensemble, V vertical frame,
+# W vertical ensemble, E engineering.
+1024	G	0	Hungarian Datum 1909	6377397.155	299.1528128	0
+1025	G	0	Taiwan Datum 1967	6378160	298.25	0
+1026	G	0	Taiwan Datum 1997	6378137	298.257222101	0
+1027	V	0	EGM2008 geoid			
+1028	V	0	Fao 1979			
+1029	G	0	Iraqi Geospatial Reference System	6378137	298.257222101	0
+1030	V	0	N2000			
+1031	G	0	MGI 1901	6377397.155	299.1528128	0
+1032	G	0	MOLDREF99	6378137	298.257222101	0
+1033	G	0	Reseau Geodesique de la RDC 2005	6378137	298.257222101	0
+1034	G	0	Serbian Reference Network 1998	6378137	298.257222101	0
+1035	G	0	Red Geodesica de Canarias 1995	6378137	298.257222101	0
+1036	G	0	Reseau Geodesique de Mayotte 2004	6378137	298.257222101	0
+1037	G	0	Cadastre 1997	6378388	297	0
+1038	G	0	Reseau Geodesique de Saint Pierre et Miquelon 2006	6378137	298.257222101	0
+1039	V	0	New Zealand Vertical Datum 2009			
+1040	V	0	Dunedin-Bluff 1960			
+1041	G	0	Autonomous Regions of Portugal 2008	6378137	298.257222101	0
+1042	G	0	Mexico ITRF92	6378137	298.257222101	0
+1043	G	0	China 2000	6378137	298.257222101	0
+1044	G	0	Sao Tome	6378388	297	0
+1045	G	0	New Beijing	6378245	298.3	0
+1046	G	0	Principe	6378388	297	0
+1047	G	0	Reseau de Reference des Antilles Francaises 1991	6378137	298.257222101	0
+1048	G	0	Tokyo 1892	6377397.155	299.1528128	0
+1049	V	0	Korean Vertical Datum 1964			
+1050	V	0	Trieste			
+1051	V	0	Genoa 1942			
+1052	G	0	System of the Unified Trigonometrical Cadastral Network/05	6377397.155	299.1528128	0
+1053	G	0	Sri Lanka Datum 1999	6377276.345	300.8017	0
+1054	V	0	Sri Lanka Vertical Datum			
+1055	G	0	System of the Unified Trigonometrical Cadastral Network/05 (Ferro)	6377397.155	299.1528128	-17.6666666666667
+1056	G	0	Geocentric Datum Brunei Darussalam 2009	6378137	298.257222101	0
+1057	G	0	Turkish National Reference Frame	6378137	298.257222101	0
+1058	G	0	Bhutan National Geodetic Datum	6378137	298.257222101	0
+1059	V	0	Faroe Islands Vertical Reference 2009			
+1060	G	0	Islands Net 2004	6378137	298.257222101	0
+1061	D	0	International Terrestrial Reference Frame 2008	6378137	298.257222101	0
+1062	G	0	Posiciones Geodesicas Argentinas 2007	6378137	298.257223563	0
+1063	G	0	Marco Geodesico Nacional de Bolivia	6378137	298.257222101	0
+1064	G	0	SIRGAS-Chile realization 1 epoch 2002	6378137	298.257222101	0
+1065	G	0	Costa Rica 2005	6378137	298.257223563	0
+1066	G	0	Sistema Geodesico Nacional de Panama MACARIO SOLIS	6378137	298.257222101	0
+1067	G	0	Peru96	6378137	298.257222101	0
+1068	G	0	SIRGAS-ROU98	6378137	298.257223563	0
+1069	G	0	SIRGAS_ES2007.8	6378137	298.257222101	0
+1070	G	0	Ocotepeque 1935	6378206.4	294.978698213898	0
+1071	G	0	Sibun Gorge 1922	6378293.64520876	294.260676369261	0
+1072	G	0	Panama-Colon 1911	6378206.4	294.978698213898	0
+1073	G	0	Reseau Geodesique des Antilles Francaises 2009	6378137	298.257222101	0
+1074	G	0	Corrego Alegre 1961	6378388	297	0
+1075	G	0	South American Datum 1969(96)	6378160	298.25	0
+1076	G	0	Papua New Guinea Geodetic Datum 1994	6378137	298.257222101	0
+1077	G	0	Ukraine 2000	6378245	298.3	0
+1078	G	0	Fehmarnbelt Datum 2010	6378137	298.257222101	0
+1079	V	0	Fehmarnbelt Vertical Reference 2010			
+1080	V	0	Lowest Astronomical Tide			
+1081	G	0	Deutsche Bahn Reference System	6377397.155	299.1528128	0
+1082	V	0	Highest Astronomical Tide			
+1083	V	0	Lower Low Water Large Tide			
+1084	V	0	Higher High Water Large Tide			
+1085	V	0	Indian Spring Low Water			
+1086	V	0	Mean Lower Low Water Spring Tides			
+1087	V	0	Mean Low Water Spring Tides			
+1088	V	0	Mean High Water Spring Tides			
+1089	V	0	Mean Lower Low Water			
+1090	V	0	Mean Higher High Water			
+1091	V	0	Mean Low Water			
+1092	V	0	Mean High Water			
+1093	V	0	Low Water			
+1094	V	0	High Water			
+1095	G	0	Tonga Geodetic Datum 2005	6378137	298.257222101	0
+1096	V	0	Norway Normal Null 2000			
+1097	V	0	Grand Cayman Vertical Datum 1954			
+1098	V	0	Little Cayman Vertical Datum 1961			
+1099	V	0	Cayman Brac Vertical Datum 1961			
+1100	G	0	Cayman Islands Geodetic Datum 2011	6378137	298.257222101	0
+1101	V	0	Cais da Pontinha			
+1102	V	0	Cais da Vila			
+1103	V	0	Cais das Velas			
+1104	V	0	Horta			
+1105	V	0	Cais da Madalena			
+1106	V	0	Santa Cruz da Graciosa			
+1107	V	0	Cais da Figueirinha			
+1108	V	0	Santa Cruz das Flores			
+1109	V	0	Cais da Vila do Porto			
+1110	V	0	Ponta Delgada			
+1111	G	0	Nepal 1981	6377276.345	300.8017	0
+1112	G	0	Cyprus Geodetic Reference System 1993	6378137	298.257223563	0
+1113	G	0	Reseau Geodesique des Terres Australes et Antarctiques Francaises 2007	6378137	298.257222101	0
+1114	G	0	Israeli Geodetic Datum 2005	6378137	298.257223563	0
+1115	G	0	Israeli Geodetic Datum 2005(2012)	6378137	298.257223563	0
+1116	G	0	NAD83 (National Spatial Reference System 2011)	6378137	298.257222101	0
+1117	G	0	NAD83 (National Spatial Reference System PA11)	6378137	298.257222101	0
+1118	G	0	NAD83 (National Spatial Reference System MA11)	6378137	298.257222101	0
+1119	V	0	Northern Marianas Vertical Datum of 2003			
+1120	G	0	Mexico ITRF2008	6378137	298.257222101	0
+1121	V	0	Tutuila Vertical Datum of 1962			
+1122	V	0	Guam Vertical Datum of 1963			
+1123	V	0	Puerto Rico Vertical Datum of 2002			
+1124	V	0	Virgin Islands Vertical Datum of 2009			
+1125	V	0	American Samoa Vertical Datum of 2002			
+1126	V	0	Guam Vertical Datum of 2004			
+1127	V	0	Canadian Geodetic Vertical Datum of 2013 (CGG2013)			
+1128	G	0	Japanese Geodetic Datum 2011	6378137	298.257222101	0
+1129	V	0	Japanese Standard Levelling Datum 1972			
+1130	V	0	Japanese Geodetic Datum 2000 (vertical)			
+1131	V	0	Japanese Geodetic Datum 2011 (vertical)			
+1132	G	0	Rete Dinamica Nazionale 2008	6378137	298.257222101	0
+1133	G	0	NAD83 (Continuously Operating Reference Station 1996)	6378137	298.257222101	0
+1134	E	0	Christmas Island Datum 1985			
+1135	G	0	Aden 1925	6378249.145	293.465	0
+1136	G	0	Bioko	6378388	297	0
+1137	G	0	Bekaa Valley 1920	6378249.145	293.465	0
+1138	G	0	South East Island 1943	6378249.145	293.465	0
+1139	G	0	Gambia	6378249.145	293.465	0
+1140	V	0	Singapore Height Datum			
+1141	D	0	IGS08	6378137	298.257222101	0
+1142	G	0	IG05 Intermediate Datum	6378137	298.257222101	0
+1143	G	1	Israeli Geodetic Datum 2005	6378137	298.257222101	0
+1144	G	0	IG05/12 Intermediate Datum	6378137	298.257222101	0
+1145	G	1	Israeli Geodetic Datum 2005(2012)	6378137	298.257222101	0
+1146	V	0	Ras Ghumays			
+1147	G	0	Oman National Geodetic Datum 2014	6378137	298.257222101	0
+1148	V	0	Famagusta 1960			
+1149	V	0	PNG08			
+1150	V	0	Kumul 34			
+1151	V	0	Kiunga			
+1152	D	0	World Geodetic System 1984 (G730)	6378137	298.257223563	0
+1153	D	0	World Geodetic System 1984 (G873)	6378137	298.257223563	0
+1154	D	0	World Geodetic System 1984 (G1150)	6378137	298.257223563	0
+1155	D	0	World Geodetic System 1984 (G1674)	6378137	298.257223563	0
+1156	D	0	World Geodetic System 1984 (G1762)	6378137	298.257223563	0
+1157	D	0	Parametry Zemli 1990.02	6378136	298.257839303	0
+1158	D	0	Parametry Zemli 1990.11	6378136	298.257839303	0
+1159	G	0	Geodezicheskaya Sistema Koordinat 2011	6378136.5	298.2564151	0
+1160	G	0	Kyrgyzstan Geodetic Datum 2006	6378137	298.257222101	0
+1161	V	0	Deutsches Haupthoehennetz 1912			
+1162	V	0	Latvian Height System 2000			
+1164	V	0	Ordnance Datum Newlyn (Offshore)			
+1165	D	0	International Terrestrial Reference Frame 2014	6378137	298.257222101	0
+1166	D	0	World Geodetic System 1984 (Transit)	6378137	298.257223563	0
+1167	G	0	Bulgaria Geodetic System 2005	6378137	298.257222101	0
+1168	G	0	Geocentric Datum of Australia 2020	6378137	298.257222101	0
+1169	V	0	New Zealand Vertical Datum 2016			
+1170	V	0	Deutsches Haupthoehennetz 2016			
+1171	V	0	Port Moresby 1996			
+1172	V	0	Port Moresby 2008			
+1173	G	0	St. Helena Tritan	6378137	298.257223563	0
+1174	G	0	St. Helena Geodetic Datum 2015	6378137	298.257222101	0
+1175	V	0	Jamestown 1971			
+1176	V	0	St. Helena Tritan Vertical Datum 2011			
+1177	V	0	St. Helena Vertical Datum 2015			
+1178	D	0	European Terrestrial Reference Frame 1989	6378137	298.257222101	0
+1179	D	0	European Terrestrial Reference Frame 1990	6378137	298.257222101	0
+1180	D	0	European Terrestrial Reference Frame 1991	6378137	298.257222101	0
+1181	D	0	European Terrestrial Reference Frame 1992	6378137	298.257222101	0
+1182	D	0	European Terrestrial Reference Frame 1993	6378137	298.257222101	0
+1183	D	0	European Terrestrial Reference Frame 1994	6378137	298.257222101	0
+1184	D	0	European Terrestrial Reference Frame 1996	6378137	298.257222101	0
+1185	D	0	European Terrestrial Reference Frame 1997	6378137	298.257222101	0
+1186	D	0	European Terrestrial Reference Frame 2000	6378137	298.257222101	0
+1187	G	0	Islands Net 2016	6378137	298.257222101	0
+1188	G	0	Gusterberg (Ferro)	6376045	310	-17.6666666666667
+1189	G	0	St. Stephen (Ferro)	6376045	310	-17.6666666666667
+1190	V	0	Landshaedarkerfi Islands 2004			
+1191	D	0	IGS14	6378137	298.257222101	0
+1192	G	0	North American Datum of 1983 (CSRS96)	6378137	298.257222101	0
+1193	G	0	North American Datum of 1983 (CSRS) version 2	6378137	298.257222101	0
+1194	G	0	North American Datum of 1983 (CSRS) version 3	6378137	298.257222101	0
+1195	G	0	North American Datum of 1983 (CSRS) version 4	6378137	298.257222101	0
+1196	G	0	North American Datum of 1983 (CSRS) version 5	6378137	298.257222101	0
+1197	G	0	North American Datum of 1983 (CSRS) version 6	6378137	298.257222101	0
+1198	G	0	North American Datum of 1983 (CSRS) version 7	6378137	298.257222101	0
+1199	V	0	Greenland Vertical Reference 2000			
+1200	V	0	Greenland Vertical Reference 2016			
+1201	G	0	System of the Unified Trigonometrical Cadastral Network [JTSK03]	6377397.155	299.1528128	0
+1202	V	0	Baltic 1957			
+1204	D	0	European Terrestrial Reference Frame 2005	6378137	298.257222101	0
+1205	V	0	EPSG example wellbore vertical datum			
+1206	D	0	European Terrestrial Reference Frame 2014	6378137	298.257222101	0
+1207	G	0	Macao 1920	6378388	297	0
+1208	G	0	Macao Geodetic Datum 2008	6378137	298.257222101	0
+1209	G	0	Hong Kong Geodetic	6378137	298.257222101	0
+1210	V	0	Macao Height Datum			
+1211	G	0	NAD83 (Federal Base Network)	6378137	298.257222101	0
+1212	G	0	NAD83 (High Accuracy Reference Network - Corrected)	6378137	298.257222101	0
+1213	V	0	Helsinki 1943			
+1214	G	0	Serbian Spatial Reference System 2000	6378137	298.257222101	0
+1215	V	0	Slovenian Vertical System 2010			
+1216	V	0	Serbian Vertical Reference System 2012			
+1217	G	0	Camacupa 2015	6378249.145	293.465	0
+1218	G	0	MOMRA Terrestrial Reference Frame 2000	6378137	298.257222101	0
+1219	V	0	MOMRA Vertical Geodetic Control			
+1220	G	0	Reference System de Angola 2013	6378137	298.257222101	0
+1221	G	0	North American Datum of 1983 (MARP00)	6378137	298.257222101	0
+1223	G	0	Reseau Geodesique de Wallis et Futuna 1996	6378137	298.257222101	0
+1224	V	0	Taiwan Vertical Datum 2001			
+1225	G	0	CR-SIRGAS epoch 2014.59	6378137	298.257222101	0
+1226	V	0	Datum Altimetrico de Costa Rica 1952			
+1227	D	0	SIRGAS Continuously Operating Network DGF00P01	6378137	298.257222101	0
+1228	D	0	SIRGAS Continuously Operating Network DGF01P01	6378137	298.257222101	0
+1229	D	0	SIRGAS Continuously Operating Network DGF01P02	6378137	298.257222101	0
+1230	D	0	SIRGAS Continuously Operating Network DGF02P01	6378137	298.257222101	0
+1231	D	0	SIRGAS Continuously Operating Network DGF04P01	6378137	298.257222101	0
+1232	D	0	SIRGAS Continuously Operating Network DGF05P01	6378137	298.257222101	0
+1233	D	0	SIRGAS Continuously Operating Network DGF06P01	6378137	298.257222101	0
+1234	D	0	SIRGAS Continuously Operating Network DGF07P01	6378137	298.257222101	0
+1235	D	0	SIRGAS Continuously Operating Network DGF08P01	6378137	298.257222101	0
+1236	D	0	SIRGAS Continuously Operating Network SIR09P01	6378137	298.257222101	0
+1237	D	0	SIRGAS Continuously Operating Network SIR10P01	6378137	298.257222101	0
+1238	D	0	SIRGAS Continuously Operating Network SIR11P01	6378137	298.257222101	0
+1239	D	0	SIRGAS Continuously Operating Network SIR13P01	6378137	298.257222101	0
+1240	D	0	SIRGAS Continuously Operating Network SIR14P01	6378137	298.257222101	0
+1241	D	0	SIRGAS Continuously Operating Network SIR15P01	6378137	298.257222101	0
+1242	D	0	SIRGAS Continuously Operating Network SIR17P01	6378137	298.257222101	0
+1243	G	0	SIRGAS-Chile realization 2 epoch 2010	6378137	298.257222101	0
+1244	D	0	IGS97	6378137	298.257222101	0
+1245	D	0	IGS00	6378137	298.257222101	0
+1246	D	0	IGb00	6378137	298.257222101	0
+1247	D	0	IGS05	6378137	298.257222101	0
+1248	D	0	IGb08	6378137	298.257222101	0
+1249	G	0	North American Datum of 1983 (PACP00)	6378137	298.257222101	0
+1250	V	0	IGN 2008 LD			
+1251	G	0	Kosovo Reference System 2001	6378137	298.257222101	0
+1252	G	0	SIRGAS-Chile realization 3 epoch 2013	6378137	298.257222101	0
+1253	G	0	SIRGAS-Chile realization 4 epoch 2016	6378137	298.257222101	0
+1254	G	1	SIRGAS-Chile	6378137	298.257222101	0
+1255	V	0	Nivellement General de Nouvelle Caledonie 2008			
+1256	V	0	Canadian Geodetic Vertical Datum of 2013 (CGG2013a) epoch 2010			
+1257	G	0	Tapi Aike	6378388	297	0
+1258	G	0	Ministerio de Marina Norte	6378388	297	0
+1259	G	0	Ministerio de Marina Sur	6378388	297	0
+1260	V	0	Sistema de Referencia Vertical Nacional 2016			
+1261	V	0	European Vertical Reference Frame 2000 Austria			
+1262	V	0	South Africa Land Levelling Datum			
+1263	G	0	Oman National Geodetic Datum 2017	6378137	298.257222101	0
+1264	G	0	HS2 Intermediate Reference Frame	6378137	298.257222101	0
+1265	V	0	HS2 Vertical Reference Frame			
+1266	G	0	TPEN11 Intermediate Reference Frame	6378137	298.257222101	0
+1267	V	0	Wiener Null			
+1268	G	0	Kingdom of Saudi Arabia Geodetic Reference Frame 2017	6378137	298.257222101	0
+1269	V	0	Kingdom of Saudi Arabia Vertical Reference Frame Jeddah 2014			
+1270	V	0	Mean Sea Level Netherlands			
+1271	G	0	MML07 Intermediate Reference Frame	6378137	298.257222101	0
+1272	D	0	IGb14	6378137	298.257222101	0
+1273	G	0	AbInvA96_2020 Intermediate Reference Frame	6378137	298.257222101	0
+1274	V	0	European Vertical Reference Frame 2019			
+1275	V	0	Mallorca			
+1276	V	0	Menorca			
+1277	V	0	Ibiza			
+1278	V	0	Lanzarote			
+1279	V	0	Fuerteventura			
+1280	V	0	Gran Canaria			
+1281	V	0	Tenerife			
+1282	V	0	La Gomera			
+1283	V	0	La Palma			
+1284	V	0	El Hierro			
+1285	V	0	Ceuta 2			
+1286	G	0	Pico de las Nieves 1968	6378388	297	0
+1287	V	0	European Vertical Reference Frame 2019 mean tide			
+1288	W	0	British Isles height ensemble			
+1289	G	0	GBK19 Intermediate Reference Frame	6378137	298.257222101	0
+1290	V	0	Lowest Astronomical Tide Netherlands			
+1291	D	0	Australian Terrestrial Reference Frame 2014	6378137	298.257222101	0
+1292	V	0	Australian Vertical Working Surface			
+1293	D	0	Sistem Referensi Geospasial Indonesia 2013	6378137	298.257223563	0
+1294	V	0	Indonesian Geoid 2020 version 1			
+1295	G	0	Lyon Turin Ferroviaire 2004	6378137	298.257222101	0
+1296	V	0	Baltic 1986			
+1297	V	0	European Vertical Reference Frame 2007 Poland			
+1298	V	0	Estonian Height System 2000			
+1299	V	0	Lithuanian Height System 2007			
+1300	V	0	Bulgarian Height System 2005			
+1301	V	0	Norwegian Chart Datum			
+1302	V	0	Local Tidal Datum at Pago Pago 2020			
+1303	V	0	National Vertical Datum 1992			
+1304	D	0	Red Geodesica Para Mineria en Chile	6378137	298.257222101	0
+1305	G	0	ETRF2000 Poland	6378137	298.257222101	0
+1306	V	0	Catania 1965			
+1307	V	0	Cagliari 1956			
+1308	G	0	EOS21 Intermediate Reference Frame	6378137	298.257222101	0
+1309	D	0	World Geodetic System 1984 (G2139)	6378137	298.257223563	0
+1310	G	0	ECML14_NB Intermediate Reference Frame	6378137	298.257222101	0
+1311	G	0	EWR2 Intermediate Reference Frame	6378137	298.257222101	0
+1312	G	0	Reseau Geodesique Francais 1993 v2	6378137	298.257222101	0
+1313	G	0	Reseau Geodesique Francais 1993 v2b	6378137	298.257222101	0
+1314	G	0	MRH21 Intermediate Reference Frame	6378137	298.257222101	0
+1315	G	0	MOLDOR11 Intermediate Reference Frame	6378137	298.257222101	0
+1316	V	0	GNTRANS			
+1317	G	0	HULLEE13 Intermediate Reference Frame	6378137	298.257222101	0
+1318	V	0	GNTRANS2016			
+1319	G	0	EBBWV14 Intermediate Reference Frame	6378137	298.257222101	0
+1320	G	0	SCM22 Intermediate Reference Frame	6378137	298.257222101	0
+1321	G	0	FNL22 Intermediate Reference Frame	6378137	298.257222101	0
+1322	D	0	International Terrestrial Reference Frame 2020	6378137	298.257222101	0
+1323	V	0	Svalbard vertical datum 2006			
+1324	G	0	MWC18 Intermediate Reference Frame	6378137	298.257222101	0
+1325	V	0	Canadian Geodetic Vertical Datum of 2013 (CGG2013a) epoch 2002			
+1326	V	0	Canadian Geodetic Vertical Datum of 2013 (CGG2013a) epoch 1997			
+1327	G	0	SIRGAS-Chile realization 5 epoch 2021	6378137	298.257222101	0
+1328	V	0	Indonesian Geoid 2020 version 2			
+1329	G	0	Marco Geocentrico Nacional de Referencia 2018	6378137	298.257222101	0
+1330	V	0	Mean Sea Level UK & Ireland VORF08			
+1331	V	0	Chart Datum UK & Ireland VORF08			
+1332	G	0	System 34 Jylland Intermediate Datum	6378388	297	0
+1333	D	0	IGS20	6378137	298.257222101	0
+1334	G	0	DoPw22 Intermediate Reference Frame	6378137	298.257222101	0
+1335	G	0	ShAb07 Intermediate Reference Frame	6378137	298.257222101	0
+1336	G	0	CNH22 Intermediate Reference Frame	6378137	298.257222101	0
+1337	G	0	System 34 Sjaelland Intermediate Datum	6378388	297	0
+1338	G	0	CWS13 Intermediate Reference Frame	6378137	298.257222101	0
+1339	G	0	DIBA15 Intermediate Reference Frame	6378137	298.257222101	0
+1340	G	0	GWPBS22 Intermediate Reference Frame	6378137	298.257222101	0
+1341	G	0	GWWAB22 Intermediate Reference Frame	6378137	298.257222101	0
+1342	G	0	GWWWA22 Intermediate Reference Frame	6378137	298.257222101	0
+1343	G	0	MALS09 Intermediate Reference Frame	6378137	298.257222101	0
+1344	G	0	OxWo08 Intermediate Reference Frame	6378137	298.257222101	0
+1345	G	0	SYC20 Intermediate Reference Frame	6378137	298.257222101	0
+1346	G	0	System 45 Bornholm Intermediate Datum	6378388	297	0
+1347	G	0	Generalstabens System Intermediate Datum	6377019.27	300	0
+1348	G	0	Generalstabens System Bornholm Intermediate Datum	6377019.27	300	0
+1349	G	0	Copenhagen Commune Intermediate Datum	6377019.27	300	0
+1350	G	0	Ostenfeld  Intermediate Datum	6377397.155	299.1528128	0
+1351	G	0	SMITB20 Intermediate Reference Frame	6378137	298.257222101	0
+1352	G	0	RBEPP12 Intermediate Reference Frame	6378137	298.257222101	0
+1353	G	0	ETRS89/DREF91 Realization 2016	6378137	298.257222101	0
+1354	V	0	Nivellement General de l'Algerie 2022			
+1355	G	0	Sonatrach Reference Frame 2020	6378137	298.257222101	0
+1356	G	0	Latvian coordinate system 2020	6378137	298.257222101	0
+1357	G	0	Reseau Geodesique de Nouvelle Caledonie 2015	6378137	298.257222101	0
+1358	G	0	BH_ETRS89	6378137	298.257222101	0
+1359	G	0	Hughes 1980	6378273	298.279411123064	0
+1360	G	0	NSIDC International 1924 Authalic Sphere	6371228	0	0
+1361	V	0	Chart Datum Portugal			
+1362	V	0	Formentera			
+1363	V	0	Alboran			
+1364	V	0	Melilla			
+1365	G	0	North American Datum of 1983 (CSRS) version 8	6378137	298.257222101	0
+1366	G	0	COV23 Intermediate Reference Frame	6378137	298.257222101	0
+1367	G	0	Brenner Base Tunnel 2000	6378137	298.257223563	0
+1368	V	0	Dansk Vertikal Reference 1990 (2002)			
+1369	V	0	Dansk Vertikal Reference 1990 (2013)			
+1370	V	0	Dansk Vertikal Reference 1990 (2023)			
+1371	W	0	Dansk Vertikal Reference 1990 ensemble			
+1372	V	0	Denmark Mean Sea Level (2022)			
+1373	V	0	Denmark Lowest Astronomical Tide (2022)			
+1374	V	0	Denmark Mean Sea Level (2023)			
+1375	V	0	Denmark Lowest Astronomic Tide (2023)			
+1376	W	0	Denmark Mean Sea Level			
+1377	W	0	Denmark Lowest Astronomical Tide			
+1378	V	0	Greenland Local Mean Sea Level (2022)			
+1379	G	0	Saba	6378388	297	0
+1380	G	0	BES2020 Saba	6378137	298.257222101	0
+1381	V	0	Saba Vertical Datum			
+1382	D	0	European Terrestrial Reference Frame 2020	6378137	298.257222101	0
+1383	D	0	World Geodetic System 1984 (G2296)	6378137	298.257223563	0
+1384	V	0	Canadian Geodetic Vertical Datum of 1928 (Height Transformation version 2.0)			
+1385	G	0	ECML14 Intermediate Reference Frame	6378137	298.257222101	0
+1386	G	0	WC05 Intermediate Reference Frame	6378137	298.257222101	0
+1387	V	0	Greenland Mean Sea Level (2023)			
+1388	V	0	Greenland Lowest Astronomic Tide (2023)			
+1389	G	0	Mayotte Geodetic Reference Frame 2023	6378137	298.257222101	0
+1390	V	0	Baltic Sea Chart Datum 2000			
+1391	G	0	EUREF-FIN	6378137	298.257222101	0
+1392	G	0	Uzbekistan Geodetic Datum 2024	6378137	298.257222101	0
+1393	G	0	Sint Eustatius	6378388	297	0
+1394	G	0	BES2020 Sint Eustatius	6378137	298.257222101	0
+1395	V	0	Sint Eustatius Vertical Datum			
+1396	G	0	Bonaire	6378388	297	0
+1397	G	0	Bonaire 2004	6378137	298.257222101	0
+1398	V	0	Bonaire Vertical Datum			
+1399	D	0	International Terrestrial Reference Frame 2020-u2023	6378137	298.257222101	0
+1400	D	0	IGb20	6378137	298.257222101	0
+1401	G	0	Uganda Geodetic Reference Frame	6378137	298.257222101	0
+1402	G	0	Liberia Reference Frame 2021	6378137	298.257222101	0
+1403	G	0	Nordic Geodetic Commission ETRF14	6378137	298.257222101	0
+1404	G	0	Georgia Geodetic Datum	6378137	298.257222101	0
+1405	G	0	EWR3 Intermediate Reference Frame	6378137	298.257222101	0
+1406	G	0	WSPG Intermediate Reference Frame	6378137	298.257222101	0
+1407	G	0	ETRS89-NOR [EUREF89]	6378137	298.257222101	0
+1412	G	0	ETRS89-DNK	6378137	298.257222101	0
+1413	G	0	Asse geodetic datum 2025	6377397.155	299.1528128	0
+1414	G	0	California Spatial Reference Network epoch 2025.0 (NAD83 2011)	6378137	298.257222101	0
+1415	V	0	Asse vertical datum 2025			
+1416	V	0	Derived California Orthometric Heights of 1988 epoch 2025			
+1417	G	0	Kazakhstan Terrestrial Reference Frame 2023	6378137	298.257222101	0
+1418	G	0	California Spatial Reference Network epoch 2025.0 (ITRF2020)	6378137	298.257222101	0
+1419	G	0	Greenland Reference 1996 (2021)	6378137	298.257222101	0
+1420	G	0	Greenland Reference 1996 (1996)	6378137	298.257222101	0
+1421	N	0	Greenland Reference 1996 ensemble	6378137	298.257222101	0
+1422	G	0	North American Terrestrial Reference Frame of 2022	6378137	298.257222101	0
+1424	V	0	Svalbard vertical datum 2024			
+1428	G	0	CR-SIRGAS epoch 2019.24	6378137	298.257222101	0
+1443	V	0	IGN 2023 Mayotte			
+5100	V	0	Mean Sea Level			
+5101	V	0	Ordnance Datum Newlyn			
+5102	V	0	National Geodetic Vertical Datum 1929			
+5103	V	0	North American Vertical Datum 1988			
+5104	V	0	Yellow Sea 1956			
+5105	V	0	Baltic 1977			
+5106	V	0	Caspian Sea			
+5107	V	1	Nivellement general de la France			
+5109	V	0	Normaal Amsterdams Peil			
+5110	V	0	Ostend			
+5111	V	0	Australian Height Datum			
+5112	V	0	Australian Height Datum (Tasmania)			
+5113	V	0	Instantaneous Water Level			
+5114	V	0	Canadian Geodetic Vertical Datum of 1928			
+5115	V	0	Piraeus Harbour 1986			
+5116	V	0	Helsinki 1960			
+5117	V	0	Rikets hojdsystem 1970			
+5118	V	0	Nivellement General de la France - Lallemand			
+5119	V	0	Nivellement General de la France - IGN69			
+5120	V	0	Nivellement General de la France - IGN78			
+5121	V	0	Maputo			
+5122	V	0	Japanese Standard Levelling Datum 1969			
+5123	V	0	PDO Height Datum 1993			
+5124	V	0	Fahud Height Datum			
+5125	V	0	Ha Tien 1960			
+5126	V	0	Hon Dau 1992			
+5127	V	0	Landesnivellement 1902			
+5128	V	0	Landeshohennetz 1995			
+5129	V	0	European Vertical Reference Frame 2000			
+5130	V	0	Malin Head			
+5131	V	0	Belfast Lough			
+5132	V	0	Dansk Normal Nul			
+5133	V	0	AIOC 1995			
+5134	V	0	Black Sea			
+5135	V	0	Hong Kong Principal Datum			
+5136	V	0	Hong Kong Chart Datum			
+5137	V	0	Yellow Sea 1985			
+5138	V	0	Ordnance Datum Newlyn (Orkney Isles)			
+5139	V	0	Fair Isle			
+5140	V	0	Lerwick			
+5141	V	0	Foula			
+5142	V	0	Sule Skerry			
+5143	V	0	North Rona			
+5144	V	0	Stornoway			
+5145	V	0	St. Kilda			
+5146	V	0	Flannan Isles			
+5147	V	0	St. Marys			
+5148	V	0	Douglas			
+5149	V	0	Fao			
+5150	V	0	Bandar Abbas			
+5151	V	0	Nivellement General de Nouvelle Caledonie			
+5152	V	0	Poolbeg			
+5153	V	0	Nivellement General Guyanais 1977			
+5154	V	0	Martinique 1987			
+5155	V	0	Guadeloupe 1988			
+5156	V	0	Reunion 1989			
+5157	V	0	Auckland 1946			
+5158	V	0	Bluff 1955			
+5159	V	0	Dunedin 1958			
+5160	V	0	Gisborne 1926			
+5161	V	0	Lyttelton 1937			
+5162	V	0	Moturiki 1953			
+5163	V	0	Napier 1962			
+5164	V	0	Nelson 1955			
+5165	V	0	One Tree Point 1964			
+5166	V	0	Tararu 1952			
+5167	V	0	Taranaki 1970			
+5168	V	0	Wellington 1953			
+5169	V	0	Waitangi (Chatham Island) 1959			
+5170	V	0	Stewart Island 1977			
+5171	V	0	EGM96 geoid			
+5172	V	0	Nivellement General du Luxembourg 1995			
+5173	V	0	Antalya			
+5174	V	0	Norway Normal Null 1954			
+5175	V	0	Durres			
+5176	V	0	Gebrauchshohen ADRIA			
+5177	V	0	Slovenian Vertical System 2000			
+5178	V	0	Cascais			
+5179	V	0	Constanta			
+5180	V	0	Alicante			
+5181	V	0	Deutsches Haupthoehennetz 1992			
+5182	V	0	Deutsches Haupthoehennetz 1985			
+5183	V	0	Staatlichen Nivellementnetzes 1976			
+5184	V	0	Baltic 1982			
+5185	V	0	Baltic 1980			
+5186	V	0	Kuwait PWD			
+5187	V	0	KOC Well Datum			
+5188	V	0	KOC Construction Datum			
+5189	V	0	Nivellement General de la Corse 1948			
+5190	V	0	Danger 1950			
+5191	V	0	Mayotte 1950			
+5192	V	0	Martinique 1955			
+5193	V	0	Guadeloupe 1951			
+5194	V	0	Lagos 1955			
+5195	V	0	Nivellement General de Polynesie Francaise			
+5196	V	0	IGN 1966			
+5197	V	0	Moorea SAU 1981			
+5198	V	0	Raiatea SAU 2001			
+5199	V	0	Maupiti SAU 2001			
+5200	V	0	Huahine SAU 2001			
+5201	V	0	Tahaa SAU 2001			
+5202	V	0	Bora Bora SAU 2001			
+5203	V	0	EGM84 geoid			
+5204	V	0	International Great Lakes Datum 1955			
+5205	V	0	International Great Lakes Datum 1985			
+5206	V	0	Dansk Vertikal Reference 1990 (2000)			
+5207	V	0	Croatian Vertical Reference Datum 1971			
+5208	V	0	Rikets hojdsystem 2000			
+5209	V	0	Rikets hojdsystem 1900			
+5210	V	0	IGN 1988 LS			
+5211	V	0	IGN 1988 MG			
+5212	V	0	IGN 1992 LD			
+5213	V	0	IGN 1988 SB			
+5214	V	0	IGN 1988 SM			
+5215	V	0	European Vertical Reference Frame 2007			
+6001	G	1	Not specified (based on Airy 1830 ellipsoid)	6377563.396	299.3249646	0
+6002	G	1	Not specified (based on Airy Modified 1849 ellipsoid)	6377340.189	299.3249646	0
+6003	G	1	Not specified (based on Australian National Spheroid)	6378160	298.25	0
+6004	G	1	Not specified (based on Bessel 1841 ellipsoid)	6377397.155	299.1528128	0
+6005	G	1	Not specified (based on Bessel Modified ellipsoid)	6377492.018	299.1528128	0
+6006	G	1	Not specified (based on Bessel Namibia ellipsoid)	6377483.86528042	299.1528128	0
+6007	G	1	Not specified (based on Clarke 1858 ellipsoid)	6378293.64520876	294.260676369261	0
+6008	G	1	Not specified (based on Clarke 1866 ellipsoid)	6378206.4	294.978698213898	0
+6009	G	1	Not specified (based on Clarke 1866 Michigan ellipsoid)	6378450.0475489	294.978697164677	0
+6010	G	1	Not specified (based on Clarke 1880 (Benoit) ellipsoid)	6378300.789	293.466315538981	0
+6011	G	1	Not specified (based on Clarke 1880 (IGN) ellipsoid)	6378249.2	293.466021293627	0
+6012	G	1	Not specified (based on Clarke 1880 (RGS) ellipsoid)	6378249.145	293.465	0
+6013	G	1	Not specified (based on Clarke 1880 (Arc) ellipsoid)	6378249.145	293.4663077	0
+6014	G	1	Not specified (based on Clarke 1880 (SGA 1922) ellipsoid)	6378249.2	293.46598	0
+6015	G	1	Not specified (based on Everest 1830 (1937 Adjustment) ellipsoid)	6377276.345	300.8017	0
+6016	G	1	Not specified (based on Everest 1830 (1967 Definition) ellipsoid)	6377298.556	300.8017	0
+6018	G	1	Not specified (based on Everest 1830 Modified ellipsoid)	6377304.063	300.8017	0
+6019	G	1	Not specified (based on GRS 1980 ellipsoid)	6378137	298.257222101	0
+6020	G	1	Not specified (based on Helmert 1906 ellipsoid)	6378200	298.3	0
+6021	G	1	Not specified (based on Indonesian National Spheroid)	6378160	298.247	0
+6022	G	1	Not specified (based on International 1924 ellipsoid)	6378388	297	0
+6024	G	1	Not specified (based on Krassowsky 1940 ellipsoid)	6378245	298.3	0
+6025	G	1	Not specified (based on NWL 9D ellipsoid)	6378145	298.25	0
+6027	G	1	Not specified (based on Plessis 1817 ellipsoid)	6376523	308.64	0
+6028	G	1	Not specified (based on Struve 1860 ellipsoid)	6378298.3	294.73	0
+6029	G	1	Not specified (based on War Office ellipsoid)	6378300	296	0
+6030	G	1	Not specified (based on WGS 84 ellipsoid)	6378137	298.257223563	0
+6031	G	1	Not specified (based on GEM 10C ellipsoid)	6378137	298.257223563	0
+6032	G	1	Not specified (based on OSU86F ellipsoid)	6378136.2	298.257223563	0
+6033	G	1	Not specified (based on OSU91A ellipsoid)	6378136.3	298.257223563	0
+6034	G	1	Not specified (based on Clarke 1880 ellipsoid)	6378249.14480801	293.466307655636	0
+6035	G	1	Not specified (based on Authalic Sphere)	6371000	0	0
+6036	G	1	Not specified (based on GRS 1967 ellipsoid)	6378160	298.247167427	0
+6041	G	1	Not specified (based on Average Terrestrial System 1977 ellipsoid)	6378135	298.257	0
+6042	G	1	Not specified (based on Everest (1830 Definition) ellipsoid)	6377299.36559538	300.801725543355	0
+6043	G	1	Not specified (based on WGS 72 ellipsoid)	6378135	298.26	0
+6044	G	1	Not specified (based on Everest 1830 (1962 Definition) ellipsoid)	6377301.243	300.8017255	0
+6045	G	1	Not specified (based on Everest 1830 (1975 Definition) ellipsoid)	6377299.151	300.8017255	0
+6047	G	1	Not specified (based on GRS 1980 Authalic Sphere)	6371007	0	0
+6052	G	1	Not specified (based on Clarke 1866 Authalic Sphere)	6370997	0	0
+6053	G	1	Not specified (based on International 1924 Authalic Sphere)	6371228	0	0
+6054	G	1	Not specified (based on Hughes 1980 ellipsoid)	6378273	298.279411123064	0
+6055	G	1	Popular Visualisation Datum	6378137	0	0
+6120	G	0	Greek	6377397.155	299.1528128	0
+6121	G	0	Greek Geodetic Reference System 1987	6378137	298.257222101	0
+6122	G	0	Average Terrestrial System 1977	6378135	298.257	0
+6123	G	0	Kartastokoordinaattijarjestelma (1966)	6378388	297	0
+6124	G	0	Rikets koordinatsystem 1990	6377397.155	299.1528128	0
+6125	G	1	Samboja	6377397.155	299.1528128	0
+6126	G	0	Lithuania 1994 (ETRS89)	6378137	298.257222101	0
+6127	G	0	Tete	6378206.4	294.978698213898	0
+6128	G	0	Madzansua	6378206.4	294.978698213898	0
+6129	G	0	Observatario	6378206.4	294.978698213898	0
+6130	G	0	Moznet (ITRF94)	6378137	298.257223563	0
+6131	G	0	Indian 1960	6377276.345	300.8017	0
+6132	G	0	Final Datum 1958	6378249.145	293.465	0
+6133	G	0	Estonia 1992	6378137	298.257222101	0
+6134	G	0	PDO Survey Datum 1993	6378249.145	293.465	0
+6135	G	0	Old Hawaiian	6378206.4	294.978698213898	0
+6136	G	0	St. Lawrence Island	6378206.4	294.978698213898	0
+6137	G	0	St. Paul Island	6378206.4	294.978698213898	0
+6138	G	0	St. George Island	6378206.4	294.978698213898	0
+6139	G	0	Puerto Rico	6378206.4	294.978698213898	0
+6140	G	0	NAD83 Canadian Spatial Reference System	6378137	298.257222101	0
+6141	G	0	Israel 1993	6378137	298.257222101	0
+6142	G	0	Locodjo 1965	6378249.145	293.465	0
+6143	G	0	Abidjan 1987	6378249.145	293.465	0
+6144	G	0	Kalianpur 1937	6377276.345	300.8017	0
+6145	G	0	Kalianpur 1962	6377301.243	300.8017255	0
+6146	G	0	Kalianpur 1975	6377299.151	300.8017255	0
+6147	G	0	Hanoi 1972	6378245	298.3	0
+6148	G	0	Hartebeesthoek94	6378137	298.257223563	0
+6149	G	0	CH1903	6377397.155	299.1528128	0
+6150	G	0	CH1903+	6377397.155	299.1528128	0
+6151	G	0	Swiss Terrestrial Reference System 1995	6378137	298.257222101	0
+6152	G	0	NAD83 (High Accuracy Reference Network)	6378137	298.257222101	0
+6153	G	0	Rassadiran	6378388	297	0
+6154	G	0	European Datum 1950(1977)	6378388	297	0
+6155	G	0	Dabola 1981	6378249.2	293.466021293627	0
+6156	G	0	System of the Unified Trigonometrical Cadastral Network	6377397.155	299.1528128	0
+6157	G	0	Mount Dillon	6378293.64520876	294.260676369261	0
+6158	G	0	Naparima 1955	6378388	297	0
+6159	G	0	European Libyan Datum 1979	6378388	297	0
+6160	G	0	Chos Malal 1914	6378388	297	0
+6161	G	0	Pampa del Castillo	6378388	297	0
+6162	G	0	Korean Datum 1985	6377397.155	299.1528128	0
+6163	G	0	Yemen National Geodetic Network 1996	6378137	298.257223563	0
+6164	G	0	South Yemen	6378245	298.3	0
+6165	G	0	Bissau	6378388	297	0
+6166	G	0	Korean Datum 1995	6378137	298.257223563	0
+6167	G	0	New Zealand Geodetic Datum 2000	6378137	298.257222101	0
+6168	G	0	Accra	6378300	296	0
+6169	G	0	American Samoa 1962	6378206.4	294.978698213898	0
+6170	G	0	Sistema de Referencia Geocentrico para America del Sur 1995	6378137	298.257222101	0
+6171	G	0	Reseau Geodesique Francais 1993 v1	6378137	298.257222101	0
+6172	G	1	Posiciones Geodesicas Argentinas	6378137	298.257222101	0
+6173	G	0	IRENET95	6378137	298.257222101	0
+6174	G	0	Sierra Leone Colony 1924	6378300	296	0
+6175	G	0	Sierra Leone 1968	6378249.145	293.465	0
+6176	G	0	Australian Antarctic Datum 1998	6378137	298.257222101	0
+6178	G	0	Pulkovo 1942(83)	6378245	298.3	0
+6179	G	0	Pulkovo 1942(58)	6378245	298.3	0
+6180	G	0	Estonia 1997	6378137	298.257222101	0
+6181	G	0	Luxembourg Reference Frame	6378388	297	0
+6182	G	0	Azores Occidental Islands 1939	6378388	297	0
+6183	G	0	Azores Central Islands 1948	6378388	297	0
+6184	G	0	Azores Oriental Islands 1940	6378388	297	0
+6185	G	1	Madeira 1936	6378388	297	0
+6188	G	0	OSNI 1952	6377563.396	299.3249646	0
+6189	G	0	Red Geodesica Venezolana	6378137	298.257222101	0
+6190	G	0	Posiciones Geodesicas Argentinas 1998	6378137	298.257222101	0
+6191	G	0	Albanian 1987	6378245	298.3	0
+6192	G	0	Douala 1948	6378388	297	0
+6193	G	0	Manoca 1962	6378249.2	293.466021293627	0
+6194	G	0	Qoornoq 1927	6378388	297	0
+6195	G	0	Scoresbysund 1952	6378388	297	0
+6196	G	0	Ammassalik 1958	6378388	297	0
+6197	G	0	Garoua	6378249.145	293.465	0
+6198	G	0	Kousseri	6378249.145	293.465	0
+6199	G	0	Egypt 1930	6378388	297	0
+6200	G	0	Pulkovo 1995	6378245	298.3	0
+6201	G	0	Adindan	6378249.145	293.465	0
+6202	G	0	Australian Geodetic Datum 1966	6378160	298.25	0
+6203	G	0	Australian Geodetic Datum 1984	6378160	298.25	0
+6204	G	0	Ain el Abd 1970	6378388	297	0
+6205	G	0	Afgooye	6378245	298.3	0
+6206	G	0	Agadez	6378249.2	293.466021293627	0
+6207	G	0	Lisbon 1937	6378388	297	0
+6208	G	0	Aratu	6378388	297	0
+6209	G	0	Arc 1950	6378249.145	293.4663077	0
+6210	G	0	Arc 1960	6378249.145	293.465	0
+6211	G	0	Batavia	6377397.155	299.1528128	0
+6212	G	0	Barbados 1938	6378249.145	293.465	0
+6213	G	0	Beduaram	6378249.2	293.466021293627	0
+6214	G	0	Beijing 1954	6378245	298.3	0
+6215	G	0	Reseau National Belge 1950	6378388	297	0
+6216	G	0	Bermuda 1957	6378206.4	294.978698213898	0
+6218	G	0	Bogota 1975	6378388	297	0
+6219	G	0	Bukit Rimpah	6377397.155	299.1528128	0
+6220	G	0	Camacupa 1948	6378249.145	293.465	0
+6221	G	0	Campo Inchauspe	6378388	297	0
+6222	G	0	Cape	6378249.145	293.4663077	0
+6223	G	0	Carthage	6378249.2	293.466021293627	0
+6224	G	0	Chua	6378388	297	0
+6225	G	0	Corrego Alegre 1970-72	6378388	297	0
+6226	G	1	Cote d'Ivoire	6378249.2	293.466021293627	0
+6227	G	0	Deir ez Zor	6378249.2	293.466021293627	0
+6228	G	1	Douala	6378249.2	293.466021293627	0
+6229	G	0	Egypt 1907	6378200	298.3	0
+6230	G	0	European Datum 1950	6378388	297	0
+6231	G	0	European Datum 1987	6378388	297	0
+6232	G	0	Fahud	6378249.145	293.465	0
+6233	G	1	Gandajika 1970	6378388	297	0
+6234	G	1	Garoua	6378249.2	293.466021293627	0
+6235	G	1	Guyane Francaise	6378388	297	0
+6236	G	0	Hu Tzu Shan 1950	6378388	297	0
+6237	G	0	Hungarian Datum 1972	6378160	298.247167427	0
+6238	G	0	Indonesian Datum 1974	6378160	298.247	0
+6239	G	0	Indian 1954	6377276.345	300.8017	0
+6240	G	0	Indian 1975	6377276.345	300.8017	0
+6241	G	0	Jamaica 1875	6378249.14480801	293.466307655636	0
+6242	G	0	Jamaica 1969	6378206.4	294.978698213898	0
+6243	G	0	Kalianpur 1880	6377299.36559538	300.801725543355	0
+6244	G	0	Kandawala	6377276.345	300.8017	0
+6245	G	0	Kertau 1968	6377304.063	300.8017	0
+6246	G	0	Kuwait Oil Company	6378249.145	293.465	0
+6247	G	0	La Canoa	6378388	297	0
+6248	G	0	Provisional South American Datum 1956	6378388	297	0
+6249	G	0	Lake	6378388	297	0
+6250	G	0	Leigon	6378249.145	293.465	0
+6251	G	0	Liberia 1964	6378249.145	293.465	0
+6252	G	0	Lome	6378249.2	293.466021293627	0
+6253	G	0	Luzon 1911	6378206.4	294.978698213898	0
+6254	G	0	Hito XVIII 1963	6378388	297	0
+6255	G	0	Herat North	6378388	297	0
+6256	G	0	Mahe 1971	6378249.145	293.465	0
+6257	G	0	Makassar	6377397.155	299.1528128	0
+6258	N	0	European Terrestrial Reference System 1989 ensemble	6378137	298.257222101	0
+6259	G	0	Malongo 1987	6378388	297	0
+6260	G	1	Manoca	6378249.145	293.465	0
+6261	G	0	Merchich	6378249.2	293.466021293627	0
+6262	G	0	Massawa	6377397.155	299.1528128	0
+6263	G	0	Minna	6378249.145	293.465	0
+6264	G	1	Mhast	6378388	297	0
+6265	G	0	Monte Mario	6378388	297	0
+6266	G	0	M'poraloko	6378249.2	293.466021293627	0
+6267	G	0	North American Datum 1927	6378206.4	294.978698213898	0
+6268	G	1	NAD27 Michigan	6378450.0475489	294.978697164677	0
+6269	G	0	North American Datum 1983	6378137	298.257222101	0
+6270	G	0	Nahrwan 1967	6378249.145	293.465	0
+6271	G	0	Naparima 1972	6378388	297	0
+6272	G	0	New Zealand Geodetic Datum 1949	6378388	297	0
+6273	G	0	NGO 1948	6377492.018	299.1528128	0
+6274	G	0	Datum 73	6378388	297	0
+6275	G	0	Nouvelle Triangulation Francaise	6378249.2	293.466021293627	0
+6276	G	0	NSWC 9Z-2	6378145	298.25	0
+6277	G	0	Ordnance Survey of Great Britain 1936	6377563.396	299.3249646	0
+6278	G	0	OSGB 1970 (SN)	6377563.396	299.3249646	0
+6279	G	0	OS (SN) 1980	6377563.396	299.3249646	0
+6280	G	1	Padang 1884	6377397.155	299.1528128	0
+6281	G	0	Palestine 1923	6378300.789	293.466315538981	0
+6282	G	0	Congo 1960 Pointe Noire	6378249.2	293.466021293627	0
+6283	G	0	Geocentric Datum of Australia 1994	6378137	298.257222101	0
+6284	G	0	Pulkovo 1942	6378245	298.3	0
+6285	G	0	Qatar 1974	6378388	297	0
+6286	G	0	Qatar 1948	6378200	298.3	0
+6287	G	1	Qornoq	6378388	297	0
+6288	G	0	Loma Quintana	6378388	297	0
+6289	G	0	Amersfoort	6377397.155	299.1528128	0
+6291	G	1	South American Datum 1969	6378160	298.247167427	0
+6292	G	0	Sapper Hill 1943	6378388	297	0
+6293	G	0	Schwarzeck	6377483.86528042	299.1528128	0
+6294	G	1	Segora	6377397.155	299.1528128	0
+6295	G	0	Serindung	6377397.155	299.1528128	0
+6296	G	1	Sudan	6378249.2	293.466021293627	0
+6297	G	0	Tananarive 1925	6378388	297	0
+6298	G	0	Timbalai 1948	6377298.556	300.8017	0
+6299	G	0	TM65	6377340.189	299.3249646	0
+6300	G	0	Geodetic Datum of 1965	6377340.189	299.3249646	0
+6301	G	0	Tokyo	6377397.155	299.1528128	0
+6302	G	0	Trinidad 1903	6378293.64520876	294.260676369261	0
+6303	G	0	Trucial Coast 1948	6378200	298.3	0
+6304	G	0	Voirol 1875	6378249.2	293.466021293627	0
+6306	G	0	Bern 1938	6377397.155	299.1528128	0
+6307	G	0	Nord Sahara 1959	6378249.145	293.465	0
+6308	G	0	Stockholm 1938	6377397.155	299.1528128	0
+6309	G	0	Yacare	6378388	297	0
+6310	G	0	Yoff	6378249.2	293.466021293627	0
+6311	G	0	Zanderij	6378388	297	0
+6312	G	0	Militar-Geographische Institut	6377397.155	299.1528128	0
+6313	G	0	Reseau National Belge 1972	6378388	297	0
+6314	G	0	Deutsches Hauptdreiecksnetz	6377397.155	299.1528128	0
+6315	G	0	Conakry 1905	6378249.2	293.466021293627	0
+6316	G	0	Dealul Piscului 1930	6378388	297	0
+6317	G	1	Dealul Piscului 1970	6378245	298.3	0
+6318	G	0	National Geodetic Network	6378137	298.257223563	0
+6319	G	0	Kuwait Utility	6378137	298.257222101	0
+6322	D	0	World Geodetic System 1972	6378135	298.26	0
+6324	D	0	WGS 72 Transit Broadcast Ephemeris	6378135	298.26	0
+6326	N	0	World Geodetic System 1984 ensemble	6378137	298.257223563	0
+6600	G	0	Anguilla 1957	6378249.145	293.465	0
+6601	G	0	Antigua 1943	6378249.145	293.465	0
+6602	G	0	Dominica 1945	6378249.145	293.465	0
+6603	G	0	Grenada 1953	6378249.145	293.465	0
+6604	G	0	Montserrat 1958	6378249.145	293.465	0
+6605	G	0	St. Kitts 1955	6378249.145	293.465	0
+6606	G	0	St. Lucia 1955	6378249.145	293.465	0
+6607	G	0	St. Vincent 1945	6378249.145	293.465	0
+6608	G	0	North American Datum 1927 (1976)	6378206.4	294.978698213898	0
+6609	G	0	North American Datum 1927 (CGQ77)	6378206.4	294.978698213898	0
+6610	G	0	Xian 1980	6378140	298.257	0
+6611	G	0	Hong Kong 1980	6378388	297	0
+6612	G	0	Japanese Geodetic Datum 2000	6378137	298.257222101	0
+6613	G	0	Gunung Segara	6377397.155	299.1528128	0
+6614	G	0	Qatar National Datum 1995	6378388	297	0
+6615	G	0	Porto Santo 1936	6378388	297	0
+6616	G	0	Selvagem Grande	6378388	297	0
+6618	G	0	South American Datum 1969	6378160	298.25	0
+6619	G	0	SWEREF99	6378137	298.257222101	0
+6620	G	0	Point 58	6378249.145	293.465	0
+6621	G	0	Fort Marigot	6378388	297	0
+6622	G	0	Guadeloupe 1948	6378388	297	0
+6623	G	0	Centre Spatial Guyanais 1967	6378388	297	0
+6624	G	0	Reseau Geodesique Francais Guyane 1995	6378137	298.257222101	0
+6625	G	0	Martinique 1938	6378388	297	0
+6626	G	0	Reunion 1947	6378388	297	0
+6627	G	0	Reseau Geodesique de la Reunion 1992	6378137	298.257222101	0
+6628	G	0	Tahiti 52	6378388	297	0
+6629	G	0	Tahaa 54	6378388	297	0
+6630	G	0	IGN72 Nuku Hiva	6378388	297	0
+6631	G	1	K0 1949	6378388	297	0
+6632	G	0	Combani 1950	6378388	297	0
+6633	G	0	IGN56 Lifou	6378388	297	0
+6634	G	0	IGN72 Grande Terre	6378388	297	0
+6635	G	1	ST87 Ouvea	6378388	297	0
+6636	G	0	Petrels 1972	6378388	297	0
+6637	G	0	Pointe Geologie Perroud 1950	6378388	297	0
+6638	G	0	Saint Pierre et Miquelon 1950	6378206.4	294.978698213898	0
+6639	G	0	MOP78	6378388	297	0
+6640	G	1	Reseau de Reference des Antilles Francaises 1991	6378137	298.257223563	0
+6641	G	0	IGN53 Mare	6378388	297	0
+6642	G	0	ST84 Ile des Pins	6378388	297	0
+6643	G	0	ST71 Belep	6378388	297	0
+6644	G	0	NEA74 Noumea	6378388	297	0
+6645	G	1	Reseau Geodesique Nouvelle Caledonie 1991	6378388	297	0
+6646	G	0	Grand Comoros	6378388	297	0
+6647	D	0	International Terrestrial Reference Frame 1988	6378137	298.257222101	0
+6648	D	0	International Terrestrial Reference Frame 1989	6378137	298.257222101	0
+6649	D	0	International Terrestrial Reference Frame 1990	6378137	298.257222101	0
+6650	D	0	International Terrestrial Reference Frame 1991	6378137	298.257222101	0
+6651	D	0	International Terrestrial Reference Frame 1992	6378137	298.257222101	0
+6652	D	0	International Terrestrial Reference Frame 1993	6378137	298.257222101	0
+6653	D	0	International Terrestrial Reference Frame 1994	6378137	298.257222101	0
+6654	D	0	International Terrestrial Reference Frame 1996	6378137	298.257222101	0
+6655	D	0	International Terrestrial Reference Frame 1997	6378137	298.257222101	0
+6656	D	0	International Terrestrial Reference Frame 2000	6378137	298.257222101	0
+6657	G	0	Reykjavik 1900	6377019.27	300	0
+6658	G	0	Hjorsey 1955	6378388	297	0
+6659	G	0	Islands Net 1993	6378137	298.257222101	0
+6660	G	0	Helle 1954	6378388	297	0
+6661	G	0	Latvian geodetic coordinate system 1992	6378137	298.257222101	0
+6663	G	0	Porto Santo 1995	6378388	297	0
+6664	G	0	Azores Oriental Islands 1995	6378388	297	0
+6665	G	0	Azores Central Islands 1995	6378388	297	0
+6666	G	0	Lisbon 1890	6377397.155	299.1528128	0
+6667	G	0	Iraq-Kuwait Boundary Datum 1992	6378137	298.257223563	0
+6668	G	0	European Datum 1979	6378388	297	0
+6670	G	0	Istituto Geografico Militaire 1995	6378137	298.257222101	0
+6671	G	0	Voirol 1879	6378249.2	293.466021293627	0
+6672	G	0	Chatham Islands Datum 1971	6378388	297	0
+6673	G	0	Chatham Islands Datum 1979	6378388	297	0
+6674	G	0	Sistema de Referencia Geocentrico para las AmericaS 2000	6378137	298.257222101	0
+6675	G	0	Guam 1963	6378206.4	294.978698213898	0
+6676	G	0	Vientiane 1982	6378245	298.3	0
+6677	G	0	Lao 1993	6378245	298.3	0
+6678	G	0	Lao National Datum 1997	6378245	298.3	0
+6679	G	0	Jouik 1961	6378249.145	293.465	0
+6680	G	0	Nouakchott 1965	6378249.145	293.465	0
+6681	G	1	Mauritania 1999	6378249.145	293.465	0
+6682	G	0	Gulshan 303	6377276.345	300.8017	0
+6683	G	0	Philippine Reference System 1992	6378206.4	294.978698213898	0
+6684	G	0	Gan 1970	6378388	297	0
+6685	G	1	Gandajika	6378388	297	0
+6686	G	0	Marco Geocentrico Nacional de Referencia	6378137	298.257222101	0
+6687	G	0	Reseau Geodesique de la Polynesie Francaise	6378137	298.257222101	0
+6688	G	0	Fatu Iva 72	6378388	297	0
+6689	G	0	IGN63 Hiva Oa	6378388	297	0
+6690	G	0	Tahiti 79	6378388	297	0
+6691	G	0	Moorea 87	6378388	297	0
+6692	G	0	Maupiti 83	6378388	297	0
+6693	G	0	Nakhl-e Ghanem	6378137	298.257223563	0
+6694	G	0	Posiciones Geodesicas Argentinas 1994	6378137	298.257223563	0
+6695	G	0	Katanga 1955	6378206.4	294.978698213898	0
+6696	G	0	Kasai 1953	6378249.145	293.465	0
+6697	G	0	IGC 1962 Arc of the 6th Parallel South	6378249.145	293.465	0
+6698	G	0	IGN 1962 Kerguelen	6378388	297	0
+6699	G	0	Le Pouce 1934	6378249.145	293.465	0
+6700	G	0	IGN Astro 1960	6378249.145	293.465	0
+6701	G	0	Institut Geographique du Congo Belge 1955	6378249.145	293.465	0
+6702	G	0	Mauritania 1999	6378137	298.257222101	0
+6703	G	0	Missao Hidrografico Angola y Sao Tome 1951	6378249.145	293.465	0
+6704	G	0	Mhast (onshore)	6378388	297	0
+6705	G	0	Mhast (offshore)	6378388	297	0
+6706	G	0	Egypt Gulf of Suez S-650 TL	6378200	298.3	0
+6707	G	0	Tern Island 1961	6378388	297	0
+6708	G	0	Cocos Islands 1965	6378160	298.25	0
+6709	G	0	Iwo Jima 1945	6378388	297	0
+6710	G	0	Astro DOS 71	6378388	297	0
+6711	G	0	Marcus Island 1952	6378388	297	0
+6712	G	0	Ascension Island 1958	6378388	297	0
+6713	G	0	Ayabelle Lighthouse	6378249.145	293.465	0
+6714	G	0	Bellevue	6378388	297	0
+6715	G	0	Camp Area Astro	6378388	297	0
+6716	G	0	Phoenix Islands 1966	6378388	297	0
+6717	G	0	Cape Canaveral	6378206.4	294.978698213898	0
+6718	G	0	Solomon 1968	6378388	297	0
+6719	G	0	Easter Island 1967	6378388	297	0
+6720	G	0	Fiji Geodetic Datum 1986	6378135	298.26	0
+6721	G	0	Fiji 1956	6378388	297	0
+6722	G	0	South Georgia 1968	6378388	297	0
+6723	G	0	Grand Cayman Geodetic Datum 1959	6378206.4	294.978698213898	0
+6724	G	0	Diego Garcia 1969	6378388	297	0
+6725	G	0	Johnston Island 1961	6378388	297	0
+6726	G	0	Sister Islands Geodetic Datum 1961	6378206.4	294.978698213898	0
+6727	G	0	Midway 1961	6378388	297	0
+6728	G	0	Pico de las Nieves 1984	6378388	297	0
+6729	G	0	Pitcairn 1967	6378388	297	0
+6730	G	0	Santo 1965	6378388	297	0
+6731	G	1	Viti Levu 1916	6378249.145	293.465	0
+6732	G	0	Marshall Islands 1960	6378270	297	0
+6733	G	0	Wake Island 1952	6378388	297	0
+6734	G	0	Tristan 1968	6378388	297	0
+6735	G	0	Kusaie 1951	6378388	297	0
+6736	G	0	Deception Island	6378249.145	293.465	0
+6737	G	0	Korean Geodetic Datum 2002	6378137	298.257222101	0
+6738	G	0	Hong Kong 1963	6378293.64520876	294.260676369261	0
+6739	G	0	Hong Kong 1963(67)	6378388	297	0
+6740	D	0	Parametry Zemli 1990	6378136	298.257839303	0
+6741	G	0	Faroe Datum 1954	6378388	297	0
+6742	G	0	Geodetic Datum of Malaysia 2000	6378137	298.257222101	0
+6743	G	0	Karbala 1979	6378249.145	293.465	0
+6744	G	0	Nahrwan 1934	6378249.145	293.465	0
+6745	G	0	Rauenberg Datum/83	6377397.155	299.1528128	0
+6746	G	0	Potsdam Datum/83	6377397.155	299.1528128	0
+6747	G	0	Greenland 1996	6378137	298.257222101	0
+6748	G	0	Vanua Levu 1915	6378306.3696	293.466307655635	0
+6749	G	0	Reseau Geodesique de Nouvelle Caledonie 91-93	6378137	298.257222101	0
+6750	G	0	ST87 Ouvea	6378137	298.257223563	0
+6751	G	0	Kertau (RSO)	6377295.664	300.8017	0
+6752	G	0	Viti Levu 1912	6378306.3696	293.466307655635	0
+6753	G	0	fk89	6378388	297	0
+6754	G	0	Libyan Geodetic Datum 2006	6378388	297	0
+6755	G	0	Datum Geodesi Nasional 1995	6378137	298.257223563	0
+6756	G	0	Vietnam 2000	6378137	298.257223563	0
+6757	G	0	SVY21	6378137	298.257223563	0
+6758	G	0	Jamaica 2001	6378137	298.257223563	0
+6759	G	0	NAD83 (National Spatial Reference System 2007)	6378137	298.257222101	0
+6760	D	0	World Geodetic System 1966	6378145	298.25	0
+6761	G	0	Croatian Terrestrial Reference System	6378137	298.257222101	0
+6762	G	0	Bermuda 2000	6378137	298.257223563	0
+6763	G	0	Pitcairn 2006	6378137	298.257223563	0
+6764	G	0	Ross Sea Region Geodetic Datum 2000	6378137	298.257222101	0
+6765	G	0	Slovenia Geodetic Datum 1996	6378137	298.257222101	0
+6801	G	0	CH1903 (Bern)	6377397.155	299.1528128	7.43958333333333
+6802	G	0	Bogota 1975 (Bogota)	6378388	297	-74.0809166666667
+6803	G	0	Lisbon 1937 (Lisbon)	6378388	297	-9.13190611111111
+6804	G	0	Makassar (Jakarta)	6377397.155	299.1528128	106.807719444444
+6805	G	0	Militar-Geographische Institut (Ferro)	6377397.155	299.1528128	-17.6666666666667
+6806	G	0	Monte Mario (Rome)	6378388	297	12.4523333333333
+6807	G	0	Nouvelle Triangulation Francaise (Paris)	6378249.2	293.466021293627	2.33722917
+6808	G	1	Padang 1884 (Jakarta)	6377397.155	299.1528128	106.807719444444
+6809	G	0	Reseau National Belge 1950 (Brussels)	6378388	297	4.367975
+6810	G	0	Tananarive 1925 (Paris)	6378388	297	2.33722917
+6811	G	0	Voirol 1875 (Paris)	6378249.2	293.466021293627	2.33722917
+6813	G	0	Batavia (Jakarta)	6377397.155	299.1528128	106.807719444444
+6814	G	0	Stockholm 1938 (Stockholm)	6377397.155	299.1528128	18.0582777777778
+6815	G	0	Greek (Athens)	6377397.155	299.1528128	23.7163375
+6816	G	0	Carthage (Paris)	6378249.2	293.466021293627	2.33722917
+6817	G	0	NGO 1948 (Oslo)	6377492.018	299.1528128	10.7229166666667
+6818	G	0	System of the Unified Trigonometrical Cadastral Network (Ferro)	6377397.155	299.1528128	-17.6666666666667
+6819	G	1	Nord Sahara 1959 (Paris)	6378249.145	293.465	2.33722917
+6820	G	0	Gunung Segara (Jakarta)	6377397.155	299.1528128	106.807719444444
+6821	G	0	Voirol 1879 (Paris)	6378249.2	293.466021293627	2.33722917
+6896	D	0	International Terrestrial Reference Frame 2005	6378137	298.257222101	0
+6901	G	0	Ancienne Triangulation Francaise (Paris)	6376523	308.64	2.33720833333333
+6902	G	1	Nord de Guerre (Paris)	6376523	308.64	2.33722917
+6903	G	0	Madrid 1870 (Madrid)	6378298.3	294.73	-3.687375
+6904	G	0	Lisbon 1890 (Lisbon)	6377397.155	299.1528128	-9.13190611111111
+9300	E	0	Astra Minas			
+9301	E	0	Barcelona			
+9302	E	0	Maturin			
+9303	E	0	Maracaibo Cross			
+9304	E	0	La Rosa			
+9305	E	0	Mene Grande			
+9306	E	0	El Cubo			
+9307	E	0	Dabajuro			
+9308	E	0	Tucupita			
+9309	E	0	El Mene			
+9310	E	0	Santa Maria de Ipire			
+9311	E	0	Barinas west base			
+9314	E	0	Tombak LNG plant			

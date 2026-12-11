@@ -2,9 +2,10 @@
 
 | Page | Contents |
 |---|---|
-| [Console application](console.md) | Install and use `ifcforge check`, `ifcforge convert` and `ifcforge geometry` on macOS, Windows and Linux: options, memory budget, schemas, conversion and migration, exit status. |
+| [Console application](console.md) | Install and use `ifcforge check`, `ifcforge convert`, `ifcforge geometry` and `ifcforge crs` on macOS, Windows and Linux: options, memory budget, schemas, conversion and migration, exit status. |
 | [Web application](web.md) | Check, convert and view in 3D files in the browser (WebAssembly): open, use, host it yourself. |
 | [Geometry](geometry.md) | The geometry engine: what is read, georeferencing and map coordinates, options, GLB and OBJ outputs, verification. |
+| [Coordinate reference systems](crs.md) | The EPSG Dataset built in: which CRS to use at a place, map coordinates and latitude/longitude, the `IfcMapConversion` of a site, how it is verified against PROJ. |
 | [The report](report.md) | What the HTML and JSON reports contain: verdict, checks, rules, buildingSMART rules, geometry, what was read, problems. |
 | [buildingSMART rules](rules.md) | The normative rules of the buildingSMART Validation Service, run natively: how, in the report, conformance of every rule. |
 | [Coverage](coverage.md) | What is read, written, validated and migrated for IFC2x3, IFC4 and IFC4.3 (and the other releases), how it is verified, and the limits of the formats. |

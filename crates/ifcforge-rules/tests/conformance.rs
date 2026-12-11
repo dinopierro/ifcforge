@@ -277,8 +277,27 @@ fn tables(rules: &Rules, per_rule: &BTreeMap<String, (usize, usize)>, write: boo
     }
 
     // docs/coverage.md and web/coverage.html: the summary.
+    let short_md = if short.is_empty() {
+        "Every rule gives the outcome of the validation service on every one of its test files."
+            .to_string()
+    } else {
+        format!(
+            "Rules short of it: {}.",
+            short
+                .iter()
+                .map(|c| format!("`{c}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    };
+    let short_html = if short.is_empty() {
+        "Every rule gives the outcome of the validation service on every one of its test files."
+            .to_string()
+    } else {
+        format!("Rules short of it: {}.", short.join(", "))
+    };
     let cov_md = format!(
-        "| | Rules | Test files with the expected outcome |\n|---|---|---|\n| Run natively | {} of {} enabled rules | {} of {} ({:.0}%) |\n| Every test file of the rule as expected | {} of {} rules with test files | |\n\nRules short of it: {}.\n",
+        "| | Rules | Test files with the expected outcome |\n|---|---|---|\n| Run natively | {} of {} enabled rules | {} of {} ({:.0}%) |\n| Every test file of the rule as expected | {} of {} rules with test files | |\n\n{}\n",
         enabled.len(),
         enabled.len(),
         thousands(matching),
@@ -286,11 +305,7 @@ fn tables(rules: &Rules, per_rule: &BTreeMap<String, (usize, usize)>, write: boo
         pct(matching, files),
         whole,
         tested,
-        short
-            .iter()
-            .map(|c| format!("`{c}`"))
-            .collect::<Vec<_>>()
-            .join(", ")
+        short_md
     );
     let cell = |n: usize, d: usize, what: &str| {
         let p = pct(n, d);
@@ -303,11 +318,11 @@ fn tables(rules: &Rules, per_rule: &BTreeMap<String, (usize, usize)>, write: boo
         )
     };
     let cov_html = format!(
-        "    <table class=\"cov\">\n      <tbody>\n        <tr><th>Rules run natively</th>{}</tr>\n        <tr><th>Test files giving the outcome the validation service gives</th>{}</tr>\n        <tr><th>Rules giving it on every one of their test files</th>{}</tr>\n      </tbody>\n    </table>\n    <p class=\"muted\">Rules short of it: {}.</p>\n",
+        "    <table class=\"cov\">\n      <tbody>\n        <tr><th>Rules run natively</th>{}</tr>\n        <tr><th>Test files giving the outcome the validation service gives</th>{}</tr>\n        <tr><th>Rules giving it on every one of their test files</th>{}</tr>\n      </tbody>\n    </table>\n    <p class=\"muted\">{}</p>\n",
         cell(enabled.len(), enabled.len(), "enabled rules"),
         cell(matching, files, "files"),
         cell(whole, tested, "rules"),
-        short.join(", ")
+        short_html
     );
 
     let docs = root().join("../../docs");

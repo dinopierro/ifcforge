@@ -90,14 +90,14 @@
     <table class="cov">
       <tbody>
         <tr><th>Rules run natively</th><td class="full"><b>100%</b> <span>97 of 97 enabled rules</span></td></tr>
-        <tr><th>Test files giving the outcome the validation service gives</th><td class="part"><b>94%</b> <span>707 of 753 files</span></td></tr>
-        <tr><th>Rules giving it on every one of their test files</th><td class="part"><b>97%</b> <span>94 of 97 rules</span></td></tr>
+        <tr><th>Test files giving the outcome the validation service gives</th><td class="full"><b>100%</b> <span>753 of 753 files</span></td></tr>
+        <tr><th>Rules giving it on every one of their test files</th><td class="full"><b>100%</b> <span>97 of 97 rules</span></td></tr>
       </tbody>
     </table>
-    <p class="muted">Rules short of it: GRF004, GRF005, GRF007.</p>
+    <p class="muted">Every rule gives the outcome of the validation service on every one of its test files.</p>
 <!-- rules coverage: end -->
     </div>
-    <p class="muted">The rules short of it need the EPSG geodetic parameter data, which is not embedded yet; they report that they could not be run. The rules are those of <a href="https://github.com/buildingSMART/ifc-gherkin-rules">ifc-gherkin-rules</a> (MIT license), embedded unchanged; the list of every rule is in the <a href="https://github.com/dinopierro/ifcforge/blob/main/docs/rules.md">rules documentation</a>.</p>
+    <p class="muted">The rules on coordinate reference systems read the EPSG Geodetic Parameter Dataset built into the library, as the validation service does through pyproj. The rules are those of <a href="https://github.com/buildingSMART/ifc-gherkin-rules">ifc-gherkin-rules</a> (MIT license), embedded unchanged; the list of every rule is in the <a href="https://github.com/dinopierro/ifcforge/blob/main/docs/rules.md">rules documentation</a>.</p>
   </section>
 
   <section class="panel" aria-labelledby="api-title">

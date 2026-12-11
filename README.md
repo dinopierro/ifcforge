@@ -66,7 +66,10 @@ ifcforge aims to cover the openBIM standards published by [buildingSMART Interna
 | [`crates/ifcforge-model`](crates/ifcforge-model) | Schema-driven runtime with an SDAI-style API: navigate, edit, validate, migrate between schema versions, write STEP, ifcXML and ifcZIP ([docs](docs/model.md)) | ✅ |
 | [`crates/ifcforge-ffi`](crates/ifcforge-ffi) | C API (`ifcforge.h`) and WebAssembly module of the runtime ([docs](docs/c-api.md)) | ✅ |
 | [`bindings/`](bindings) | Python, .NET and JavaScript bindings ([docs](docs/bindings.md)) | ✅ |
-| `crates/ifcforge-geometry`, `viewer/` | Geometry engine and viewer | Planned |
+| [`crates/ifcforge-geometry`](crates/ifcforge-geometry) | Geometry engine: placements and georeferencing, curves, profiles, solids, Booleans, alignments, GLB and OBJ ([docs](docs/geometry.md)) | ✅ |
+| [`crates/ifcforge-rules`](crates/ifcforge-rules) | The buildingSMART Validation Service rules, run natively ([docs](docs/rules.md)) | ✅ |
+| [`crates/ifcforge-crs`](crates/ifcforge-crs) | Coordinate reference systems: the EPSG Dataset, map projections, datum transformations, georeferencing of a site ([docs](docs/crs.md)) | ✅ |
+| `viewer/` | WebGPU viewer | Planned |
 
 ## Getting started
 
@@ -164,6 +167,11 @@ ifcforge is **dual-licensed**:
 SPDX-License-Identifier: AGPL-3.0-only
 Copyright (C) 2026 Dino Pierro
 ```
+
+### Third-party data
+
+- `crates/ifcforge-rules/gherkin`: the rules of [ifc-gherkin-rules](https://github.com/buildingSMART/ifc-gherkin-rules) by buildingSMART International, MIT license.
+- `crates/ifcforge-crs/data`: a subset of the EPSG Geodetic Parameter Dataset, owned by IOGP and used under the [EPSG terms of use](https://epsg.org/terms-of-use.html), which apply to anyone who receives it ([notice](crates/ifcforge-crs/NOTICE.md)).
 
 ## Contributing
 

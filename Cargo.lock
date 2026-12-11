@@ -19,6 +19,7 @@ name = "ifcforge-cli"
 version = "0.2.0"
 dependencies = [
  "ifcforge-check",
+ "ifcforge-crs",
  "ifcforge-eval",
  "ifcforge-express",
  "ifcforge-geometry",
@@ -27,6 +28,10 @@ dependencies = [
  "ifcforge-schema",
  "ifcforge-step",
 ]
+
+[[package]]
+name = "ifcforge-crs"
+version = "0.2.0"
 
 [[package]]
 name = "ifcforge-eval"
@@ -86,6 +91,7 @@ name = "ifcforge-rules"
 version = "0.2.0"
 dependencies = [
  "ifcforge-check",
+ "ifcforge-crs",
  "ifcforge-geometry",
  "ifcforge-model",
  "ifcforge-schema",

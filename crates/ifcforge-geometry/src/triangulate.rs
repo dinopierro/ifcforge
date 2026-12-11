@@ -65,6 +65,7 @@ pub fn triangulate_with(outer: &[Vec2], holes: &[&[Vec2]], keep_straight: bool) 
         }
         hole_rings.push(hr);
     }
+    touch_outer(&mut ring, &hole_rings, &pts, near);
     // Holes from the rightmost one.
     hole_rings.sort_by(|a, b| {
         let mx = |r: &Vec<usize>| {
@@ -82,6 +83,43 @@ pub fn triangulate_with(outer: &[Vec2], holes: &[&[Vec2]], keep_straight: bool) 
         out.extend(clip(piece, &pts, eps, keep_straight));
     }
     out
+}
+
+/// Corners of holes lying on a side of the outer ring (a hole touching
+/// the boundary), put in the ring there too, so that the region can be
+/// split at the point where they touch ([`split_pinches`]).
+fn touch_outer(ring: &mut Vec<usize>, holes: &[Vec<usize>], pts: &[Vec2], near: f64) {
+    let corners: usize = holes.iter().map(|h| h.len()).sum();
+    if corners == 0 || corners.saturating_mul(ring.len()) > 1_000_000 {
+        return;
+    }
+    let mut on: Vec<(usize, f64, usize)> = Vec::new();
+    let n = ring.len();
+    for &h in holes.iter().flatten() {
+        let p = pts[h];
+        for i in 0..n {
+            let (a, b) = (pts[ring[i]], pts[ring[(i + 1) % n]]);
+            let d = b - a;
+            let len2 = d.dot(d);
+            if len2 <= near * near {
+                continue;
+            }
+            let t = (p - a).dot(d) / len2;
+            let off = (p - a).x * d.y - (p - a).y * d.x;
+            if t > 0.0 && t < 1.0 && off.abs() <= near * len2.sqrt() && p != a && p != b {
+                on.push((i, t, h));
+                break;
+            }
+        }
+    }
+    if on.is_empty() {
+        return;
+    }
+    // From the last side back, along each side in order.
+    on.sort_by(|x, y| y.0.cmp(&x.0).then(y.1.total_cmp(&x.1)));
+    for (i, _, h) in on {
+        ring.insert(i + 1, h);
+    }
 }
 
 /// Splits a ring where it passes twice through one point by different
@@ -124,7 +162,7 @@ fn pinch(r: &[usize], pts: &[Vec2]) -> Option<(usize, usize)> {
         for (x, &i) in g.iter().enumerate() {
             for &j in &g[x + 1..] {
                 let (i, j) = (i.min(j), i.max(j));
-                if r[i] == r[j] || j - i < 3 || n - (j - i) < 3 {
+                if j - i < 3 || n - (j - i) < 3 {
                     continue;
                 }
                 let a = signed(&r[i..j], pts);
@@ -659,6 +697,24 @@ mod tests {
             .collect();
         let a = covered(&outer, &holes);
         assert!((a - (100.0 - 5.0 * 0.25)).abs() < 1e-9, "{a}");
+    }
+
+    #[test]
+    fn hole_touching_a_side_of_the_outer_boundary() {
+        // A triangular hole with a corner on the left side of the square
+        // (not at one of its corners): the region is still covered once.
+        let outer = [v2(0.0, 0.0), v2(4.0, 0.0), v2(4.0, 4.0), v2(0.0, 4.0)];
+        let hole = [v2(0.0, 2.0), v2(3.0, 1.0), v2(3.0, 3.0)];
+        let tris = triangulate_with(&outer, &[&hole], true);
+        let pts: Vec<Vec2> = outer.iter().chain(hole.iter()).copied().collect();
+        let mut total = 0.0;
+        for t in &tris {
+            let [a, b, c] = t.map(|i| pts[i as usize]);
+            let ar = ((b - a).x * (c - a).y - (b - a).y * (c - a).x) / 2.0;
+            assert!(ar > -1e-12, "a triangle turned the other way");
+            total += ar;
+        }
+        assert!((total - 13.0).abs() < 1e-9, "area {total}");
     }
 
     #[test]

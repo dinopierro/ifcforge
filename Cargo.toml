@@ -16,7 +16,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.3.1"
 edition = "2024"
 rust-version = "1.85"
 license = "AGPL-3.0-only"
@@ -24,15 +24,15 @@ authors = ["Dino Pierro"]
 repository = "https://github.com/dinopierro/ifcforge"
 
 [workspace.dependencies]
-ifcforge-express = { path = "crates/ifcforge-express", version = "0.3.0" }
-ifcforge-schema = { path = "crates/ifcforge-schema", version = "0.3.0" }
-ifcforge-step = { path = "crates/ifcforge-step", version = "0.3.0" }
-ifcforge-eval = { path = "crates/ifcforge-eval", version = "0.3.0" }
-ifcforge-check = { path = "crates/ifcforge-check", version = "0.3.0" }
-ifcforge-model = { path = "crates/ifcforge-model", version = "0.3.0" }
-ifcforge-crs = { path = "crates/ifcforge-crs", version = "0.3.0" }
-ifcforge-geometry = { path = "crates/ifcforge-geometry", version = "0.3.0" }
-ifcforge-rules = { path = "crates/ifcforge-rules", version = "0.3.0" }
+ifcforge-express = { path = "crates/ifcforge-express", version = "0.3.1" }
+ifcforge-schema = { path = "crates/ifcforge-schema", version = "0.3.1" }
+ifcforge-step = { path = "crates/ifcforge-step", version = "0.3.1" }
+ifcforge-eval = { path = "crates/ifcforge-eval", version = "0.3.1" }
+ifcforge-check = { path = "crates/ifcforge-check", version = "0.3.1" }
+ifcforge-model = { path = "crates/ifcforge-model", version = "0.3.1" }
+ifcforge-crs = { path = "crates/ifcforge-crs", version = "0.3.1" }
+ifcforge-geometry = { path = "crates/ifcforge-geometry", version = "0.3.1" }
+ifcforge-rules = { path = "crates/ifcforge-rules", version = "0.3.1" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

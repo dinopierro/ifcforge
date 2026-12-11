@@ -1,6 +1,15 @@
+ifcforge 0.3.1 fixes the 3D viewer on phones and tablets. Everything else is as in 0.3.0, whose notes follow.
+
+## Fixed in 0.3.1
+
+- On iPhone and iPad, IFC files (`.ifc`, `.ifcXML`, `.ifcZIP`) could not be picked in the viewer: the system greys out extensions it does not know. The viewer now accepts any file there and detects the format from the content, as the checking page already did.
+- On narrow screens the viewer's status line was hidden, so neither the progress of loading nor an error could be seen. It now shows below the buttons, and a file that is not IFC says so.
+
+## 0.3.0
+
 ifcforge 0.3.0 adds the geometry engine and a 3D viewer, runs the buildingSMART validation rules natively, and knows the coordinate reference systems of the EPSG Dataset. Everything runs in the console, in the browser (WebAssembly) and from Rust, C, Python, .NET and JavaScript, within a memory budget.
 
-## New in 0.3.0
+### New in 0.3.0
 
 - **Geometry engine** (`ifcforge-geometry`), written from scratch: every geometric entity of IFC2x3, IFC4 and IFC4.3 is meshed or drawn: swept solids, sections, faceted and advanced breps (B-spline and NURBS surfaces), tessellations, surfaces, constructive solid geometry, every profile and curve, IFC4.3 alignments (clothoids, spirals, gradient and cant), placements of any depth, colours and textures. Openings are cut with exact Booleans. Products are meshed one at a time within the memory budget, in map coordinates when the file is georeferenced. Compared product by product with IfcOpenShell on 371 public files (54,975 products), 99.4% agree in bounds, area and volume, and every difference left was traced to the source data. See [geometry](https://github.com/dinopierro/ifcforge/blob/main/docs/geometry.md) and [coverage](https://github.com/dinopierro/ifcforge/blob/main/docs/coverage.md).
 - **Drawings**: annotations, grids, dimensions, texts, fill areas with hatching and tiles, IFC2x3 annotation occurrences and symbols, and the five kinds of light source, as lines, texts and lights beside the meshes.
@@ -11,7 +20,7 @@ ifcforge 0.3.0 adds the geometry engine and a 3D viewer, runs the buildingSMART 
 - **Coordinate reference systems** (`ifcforge-crs`): the EPSG codes usable at a place, conversion between latitude/longitude and map coordinates, and the `IfcMapConversion` that places a model at a site, from an embedded subset of the EPSG Dataset; projections within 0.2 mm and datum transformations within 0.1 mm of PROJ. `ifcforge crs find`, `info`, `to-latlon`, `to-map` and `map-conversion`. See [coordinate reference systems](https://github.com/dinopierro/ifcforge/blob/main/docs/crs.md).
 - **Georeferencing**: `IfcMapConversion`, `IfcMapConversionScaled` and `IfcRigidOperation`, and the `ePset_MapConversion` and `ePset_ProjectedCRS` property sets of IFC2x3 files, give every result in map coordinates; `ifcforge geometry --info` and `location()` in every binding show the georeferencing found.
 
-## Fixed in 0.3.0
+### Fixed in 0.3.0
 
 - A model opened from a host file (a browser `File` in the web application) read each instance back with its own call to the host: meshing a large model in the browser took minutes. Reads now come from blocks kept in memory, and the same model opens about 45 times faster.
 

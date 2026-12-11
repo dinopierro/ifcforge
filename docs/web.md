@@ -61,7 +61,14 @@ The view uses map coordinates when the file is georeferenced: the conversion to 
 - whether openings are cut;
 - whether spaces and zones are shown;
 - whether annotations, texts and lights are shown;
-- a memory budget.
+- a memory budget;
+- the background colour: by default it follows the light or dark theme; a chosen colour is kept in the browser for the next visits.
+
+`view.html?src=<address>` opens a file from an address. The file must be on the same site as the viewer, or its site must allow it (CORS). The other parameters are:
+
+- `background` (a CSS colour, `%23` for `#`, or hex digits alone: `background=1e293b`);
+- `coordinates` (`map` or `project`);
+- `renderer` (`webgpu` or `webgl2`).
 
 Products appear as they are meshed, with a status line counting them. Annotations, grids, dimensions and hatching are drawn as lines and filled areas, texts in their own plane (on top of the model, as drawings are), and each positional, spot or goniometric light as a small yellow cross.
 
@@ -110,6 +117,52 @@ Clicking a product also shows the clicked point in map coordinates (E, N, H) at 
 - WebGPU keeps depth reversed in a 32-bit float buffer (1 at the near plane, 0 at infinity), so faces a few millimetres apart stay apart at any distance, even in large models. It reads the picked pixel back without stalling the page.
 - Texts are drawn on a 2D canvas above the scene: each one is mapped onto its plane (projected origin and axes), and texts smaller than 4 pixels on screen are skipped. A text with no size is drawn 0.25 m high.
 - The page needs WebGPU or WebGL2; current browsers on computers, tablets and phones have at least WebGL2.
+
+## Put the viewer on any web page
+
+The viewer is also a component for any site: two lines of HTML show an IFC file in 3D on a page.
+
+```html
+<script src="https://dinopierro.github.io/ifcforge/embed.js"></script>
+<ifc-viewer src="models/house.ifc" background="#ffffff" style="height: 480px"></ifc-viewer>
+```
+
+`embed.js` defines the `<ifc-viewer>` element. The element shows the viewer (`view.html`, next to `embed.js`) in an iframe with a smaller bar: Fit, Top, Hide, Isolate, Show all, Details and Full screen. The page downloads the file at `src` and hands it to the viewer.
+
+- A file of the same site as the page needs nothing more. The download uses the page's own address and cookies, so the file may be private to the visitors of that site.
+- A file of another site is shown only when that site allows it, with the `Access-Control-Allow-Origin` header (CORS).
+- The file is read in the visitor's browser with WebAssembly and is sent to no server, ifcforge's included.
+
+| Attribute | |
+|---|---|
+| `src` | The IFC file (STEP, ifcXML or ifcZIP), relative to the page. Changing it opens the new file. |
+| `background` | The scene's background, any CSS colour (`#ffffff`, `white`, `rgb(30 41 59)`). The snippet always decides it, whatever the theme of the visitor's system, and changing it changes the view at once. Default: white. |
+| `name` | The name shown in the bar. Default: the last part of `src`. |
+| `coordinates` | `map` (default: real-world position when the file is georeferenced) or `project`. |
+| `details` | Present: the Details panel is open at the start. |
+| `renderer` | `webgpu` or `webgl2`. Default: WebGPU where the browser has it. |
+| `viewer` | The address of `view.html`, for a viewer hosted elsewhere. |
+
+The element's size is set like any block's (CSS `height`, `width`); its default height is 480 pixels.
+
+From a script:
+
+```js
+const viewer = document.querySelector("ifc-viewer");
+viewer.addEventListener("ifc-loaded", (e) => console.log(e.detail.schema, e.detail.instances));
+viewer.addEventListener("ifc-error", (e) => console.error(e.detail.message));
+viewer.open(fileFromAnInput);            // a File or Blob the page already has
+viewer.setAttribute("background", "#1e293b");
+```
+
+**Hosting it yourself.** Serve the files of `target/web` (see below) on your own site and load `embed.js` from there: the element uses the `view.html` next to the script, and nothing is fetched from GitHub.
+
+**Without a script.** An iframe works too, when the file can be fetched from the viewer's site:
+
+```html
+<iframe src="https://dinopierro.github.io/ifcforge/view.html?embed=1&src=https%3A%2F%2Fexample.com%2Fhouse.ifc&background=ffffff"
+        allow="fullscreen" style="width: 100%; height: 480px; border: 0"></iframe>
+```
 
 ## How it works
 

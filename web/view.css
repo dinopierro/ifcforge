@@ -29,3 +29,9 @@ body.panel-open #scene,body.panel-open #labels{width:calc(100vw - 340px)}
 .errors li{padding:3px 0;border-bottom:1px solid var(--line);color:var(--mute)}
 .point{position:fixed;left:12px;bottom:12px;padding:6px 10px;border-radius:6px;background:var(--card);border:1px solid var(--line);font-size:12.5px;font-variant-numeric:tabular-nums;z-index:1}
 @media (max-width:700px){.bar{gap:6px;padding-left:8px;padding-right:8px}.bar button{padding:6px 8px}.bar .title{max-width:22vw}.bar{flex-wrap:wrap}.bar #status{display:block;order:10;flex-basis:100%;font-size:12.5px;white-space:normal}#top,#isolate{display:none}.side{top:auto;left:0;width:auto;max-width:none;height:40vh;border-left:0;border-top:1px solid var(--line)}body.panel-open #scene,body.panel-open #labels{width:100vw;height:60vh;height:60dvh}}
+.background input[type=color]{width:44px;height:30px;padding:0 2px;border:1px solid var(--line);border-radius:6px;background:var(--bg)}
+/* Inside another site's page (embed.js): a smaller bar, no padding for the notch. */
+body.embed .bar{padding:4px 8px;gap:6px}
+body.embed .bar button{padding:4px 8px;font-size:13px}
+body.embed .side{top:40px}
+body.embed .bar #status{font-size:12px}

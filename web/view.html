@@ -36,9 +36,12 @@
         <label class="check"><input id="openings" type="checkbox" checked> Cut openings</label>
         <label class="check"><input id="spaces" type="checkbox"> Show spaces and zones</label>
         <label class="check"><input id="drawings" type="checkbox" checked> Show annotations, texts and lights</label>
+        <div class="field background"><span>Background</span>
+          <label class="check"><input id="background" type="color" value="#ffffff" aria-label="Background colour"> <input id="background-auto" type="checkbox" checked> Follow the light or dark theme</label>
+        </div>
       </div>
     </details>
-    <p class="muted small"><a href="index.html">Check or convert a file</a></p>
+    <p class="muted small"><a href="index.html">Check or convert a file</a> &middot; <a href="embed.html">Put this viewer on your site</a></p>
   </div>
 </div>
 
@@ -53,6 +56,7 @@
   <button id="isolate" title="Show only the selection (I)" disabled>Isolate</button>
   <button id="show" title="Show everything (A)">Show all</button>
   <button id="panel-toggle" aria-expanded="true" aria-controls="panel">Details</button>
+  <button id="fullscreen" title="Full screen" hidden>Full screen</button>
 </header>
 
 <aside id="panel" class="side" hidden>

@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Copyright (C) 2026 Dino Pierro and ifcforge contributors -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ifcforge - put the IFC viewer on your site</title>
+<link rel="stylesheet" href="style.css">
+<style>
+pre.snippet{position:relative;margin:0;white-space:pre-wrap;overflow-wrap:anywhere;padding:14px 16px;background:var(--bg);border:1px solid var(--line);border-radius:8px;overflow-x:auto;font-size:13.5px;line-height:1.5}
+.snippet-bar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:12px 0}
+.snippet-bar input[type=color]{width:44px;height:32px;padding:0 2px;border:1px solid var(--line);border-radius:6px;background:var(--bg)}
+.snippet-bar input[type=text]{flex:1;min-width:200px;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);font:inherit}
+ifc-viewer{height:460px;margin-top:12px}
+table.attrs{width:100%;border-collapse:collapse;font-size:14px}
+table.attrs th,table.attrs td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+table.attrs th{font-weight:600;white-space:nowrap}
+code{font-size:13px}
+</style>
+<script src="embed.js?v=__BUILD__"></script>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Put the IFC viewer on your site</h1>
+    <p class="sub">Two lines of HTML show an IFC file in 3D on any web page: walls, openings, colours and textures, in the model's real-world position when it is georeferenced. The visitor's browser reads the file with WebAssembly; it is sent to no server.</p>
+  </header>
+
+  <nav class="modes" aria-label="Pages">
+    <a class="mode-link page" href="index.html">Check and convert</a>
+    <a class="mode-link page" href="view.html">View in 3D</a>
+    <span class="mode-here" aria-current="page">Embed</span>
+    <a class="mode-link page" href="coverage.html">Coverage</a>
+  </nav>
+
+  <section class="panel" aria-labelledby="code-title">
+    <h2 id="code-title">The code</h2>
+    <p class="muted">Paste it where the viewer should appear, with the address of your IFC file (STEP, ifcXML or ifcZIP).</p>
+    <div class="snippet-bar">
+      <label class="field" style="flex:1"><span>IFC file</span>
+        <input id="src" type="text" value="models/house.ifc" spellcheck="false" aria-describedby="code-title">
+      </label>
+      <label class="check"><input id="bg" type="color" value="#ffffff"> Background</label>
+      <button id="copy" type="button">Copy the code</button>
+    </div>
+    <pre class="snippet"><code id="code"></code></pre>
+    <p class="muted small" id="copied" role="status" aria-live="polite"></p>
+  </section>
+
+  <section class="panel" aria-labelledby="demo-title">
+    <h2 id="demo-title">What it shows</h2>
+    <p class="muted">This is the element itself, showing a small house written with ifcforge's authoring API. Drag to orbit, scroll or pinch to zoom, click a product to select it. The background colour above changes it at once.</p>
+    <ifc-viewer id="demo" src="demo.ifc" background="#ffffff"></ifc-viewer>
+  </section>
+
+  <section class="panel" aria-labelledby="attrs-title">
+    <h2 id="attrs-title">Attributes</h2>
+    <div class="scroll">
+    <table class="attrs">
+      <tbody>
+        <tr><th><code>src</code></th><td>The IFC file, relative to the page. Changing it opens the new file.</td></tr>
+        <tr><th><code>background</code></th><td>The scene's background, any CSS colour (<code>#ffffff</code>, <code>white</code>, <code>rgb(30 41 59)</code>). Your code decides it, whatever the theme of the visitor's system. Default: white.</td></tr>
+        <tr><th><code>name</code></th><td>The name shown in the bar. Default: the last part of <code>src</code>.</td></tr>
+        <tr><th><code>coordinates</code></th><td><code>map</code> (default: real-world position when the file is georeferenced) or <code>project</code>.</td></tr>
+        <tr><th><code>details</code></th><td>Present: the details panel (model, location, selection, entities) is open at the start.</td></tr>
+        <tr><th><code>renderer</code></th><td><code>webgpu</code> or <code>webgl2</code>. Default: WebGPU where the browser has it.</td></tr>
+        <tr><th><code>viewer</code></th><td>The address of <code>view.html</code>, for a viewer you host yourself.</td></tr>
+      </tbody>
+    </table>
+    </div>
+    <p>Set the size with CSS, like any block (<code>style="height: 600px"</code>); the default height is 480 pixels. From a script: <code>viewer.open(file)</code> shows a <code>File</code> or <code>Blob</code> the page already has, and the events <code>ifc-loaded</code> and <code>ifc-error</code> tell when the model is shown or what went wrong.</p>
+    <p><b>Where the file can be.</b> On the same site as your page, nothing more is needed: the page downloads it with its own address and cookies, so it can even be reserved to your logged-in visitors. On another site, that site must allow it with the <code>Access-Control-Allow-Origin</code> header (CORS).</p>
+    <p><b>Hosting it yourself.</b> The viewer is static files: serve them on your site and load <code>embed.js</code> from there. Nothing is then fetched from GitHub. See <a href="https://github.com/dinopierro/ifcforge/blob/main/docs/web.md#put-the-viewer-on-any-web-page">the documentation</a>.</p>
+  </section>
+
+  <footer>ifcforge &middot; <a href="https://github.com/dinopierro/ifcforge">source code</a> &middot; AGPL-3.0-only</footer>
+</main>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const here = new URL("embed.js", location.href).href;
+  const esc = (s) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+  const code = () =>
+    `<script src="${here}"></` + `script>\n<ifc-viewer src="${esc($("src").value.trim() || "models/house.ifc")}" background="${$("bg").value}" style="height: 480px"></ifc-viewer>`;
+  const show = () => {
+    $("code").textContent = code();
+  };
+  $("src").addEventListener("input", show);
+  $("bg").addEventListener("input", () => {
+    show();
+    $("demo").setAttribute("background", $("bg").value);
+  });
+  $("copy").addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(code());
+      $("copied").textContent = "Copied: paste it into your page.";
+    } catch (e) {
+      getSelection().selectAllChildren($("code"));
+      $("copied").textContent = "Selected: copy it with Ctrl+C or Cmd+C.";
+    }
+  });
+  show();
+})();
+</script>
+</body>
+</html>

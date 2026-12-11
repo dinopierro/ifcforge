@@ -3,7 +3,10 @@
 
 // The viewer page, written for ifcforge with no other library. It draws
 // with WebGPU (render-gpu.js) where the browser has it, else with WebGL2
-// (render-gl.js); `?renderer=webgl2` asks for the second. The worker
+// (render-gl.js); `?renderer=webgl2` asks for the second. Other
+// parameters: `src` (a file to open), `background` (a CSS colour),
+// `coordinates`, `details`, and `embed` for a page inside another site's
+// page (embed.js), which sends the file with postMessage. The worker
 // streams the model in batches of triangles and lines already placed in
 // the scene's coordinates; each batch goes to the GPU and is not kept
 // here. Every vertex carries its product's slot, whose state (hidden,
@@ -25,7 +28,10 @@ const HIDDEN = 0, SHOWN = 1, SELECTED = 2;
 // --- Renderer -------------------------------------------------------------
 
 let renderer = null;
-const wanted = new URLSearchParams(location.search).get("renderer");
+const params = new URLSearchParams(location.search);
+const wanted = params.get("renderer");
+const embedded = params.has("embed") && window.parent !== window;
+if (params.has("embed")) document.body.classList.add("embed");
 const ready = (async () => {
   if (wanted !== "webgl2") {
     try {
@@ -238,8 +244,33 @@ function frame() {
     right: r,
     up: u,
     forward: f,
-    background: dark ? [0.086, 0.086, 0.082] : [0.984, 0.984, 0.98],
+    background: background ?? (dark ? [0.086, 0.086, 0.082] : [0.984, 0.984, 0.98]),
   };
+}
+
+// --- Background -------------------------------------------------------------
+
+/// The scene's background as [r, g, b] from 0 to 1, or null for the theme's.
+let background = null;
+
+/// A CSS colour ("#fff", "white", "rgb(...)", or hex digits alone) as
+/// [r, g, b] from 0 to 1, or null.
+function parseColor(text) {
+  let css = String(text ?? "").trim();
+  if (/^[0-9a-f]{3}([0-9a-f]{3})?$/i.test(css)) css = `#${css}`;
+  if (!css || !CSS.supports("color", css)) return null;
+  const c = document.createElement("canvas").getContext("2d");
+  c.fillStyle = css;
+  const v = c.fillStyle;
+  if (v.startsWith("#")) return [1, 3, 5].map((i) => parseInt(v.slice(i, i + 2), 16) / 255);
+  const n = v.match(/[\d.]+/g)?.map(Number);
+  return n && n.length >= 3 ? n.slice(0, 3).map((x) => x / 255) : null;
+}
+
+function setBackground(css) {
+  background = parseColor(css);
+  canvas.style.background = background ? `rgb(${background.map((x) => Math.round(x * 255)).join(",")})` : "";
+  redraw();
 }
 
 // --- Drawing --------------------------------------------------------------
@@ -497,6 +528,11 @@ function status(text) {
   $("status").textContent = text;
 }
 
+/// Tells the page around an embedded viewer.
+function tellParent(message) {
+  if (embedded) window.parent.postMessage(message, "*");
+}
+
 async function openFile(file) {
   if (!(await ready)) {
     status("This browser has neither WebGPU nor WebGL2.");
@@ -507,7 +543,7 @@ async function openFile(file) {
   fileName = file.name;
   $("empty").hidden = true;
   $("bar").hidden = false;
-  setPanel(!matchMedia("(max-width: 700px)").matches);
+  setPanel(embedded ? params.has("details") : !matchMedia("(max-width: 700px)").matches);
   $("title").textContent = file.name;
   $("errors-box").hidden = true;
   $("selection-box").hidden = true;
@@ -524,7 +560,7 @@ async function openFile(file) {
     type: "open",
     file,
     options: {
-      coordinates: $("coordinates").value,
+      coordinates: params.get("coordinates") === "project" || params.get("coordinates") === "map" ? params.get("coordinates") : $("coordinates").value,
       openings: $("openings").checked,
       spaces: $("spaces").checked,
       drawings: $("drawings").checked,
@@ -548,6 +584,7 @@ function onMessage(event) {
       ["Instances", m.instances.toLocaleString("en-US")],
     ]);
     showLocation(m.location);
+    tellParent({ type: "ifcforge-loaded", name: m.name, schema: m.schema, instances: m.instances });
   } else if (m.type === "products") {
     addProducts(m);
   } else if (m.type === "batch") {
@@ -600,6 +637,7 @@ function onMessage(event) {
     $("attributes").textContent = JSON.stringify(i.attributes, null, 2);
   } else if (m.type === "error") {
     status(`error: ${m.message}`);
+    tellParent({ type: "ifcforge-error", message: m.message });
   }
 }
 
@@ -736,6 +774,107 @@ for (const target of [drop, canvas]) {
   });
 }
 window.addEventListener("resize", redraw);
+
+// The background: the page's parameter, else the option saved here, else
+// the theme's.
+const SAVED = "ifcforge.viewer.background";
+const savedBackground = (() => {
+  try {
+    return localStorage.getItem(SAVED);
+  } catch (e) {
+    return null;
+  }
+})();
+function showBackgroundOption() {
+  $("background-auto").checked = !background;
+  if (background) $("background").value = `#${background.map((x) => Math.round(x * 255).toString(16).padStart(2, "0")).join("")}`;
+}
+function saveBackground(value) {
+  try {
+    if (value) localStorage.setItem(SAVED, value);
+    else localStorage.removeItem(SAVED);
+  } catch (e) {
+    // Storage refused (private browsing, embedded): the choice lasts this visit.
+  }
+}
+// Inside another page, the snippet decides it (embed.js always sends one).
+setBackground(params.get("background") ?? (embedded ? "#ffffff" : savedBackground));
+showBackgroundOption();
+$("background").addEventListener("input", () => {
+  setBackground($("background").value);
+  $("background-auto").checked = false;
+  if (!params.has("background")) saveBackground($("background").value);
+});
+$("background-auto").addEventListener("change", () => {
+  const value = $("background-auto").checked ? null : $("background").value;
+  setBackground(value);
+  if (!params.has("background")) saveBackground(value);
+});
+
+// Full screen, where the browser allows it (an iframe needs allow="fullscreen").
+if (document.fullscreenEnabled) {
+  $("fullscreen").hidden = false;
+  $("fullscreen").addEventListener("click", () => {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen().catch(() => {});
+  });
+}
+
+/// Downloads a file named by the page's address, then opens it.
+async function openAddress(src) {
+  let url;
+  try {
+    url = new URL(src, location.href);
+  } catch (e) {
+    status(`error: ${src} is not an address`);
+    return;
+  }
+  const name = decodeURIComponent(url.pathname.split("/").pop() || "") || "model.ifc";
+  $("empty").hidden = true;
+  $("bar").hidden = false;
+  $("title").textContent = name;
+  status(`Downloading ${name}`);
+  try {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`the server answered ${response.status} ${response.statusText}`.trim());
+    const total = Number(response.headers.get("content-length")) || 0;
+    const parts = [];
+    let done = 0;
+    const reader = response.body.getReader();
+    for (;;) {
+      const { done: end, value } = await reader.read();
+      if (end) break;
+      parts.push(value);
+      done += value.length;
+      status(total > 0 ? `Downloading ${name}: ${Math.floor((100 * done) / total)}%` : `Downloading ${name}: ${(done / 1048576).toFixed(1)} MiB`);
+    }
+    openFile(new File(parts, name));
+  } catch (e) {
+    const crossSite = url.origin !== location.origin;
+    const message = `${name} could not be downloaded: ${e && e.message ? e.message : e}${crossSite ? ". A file of another site is shown only when that site allows it (CORS)." : ""}`;
+    status(`error: ${message}`);
+    tellParent({ type: "ifcforge-error", message });
+  }
+}
+
+// Inside another page: the page sends the file and the background.
+if (embedded) {
+  $("empty").hidden = true;
+  $("bar").hidden = false;
+  $("open").hidden = true;
+  status("Waiting for the model");
+  window.addEventListener("message", (e) => {
+    if (e.source !== window.parent) return;
+    const m = e.data || {};
+    if (m.type === "ifcforge-open" && m.file instanceof Blob) {
+      openFile(m.file instanceof File ? m.file : new File([m.file], m.name || "model.ifc"));
+    } else if (m.type === "ifcforge-background") {
+      setBackground(m.color || "#ffffff");
+    }
+  });
+  tellParent({ type: "ifcforge-ready" });
+}
+if (params.get("src")) openAddress(params.get("src"));
 matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", redraw);
 // For automated checks: the camera, the scene and the selection.
 window.ifcforgeViewer = {

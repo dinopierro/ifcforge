@@ -2,7 +2,8 @@
 /* Copyright (C) 2026 Dino Pierro and ifcforge contributors */
 body.viewer{overflow:hidden;height:100vh;height:100dvh}
 #scene{position:fixed;top:0;left:0;width:100vw;height:100vh;height:100dvh;display:block;touch-action:none;outline:none;background:var(--bg)}
-body.panel-open #scene{width:calc(100vw - 340px)}
+#labels{position:fixed;top:0;left:0;width:100vw;height:100vh;height:100dvh;pointer-events:none}
+body.panel-open #scene,body.panel-open #labels{width:calc(100vw - 340px)}
 .empty{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:20px}
 .empty-card{max-width:560px;width:100%;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:24px}
 .empty-card h1{margin-bottom:8px}
@@ -27,4 +28,4 @@ body.panel-open #scene{width:calc(100vw - 340px)}
 .entities li span.n{margin-left:auto;color:var(--mute);font-variant-numeric:tabular-nums}
 .errors li{padding:3px 0;border-bottom:1px solid var(--line);color:var(--mute)}
 .point{position:fixed;left:12px;bottom:12px;padding:6px 10px;border-radius:6px;background:var(--card);border:1px solid var(--line);font-size:12.5px;font-variant-numeric:tabular-nums;z-index:1}
-@media (max-width:700px){.bar{gap:6px;padding-left:8px;padding-right:8px}.bar button{padding:6px 8px}.bar .title{max-width:22vw}.bar #status{display:none}#top,#isolate{display:none}.side{top:auto;left:0;width:auto;max-width:none;height:40vh;border-left:0;border-top:1px solid var(--line)}body.panel-open #scene{width:100vw;height:60vh;height:60dvh}}
+@media (max-width:700px){.bar{gap:6px;padding-left:8px;padding-right:8px}.bar button{padding:6px 8px}.bar .title{max-width:22vw}.bar #status{display:none}#top,#isolate{display:none}.side{top:auto;left:0;width:auto;max-width:none;height:40vh;border-left:0;border-top:1px solid var(--line)}body.panel-open #scene,body.panel-open #labels{width:100vw;height:60vh;height:60dvh}}

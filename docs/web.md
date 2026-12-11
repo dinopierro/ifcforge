@@ -60,9 +60,10 @@ The view uses map coordinates when the file is georeferenced: the conversion to 
 - project coordinates instead;
 - whether openings are cut;
 - whether spaces and zones are shown;
+- whether annotations, texts and lights are shown;
 - a memory budget.
 
-Products appear as they are meshed, with a status line counting them.
+Products appear as they are meshed, with a status line counting them. Annotations, grids, dimensions and hatching are drawn as lines and filled areas, texts in their own plane (on top of the model, as drawings are), and each positional, spot or goniometric light as a small yellow cross.
 
 **Moving around**
 
@@ -88,7 +89,7 @@ Products appear as they are meshed, with a status line counting them.
 
 **The Details panel** shows:
 
-- the model: schema, instance, product and triangle counts, the origin of the view, the loading time;
+- the model: schema, instance, product and triangle counts, the lines, texts and lights drawn, the renderer (WebGPU or WebGL2), the origin of the view, the loading time;
 - the location: units, coordinates, CRS and datum, eastings, northings, height, rotation, scale, and the site;
 - the selected product: entity, name, description, type, tag, GlobalId and every attribute;
 - a checkbox per entity, to show or hide every product of that entity;
@@ -99,13 +100,16 @@ Clicking a product also shows the clicked point in map coordinates (E, N, H) at 
 **How it works**
 
 - A module worker (`view-worker.js`) opens the file a slice at a time and streams the geometry a product at a time (`streamGeometry`). It places each product in the scene's coordinates, minus an origin rounded to 100 m so that 32-bit positions keep millimetre precision, and packs products into batches of up to a million vertices.
-- The page (`view.js`) uploads each batch to the GPU and keeps no copy. It is a WebGL2 renderer written for ifcforge, with no other library:
-  - flat shading;
+- The page (`view.js`) uploads each batch to the GPU and keeps no copy. It draws with WebGPU (`render-gpu.js`) where the browser has it, and with WebGL2 (`render-gl.js`) otherwise; `view.html?renderer=webgl2` asks for WebGL2. Both are written for ifcforge, with no other library, and draw the same way:
+  - flat shading, with 4× multisampling;
   - transparent materials drawn after opaque ones;
+  - lines drawn in front of the faces they lie on;
   - textures, a batch per texture, from the images held in the file (blobs and pixels; image files beside the model cannot be read by the page and keep their colour, listed among the problems);
-  - a per-product state texture for hiding and highlighting;
+  - a state per product (hidden, shown, selected) that the GPU reads, so hiding and highlighting change one byte a product;
   - an offscreen pass that turns a click into a product and a point.
-- The page needs WebGL2, which current browsers on computers, tablets and phones have.
+- WebGPU keeps depth reversed in a 32-bit float buffer (1 at the near plane, 0 at infinity), so faces a few millimetres apart stay apart at any distance, even in large models. It reads the picked pixel back without stalling the page.
+- Texts are drawn on a 2D canvas above the scene: each one is mapped onto its plane (projected origin and axes), and texts smaller than 4 pixels on screen are skipped. A text with no size is drawn 0.25 m high.
+- The page needs WebGPU or WebGL2; current browsers on computers, tablets and phones have at least WebGL2.
 
 ## How it works
 

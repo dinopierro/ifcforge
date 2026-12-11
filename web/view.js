@@ -1,214 +1,94 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Dino Pierro and ifcforge contributors
 
-// The viewer page: a WebGL2 renderer written for ifcforge, with no other
-// library. The worker streams the model in batches of triangles already
-// placed in the scene's coordinates; each batch goes to the GPU and is not
-// kept here. Every vertex carries its product's slot, which a small
-// texture maps to hidden, shown or selected, and an offscreen pass turns a
-// click into a product and a point (in map coordinates when the file is
-// georeferenced). The scene is z up, like IFC.
+// The viewer page, written for ifcforge with no other library. It draws
+// with WebGPU (render-gpu.js) where the browser has it, else with WebGL2
+// (render-gl.js); `?renderer=webgl2` asks for the second. The worker
+// streams the model in batches of triangles and lines already placed in
+// the scene's coordinates; each batch goes to the GPU and is not kept
+// here. Every vertex carries its product's slot, whose state (hidden,
+// shown, selected) the GPU reads, and a picking pass turns a click into a
+// product and a point (in map coordinates when the file is georeferenced).
+// Texts are drawn on a 2D canvas above the scene, in their own plane. The
+// scene is z up, like IFC.
+
+import { createGpuRenderer } from "./render-gpu.js?v=__BUILD__";
+import { createGlRenderer } from "./render-gl.js?v=__BUILD__";
 
 const $ = (id) => document.getElementById(id);
 const canvas = $("scene");
-const gl = canvas.getContext("webgl2", { antialias: true, preserveDrawingBuffer: false });
+const labels = $("labels");
+const ink = labels.getContext("2d");
 
-const ROW = 4096; // slots per row of the state texture
 const HIDDEN = 0, SHOWN = 1, SELECTED = 2;
 
-// --- GPU programs ---------------------------------------------------------
+// --- Renderer -------------------------------------------------------------
 
-const VERTEX = `#version 300 es
-in vec3 position;
-in vec4 color;
-in uint slot;
-in vec2 uv;
-uniform mat4 viewProjection;
-uniform highp usampler2D state;
-out vec3 world;
-out vec4 tint;
-out vec2 st;
-out float plain;
-flat out uint id;
-void main() {
-  uint s = texelFetch(state, ivec2(int(slot % ${ROW}u), int(slot / ${ROW}u)), 0).r;
-  world = position;
-  id = slot;
-  st = uv;
-  plain = s == ${SELECTED}u ? 1.0 : 0.0;
-  tint = s == ${SELECTED}u ? vec4(0.15, 0.55, 1.0, max(color.a, 0.85)) : color;
-  gl_Position = s == ${HIDDEN}u ? vec4(2.0, 2.0, 2.0, 1.0) : viewProjection * vec4(position, 1.0);
-}`;
-
-const SHADE = `#version 300 es
-precision highp float;
-in vec3 world;
-in vec4 tint;
-in vec2 st;
-in float plain;
-flat in uint id;
-uniform vec3 eye;
-uniform sampler2D image;
-uniform bool textured;
-out vec4 outColor;
-void main() {
-  // Images are uploaded top row first; IFC texture coordinates have t up.
-  vec4 base = textured && plain < 0.5 ? tint * texture(image, vec2(st.x, 1.0 - st.y)) : tint;
-  vec3 n = normalize(cross(dFdx(world), dFdy(world)));
-  if (dot(n, eye - world) < 0.0) n = -n;
-  vec3 light = normalize(vec3(0.35, 0.25, 0.9));
-  float diffuse = max(dot(n, light), 0.0);
-  float rim = max(dot(n, normalize(eye - world)), 0.0);
-  float l = 0.38 + 0.45 * diffuse + 0.17 * rim;
-  outColor = vec4(base.rgb * l, base.a);
-}`;
-
-const PICK = (positions) => `#version 300 es
-precision highp float;
-precision highp int;
-in vec3 world;
-in vec4 tint;
-flat in uint id;
-layout(location = 0) out uint outId;
-${positions ? "layout(location = 1) out vec4 outPosition;" : ""}
-void main() {
-  outId = id + 1u;
-  ${positions ? "outPosition = vec4(world, 1.0);" : ""}
-}`;
-
-function program(vs, fs) {
-  const make = (type, src) => {
-    const s = gl.createShader(type);
-    gl.shaderSource(s, src);
-    gl.compileShader(s);
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
-    return s;
-  };
-  const p = gl.createProgram();
-  gl.attachShader(p, make(gl.VERTEX_SHADER, vs));
-  gl.attachShader(p, make(gl.FRAGMENT_SHADER, fs));
-  gl.bindAttribLocation(p, 0, "position");
-  gl.bindAttribLocation(p, 1, "color");
-  gl.bindAttribLocation(p, 2, "slot");
-  gl.bindAttribLocation(p, 3, "uv");
-  gl.linkProgram(p);
-  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
-  const u = (n) => gl.getUniformLocation(p, n);
-  return { p, viewProjection: u("viewProjection"), state: u("state"), eye: u("eye"), image: u("image"), textured: u("textured") };
-}
-
-const floatTargets = !!(gl && gl.getExtension("EXT_color_buffer_float"));
-const shade = gl && program(VERTEX, SHADE);
-const pick = gl && program(VERTEX, PICK(floatTargets));
+let renderer = null;
+const wanted = new URLSearchParams(location.search).get("renderer");
+const ready = (async () => {
+  if (wanted !== "webgl2") {
+    try {
+      renderer = await createGpuRenderer(canvas, (message) => status(`The GPU was lost (${message}): open the file again.`));
+    } catch (e) {
+      renderer = null;
+    }
+  }
+  if (!renderer && wanted !== "webgpu") renderer = createGlRenderer(canvas);
+  if (!renderer) $("drop").querySelector("span").textContent = "This browser has neither WebGPU nor WebGL2: the viewer cannot run here.";
+  return renderer;
+})();
 
 // --- Scene ----------------------------------------------------------------
 
-/// Batches on the GPU: vertex array, index count, transparency, texture.
-let batches = [];
-/// Textures on the GPU by IfcSurfaceTexture: a white pixel until the image
-/// is decoded.
-const textures = new Map();
-
-function textureEntry(id) {
-  let t = textures.get(id);
-  if (!t) {
-    const tex = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 255]));
-    t = { tex, repeat: [true, true], ready: false };
-    textures.set(id, t);
-  }
-  return t;
-}
-
-function wrap(t) {
-  gl.bindTexture(gl.TEXTURE_2D, t.tex);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, t.repeat[0] ? gl.REPEAT : gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, t.repeat[1] ? gl.REPEAT : gl.CLAMP_TO_EDGE);
-}
-
-async function addTexture(msg) {
-  const t = textureEntry(msg.id);
-  wrap(t);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-  try {
-    const image = await createImageBitmap(new Blob([msg.data], { type: msg.mime }));
-    if (textures.get(msg.id) !== t) return; // another model since
-    gl.bindTexture(gl.TEXTURE_2D, t.tex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
-    gl.generateMipmap(gl.TEXTURE_2D);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-    image.close();
-    t.ready = true;
-    redraw();
-  } catch (e) {
-    // An image the browser cannot decode: the pieces keep their colour.
-  }
-}
 /// Per slot: product id, entity, state.
 let products = [];
 let entities = [];
 let states = new Uint8Array(0);
-let stateTexture = null;
-let stateRows = 0;
 let stateDirty = false;
 const slotOf = new Map();
+/// Texts: slot, text, origin, axes x and y (scene coordinates), size,
+/// colour, path, alignment, font.
+let texts = [];
 let bounds = null;
 let origin = [0, 0, 0];
 let location_ = null;
 let selected = -1;
 let userMoved = false;
+/// The scenes opened so far: an image decoded for an earlier one is dropped.
+let generation = 0;
 
 function clearScene() {
-  for (const b of batches) {
-    gl.deleteVertexArray(b.vao);
-    for (const buf of b.buffers) gl.deleteBuffer(buf);
-  }
-  batches = [];
-  for (const t of textures.values()) gl.deleteTexture(t.tex);
-  textures.clear();
+  renderer?.clear();
   products = [];
   entities = [];
   states = new Uint8Array(0);
   slotOf.clear();
+  texts = [];
   bounds = null;
   slotBounds = new Float32Array(0);
   selected = -1;
   userMoved = false;
   stateDirty = true;
+  generation++;
 }
 
-function addBatch(msg) {
-  const vao = gl.createVertexArray();
-  gl.bindVertexArray(vao);
-  const buffer = (target, data) => {
-    const b = gl.createBuffer();
-    gl.bindBuffer(target, b);
-    gl.bufferData(target, data, gl.STATIC_DRAW);
-    return b;
-  };
-  const p = buffer(gl.ARRAY_BUFFER, msg.positions);
-  gl.enableVertexAttribArray(0);
-  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
-  const c = buffer(gl.ARRAY_BUFFER, msg.colors);
-  gl.enableVertexAttribArray(1);
-  gl.vertexAttribPointer(1, 4, gl.UNSIGNED_BYTE, true, 0, 0);
-  const s = buffer(gl.ARRAY_BUFFER, msg.slots);
-  gl.enableVertexAttribArray(2);
-  gl.vertexAttribIPointer(2, 1, gl.UNSIGNED_INT, 0, 0);
-  const buffers = [p, c, s];
-  if (msg.uv) {
-    buffers.push(buffer(gl.ARRAY_BUFFER, msg.uv));
-    gl.enableVertexAttribArray(3);
-    gl.vertexAttribPointer(3, 2, gl.FLOAT, false, 0, 0);
+async function addTexture(msg) {
+  const g = generation;
+  try {
+    const image = await createImageBitmap(new Blob([msg.data], { type: msg.mime }));
+    if (g === generation) {
+      await renderer.setImage(msg.id, image);
+      redraw();
+    }
+    image.close();
+  } catch (e) {
+    // An image the browser cannot decode: the pieces keep their colour.
   }
-  buffers.push(buffer(gl.ELEMENT_ARRAY_BUFFER, msg.indices));
-  gl.bindVertexArray(null);
-  batches.push({ vao, count: msg.indices.length, transparent: msg.transparent, texture: msg.uv ? msg.texture : null, buffers });
-  // The bounds grow with each batch, so the view can follow the loading;
-  // each product's own bounds serve fitting the selection or what is shown.
-  const P = msg.positions;
-  const S = msg.slots;
+}
+
+/// Grows the bounds of the scene and of each product with positions.
+function grow(P, S) {
   bounds ??= { lo: [Infinity, Infinity, Infinity], hi: [-Infinity, -Infinity, -Infinity] };
   for (let k = 0, v = 0; k < P.length; k += 3, v++) {
     const o = S[v] * 6;
@@ -223,6 +103,24 @@ function addBatch(msg) {
   }
   if (!userMoved) fit();
   redraw();
+}
+
+function addBatch(msg) {
+  renderer.addBatch(msg);
+  grow(msg.positions, msg.slots);
+}
+
+function addLines(msg) {
+  renderer.addLines(msg);
+  grow(msg.positions, msg.slots);
+}
+
+function addTexts(msg) {
+  for (const t of msg.texts) {
+    t.font = t.font ? `"${t.font.replace(/["\\]/g, "")}", ` : "";
+    texts.push(t);
+    grow(new Float32Array(t.origin), new Uint32Array([t.slot]));
+  }
 }
 
 /// Per slot: lowest x, y, z, then highest.
@@ -246,7 +144,7 @@ function addProducts(msg) {
   }
   const n = msg.first + msg.ids.length;
   if (states.length < n) {
-    const grown = new Uint8Array(Math.max(n, states.length * 2, ROW));
+    const grown = new Uint8Array(Math.max(n, states.length * 2, 4096));
     grown.set(states);
     grown.fill(SHOWN, states.length);
     states = grown;
@@ -256,23 +154,9 @@ function addProducts(msg) {
 }
 
 function uploadStates() {
-  if (!stateDirty) return;
+  if (!stateDirty || !renderer) return;
   stateDirty = false;
-  const rows = Math.max(1, Math.ceil(states.length / ROW));
-  const data = new Uint8Array(rows * ROW);
-  data.set(states);
-  if (!stateTexture || rows !== stateRows) {
-    if (stateTexture) gl.deleteTexture(stateTexture);
-    stateTexture = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, stateTexture);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R8UI, ROW, rows);
-    stateRows = rows;
-  }
-  gl.bindTexture(gl.TEXTURE_2D, stateTexture);
-  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, ROW, rows, gl.RED_INTEGER, gl.UNSIGNED_BYTE, data);
+  renderer.setStates(states);
 }
 
 // --- Camera ---------------------------------------------------------------
@@ -329,8 +213,10 @@ const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const unit = (a) => { const l = Math.hypot(...a) || 1; return a.map((v) => v / l); };
 
-/// The view-projection matrix (by column) and the camera axes.
-function matrices() {
+/// What the renderers need of the camera: the view matrix (by column),
+/// the field of view, aspect, near and far distances, the eye, and the
+/// camera axes.
+function frame() {
   const e = eye();
   const f = unit(sub(camera.target, e));
   let r = cross(f, [0, 0, 1]);
@@ -341,12 +227,19 @@ function matrices() {
   const s = size();
   const near = Math.max(camera.distance - s * 2, camera.distance * 0.001, 0.01);
   const far = camera.distance + s * 2;
-  const t = 1 / Math.tan(FOV / 2);
-  const aspect = canvas.width / canvas.height || 1;
-  const proj = [t / aspect, 0, 0, 0, 0, t, 0, 0, 0, 0, (far + near) / (near - far), -1, 0, 0, (2 * far * near) / (near - far), 0];
-  const m = new Array(16).fill(0);
-  for (let c = 0; c < 4; c++) for (let rr = 0; rr < 4; rr++) for (let k = 0; k < 4; k++) m[c * 4 + rr] += proj[k * 4 + rr] * view[c * 4 + k];
-  return { viewProjection: m, eye: e, right: r, up: u, forward: f };
+  const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+  return {
+    view,
+    fov: FOV,
+    aspect: canvas.width / canvas.height || 1,
+    near,
+    far,
+    eye: e,
+    right: r,
+    up: u,
+    forward: f,
+    background: dark ? [0.086, 0.086, 0.082] : [0.984, 0.984, 0.98],
+  };
 }
 
 // --- Drawing --------------------------------------------------------------
@@ -365,115 +258,87 @@ function resize() {
     canvas.width = w;
     canvas.height = h;
   }
-}
-
-function drawWith(prog, mats, opaqueOnly) {
-  gl.useProgram(prog.p);
-  gl.uniformMatrix4fv(prog.viewProjection, false, mats.viewProjection);
-  if (prog.eye) gl.uniform3fv(prog.eye, mats.eye);
-  gl.activeTexture(gl.TEXTURE0);
-  gl.bindTexture(gl.TEXTURE_2D, stateTexture);
-  gl.uniform1i(prog.state, 0);
-  // Two samplers of different kinds never share a unit.
-  if (prog.image) gl.uniform1i(prog.image, 1);
-  for (const pass of opaqueOnly ? [false] : [false, true]) {
-    if (pass) {
-      gl.enable(gl.BLEND);
-      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-      gl.depthMask(false);
-    }
-    for (const b of batches) {
-      if (!opaqueOnly && b.transparent !== pass) continue;
-      if (prog.textured) {
-        const t = b.texture === null ? null : textures.get(b.texture);
-        gl.uniform1i(prog.textured, t ? 1 : 0);
-        if (t) {
-          gl.activeTexture(gl.TEXTURE1);
-          gl.bindTexture(gl.TEXTURE_2D, t.tex);
-          gl.activeTexture(gl.TEXTURE0);
-        }
-      }
-      gl.bindVertexArray(b.vao);
-      gl.drawElements(gl.TRIANGLES, b.count, gl.UNSIGNED_INT, 0);
-    }
-    gl.disable(gl.BLEND);
-    gl.depthMask(true);
+  if (labels.width !== w || labels.height !== h) {
+    labels.width = w;
+    labels.height = h;
   }
-  gl.bindVertexArray(null);
 }
 
 function draw() {
   pending = false;
+  if (!renderer) return;
   resize();
   uploadStates();
-  const dark = matchMedia("(prefers-color-scheme: dark)").matches;
-  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-  gl.viewport(0, 0, canvas.width, canvas.height);
-  if (dark) gl.clearColor(0.086, 0.086, 0.082, 1);
-  else gl.clearColor(0.984, 0.984, 0.98, 1);
-  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-  if (!stateTexture) return;
-  gl.enable(gl.DEPTH_TEST);
-  gl.disable(gl.CULL_FACE);
-  drawWith(shade, matrices(), false);
+  const f = frame();
+  renderer.draw(f);
+  drawTexts(f);
+}
+
+// Texts at most drawn in a frame, and their smallest and largest height
+// on screen (pixels).
+const MAX_TEXTS = 5000;
+const MIN_PIXELS = 4;
+const MAX_PIXELS = 4000;
+const FONT = 64;
+
+/// Draws the texts shown, each in its own plane: its origin and the ends
+/// of its axes are projected, and the 2D canvas maps the text onto them.
+function drawTexts(f) {
+  ink.setTransform(1, 0, 0, 1, 0, 0);
+  ink.clearRect(0, 0, labels.width, labels.height);
+  if (texts.length === 0) return;
+  const t = 1 / Math.tan(f.fov / 2);
+  const W = labels.width, H = labels.height;
+  const v = f.view;
+  // Scene to screen pixels; null behind the near plane.
+  const screen = (p) => {
+    const x = v[0] * p[0] + v[4] * p[1] + v[8] * p[2] + v[12];
+    const y = v[1] * p[0] + v[5] * p[1] + v[9] * p[2] + v[13];
+    const z = v[2] * p[0] + v[6] * p[1] + v[10] * p[2] + v[14];
+    if (-z < f.near) return null;
+    return [((t / f.aspect) * x / -z + 1) * 0.5 * W, (1 - (t * y) / -z) * 0.5 * H];
+  };
+  let drawn = 0;
+  for (const text of texts) {
+    if (drawn >= MAX_TEXTS) break;
+    const st = states[text.slot];
+    if (st === HIDDEN) continue;
+    const o = text.origin, s = text.size;
+    // The direction of writing and the up of the characters.
+    let along = text.x, up = text.y;
+    if (text.path === "up") [along, up] = [text.y, text.x.map((c) => -c)];
+    else if (text.path === "down") [along, up] = [text.y.map((c) => -c), text.x];
+    const p0 = screen(o);
+    const pa = screen([o[0] + along[0] * s, o[1] + along[1] * s, o[2] + along[2] * s]);
+    const pu = screen([o[0] + up[0] * s, o[1] + up[1] * s, o[2] + up[2] * s]);
+    if (!p0 || !pa || !pu) continue;
+    const ax = pa[0] - p0[0], ay = pa[1] - p0[1];
+    const ux = pu[0] - p0[0], uy = pu[1] - p0[1];
+    const h = Math.hypot(ux, uy);
+    if (h < MIN_PIXELS || h > MAX_PIXELS) continue;
+    if (p0[0] < -W || p0[0] > 2 * W || p0[1] < -H || p0[1] > 2 * H) continue;
+    ink.setTransform(ax / FONT, ay / FONT, -ux / FONT, -uy / FONT, p0[0], p0[1]);
+    const c = st === SELECTED ? [38, 140, 255, 255] : text.color;
+    ink.fillStyle = `rgba(${c[0]},${c[1]},${c[2]},${c[3] / 255})`;
+    ink.font = `${FONT}px ${text.font}system-ui, sans-serif`;
+    const a = (text.alignment || "").toLowerCase();
+    ink.textAlign = a.includes("right") ? "right" : a.includes("middle") || a === "center" ? "center" : "left";
+    ink.textBaseline = a.startsWith("top") ? "top" : a.startsWith("center") || a.startsWith("middle") ? "middle" : a.startsWith("bottom") ? "bottom" : "alphabetic";
+    ink.fillText(text.text, 0, 0);
+    drawn++;
+  }
 }
 
 // --- Picking --------------------------------------------------------------
 
-let pickTarget = null;
-function pickAt(clientX, clientY) {
-  if (!stateTexture || batches.length === 0) return null;
-  const w = canvas.width, h = canvas.height;
-  if (!pickTarget || pickTarget.w !== w || pickTarget.h !== h) {
-    if (pickTarget) {
-      gl.deleteFramebuffer(pickTarget.fb);
-      for (const t of pickTarget.textures) gl.deleteTexture(t);
-      gl.deleteRenderbuffer(pickTarget.depth);
-    }
-    const fb = gl.createFramebuffer();
-    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
-    const tex = (format) => {
-      const t = gl.createTexture();
-      gl.bindTexture(gl.TEXTURE_2D, t);
-      gl.texStorage2D(gl.TEXTURE_2D, 1, format, w, h);
-      return t;
-    };
-    const textures = [tex(gl.R32UI)];
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, textures[0], 0);
-    if (floatTargets) {
-      textures.push(tex(gl.RGBA32F));
-      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, textures[1], 0);
-      gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
-    }
-    const depth = gl.createRenderbuffer();
-    gl.bindRenderbuffer(gl.RENDERBUFFER, depth);
-    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
-    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
-    pickTarget = { fb, textures, depth, w, h };
-  }
+/// The product and the point under a pointer, or null.
+async function pickAt(clientX, clientY) {
+  if (!renderer) return null;
   uploadStates();
-  gl.bindFramebuffer(gl.FRAMEBUFFER, pickTarget.fb);
-  gl.viewport(0, 0, w, h);
-  gl.clearBufferuiv(gl.COLOR, 0, new Uint32Array([0, 0, 0, 0]));
-  if (floatTargets) gl.clearBufferfv(gl.COLOR, 1, new Float32Array([0, 0, 0, 0]));
-  gl.clear(gl.DEPTH_BUFFER_BIT);
-  gl.enable(gl.DEPTH_TEST);
-  drawWith(pick, matrices(), true);
   const rect = canvas.getBoundingClientRect();
-  const x = Math.floor(((clientX - rect.left) / rect.width) * w);
-  const y = h - 1 - Math.floor(((clientY - rect.top) / rect.height) * h);
-  gl.readBuffer(gl.COLOR_ATTACHMENT0);
-  const id = new Uint32Array(4);
-  gl.readPixels(x, y, 1, 1, gl.RGBA_INTEGER, gl.UNSIGNED_INT, id);
-  let point = null;
-  if (floatTargets && id[0] > 0) {
-    gl.readBuffer(gl.COLOR_ATTACHMENT1);
-    const p = new Float32Array(4);
-    gl.readPixels(x, y, 1, 1, gl.RGBA, gl.FLOAT, p);
-    if (p[3] > 0) point = [p[0], p[1], p[2]];
-  }
-  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-  return id[0] > 0 ? { slot: id[0] - 1, point } : null;
+  const x = ((clientX - rect.left) / rect.width) * canvas.width;
+  const y = ((clientY - rect.top) / rect.height) * canvas.height;
+  return renderer.pick(frame(), x, y);
 }
 
 // --- Selection and visibility --------------------------------------------
@@ -632,9 +497,9 @@ function status(text) {
   $("status").textContent = text;
 }
 
-function openFile(file) {
-  if (!gl) {
-    status("This browser has no WebGL2.");
+async function openFile(file) {
+  if (!(await ready)) {
+    status("This browser has neither WebGPU nor WebGL2.");
     return;
   }
   worker?.terminate();
@@ -662,6 +527,7 @@ function openFile(file) {
       coordinates: $("coordinates").value,
       openings: $("openings").checked,
       spaces: $("spaces").checked,
+      drawings: $("drawings").checked,
       memory_mib: memory,
     },
   });
@@ -686,17 +552,19 @@ function onMessage(event) {
     addProducts(m);
   } else if (m.type === "batch") {
     addBatch(m);
+  } else if (m.type === "lines") {
+    addLines(m);
+  } else if (m.type === "texts") {
+    addTexts(m);
   } else if (m.type === "texture") {
     addTexture(m);
   } else if (m.type === "repeat") {
-    const t = textureEntry(m.id);
-    if (m.repeat) t.repeat = m.repeat;
-    wrap(t);
+    if (m.repeat) renderer.setRepeat(m.id, m.repeat);
   } else if (m.type === "done") {
     origin = m.origin;
     const seconds = ((performance.now() - opened) / 1000).toFixed(1);
     const rows = [...$("model-info").children].reduce((acc, el, i, all) => (i % 2 ? acc : [...acc, [el.textContent, all[i + 1].textContent]]), []);
-    rows.push(["Products", m.products.toLocaleString("en-US")], ["Triangles", m.triangles.toLocaleString("en-US")], ["Origin", origin.map((v) => fmt(v, 0)).join(", ")], ["Loaded in", `${seconds} s`]);
+    rows.push(["Products", m.products.toLocaleString("en-US")], ["Triangles", m.triangles.toLocaleString("en-US")], ["Drawing", `${m.lines.toLocaleString("en-US")} lines, ${m.texts.toLocaleString("en-US")} texts, ${m.lights.toLocaleString("en-US")} lights`], ["Renderer", renderer.name], ["Origin", origin.map((v) => fmt(v, 0)).join(", ")], ["Loaded in", `${seconds} s`]);
     fill("model-info", rows);
     status(`${m.products.toLocaleString("en-US")} products, ${m.triangles.toLocaleString("en-US")} triangles in ${seconds} s${m.errors.length ? `, ${m.errors.length} problems` : ""}`);
     if (m.errors.length) {
@@ -774,7 +642,7 @@ canvas.addEventListener("pointermove", (e) => {
 });
 
 function pan(dx, dy) {
-  const { right, up } = matrices();
+  const { right, up } = frame();
   const k = (2 * camera.distance * Math.tan(FOV / 2)) / canvas.clientHeight;
   for (let a = 0; a < 3; a++) camera.target[a] += (-right[a] * dx + up[a] * dy) * k;
 }
@@ -783,9 +651,10 @@ const endPointer = (e) => {
   pointers.delete(e.pointerId);
   if (pointers.size === 0 && gesture) {
     if (gesture.moved < 6 && e.type === "pointerup" && e.button === 0) {
-      const hit = pickAt(e.clientX, e.clientY);
-      select(hit ? hit.slot : -1);
-      showPoint(hit?.point ?? null);
+      pickAt(e.clientX, e.clientY).then((hit) => {
+        select(hit ? hit.slot : -1);
+        showPoint(hit?.point ?? null);
+      });
     }
     gesture = null;
   }
@@ -794,8 +663,8 @@ canvas.addEventListener("pointerup", endPointer);
 canvas.addEventListener("pointercancel", endPointer);
 canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 
-canvas.addEventListener("dblclick", (e) => {
-  const hit = pickAt(e.clientX, e.clientY);
+canvas.addEventListener("dblclick", async (e) => {
+  const hit = await pickAt(e.clientX, e.clientY);
   if (hit?.point) {
     camera.target = hit.point;
     camera.distance = Math.max(camera.distance * 0.6, size() * 0.01);
@@ -863,6 +732,11 @@ for (const target of [drop, canvas]) {
 }
 window.addEventListener("resize", redraw);
 matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", redraw);
-if (!gl) $("drop").querySelector("span").textContent = "This browser has no WebGL2: the viewer cannot run here.";
 // For automated checks: the camera, the scene and the selection.
-window.ifcforgeViewer = { camera, fit, topView, select, pickAt, get products() { return products.length; }, get batches() { return batches.length; } };
+window.ifcforgeViewer = {
+  camera, fit, topView, select, pickAt, ready,
+  get renderer() { return renderer?.name ?? null; },
+  get products() { return products.length; },
+  get batches() { return renderer?.batches ?? 0; },
+  get texts() { return texts.length; },
+};

@@ -26,7 +26,7 @@ if command -v sha256sum >/dev/null; then
 else
   STAMP=$(cat "$WASM" "$FFI" web/*.js bindings/javascript/ifcforge.mjs | shasum -a 256 | cut -c1-12)
 fi
-for f in app.js worker.js convert.js engine.js view.js view-worker.js; do
+for f in app.js worker.js convert.js engine.js view.js view-worker.js render-gpu.js render-gl.js; do
   sed "s/__BUILD__/$STAMP/g" "web/$f" > "$OUT/$f"
 done
 cp bindings/javascript/ifcforge.mjs "$OUT/"

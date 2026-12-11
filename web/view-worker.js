@@ -7,7 +7,9 @@
 // (map coordinates when the file is georeferenced, minus a rounded origin
 // so 32-bit positions keep their precision) and packed into large batches
 // that are handed to the page, which uploads them to the GPU and forgets
-// them. The model stays open to answer questions about picked products.
+// them. Drawings go the same way: lines in batches of their own, texts
+// placed in the scene's coordinates, and a small cross at each light. The
+// model stays open to answer questions about picked products.
 
 import { openSpill } from "./ifcforge.mjs?v=__BUILD__";
 import { engine, reset, schemasFor, start, step } from "./engine.js?v=__BUILD__";
@@ -58,6 +60,58 @@ class Batch {
   }
 }
 
+/// A batch of line segments: positions, colours, slots, two indices a
+/// segment.
+class LineBatch {
+  constructor() {
+    this.size = BATCH >> 2;
+    this.positions = new Float32Array(this.size * 3);
+    this.colors = new Uint8Array(this.size * 4);
+    this.slots = new Uint32Array(this.size);
+    this.indices = new Uint32Array(this.size * 2);
+    this.vertices = 0;
+    this.segments = 0;
+  }
+  send() {
+    if (this.vertices === 0) return;
+    const p = this.positions.slice(0, this.vertices * 3);
+    const c = this.colors.slice(0, this.vertices * 4);
+    const s = this.slots.slice(0, this.vertices);
+    const i = this.indices.slice(0, this.segments * 2);
+    postMessage({ type: "lines", positions: p, colors: c, slots: s, indices: i }, [p.buffer, c.buffer, s.buffer, i.buffer]);
+    this.vertices = 0;
+    this.segments = 0;
+  }
+  /// Adds a polyline of points already in the scene's coordinates.
+  add(points, rgba, slot) {
+    const n = points.length / 3;
+    if (n < 2) return;
+    if (n > this.size) return;
+    if (this.vertices + n > this.size) this.send();
+    const base = this.vertices;
+    this.positions.set(points, base * 3);
+    for (let k = 0; k < n; k++) {
+      this.colors.set(rgba, (base + k) * 4);
+      this.slots[base + k] = slot;
+    }
+    for (let k = 0; k + 1 < n; k++) {
+      this.indices[(this.segments + k) * 2] = base + k;
+      this.indices[(this.segments + k) * 2 + 1] = base + k + 1;
+    }
+    this.vertices += n;
+    this.segments += n - 1;
+  }
+}
+
+const rgba8 = (c) => [0, 1, 2, 3].map((k) => Math.round(Math.min(1, Math.max(0, c[k])) * 255));
+// Drawn lines with no colour, and the crosses marking lights.
+const LINE = [38, 38, 38, 255];
+const LIGHT = [245, 179, 1, 255];
+// The half size of a light's cross and the height of a text with no size
+// (metres).
+const LIGHT_SIZE = 0.15;
+const TEXT_SIZE = 0.25;
+
 async function release() {
   try { model?.free(); } catch (e) {}
   model = null;
@@ -86,12 +140,19 @@ async function open(file, options) {
   }
   const memoryBudget = options.memory_mib ? options.memory_mib * 1024 * 1024 : 0;
   model = ifc.open(file, schemas, { memoryBudget, progress: engine });
-  const geometry = { coordinates: options.coordinates || "map", openings: options.openings !== false, spaces: !!options.spaces };
+  const geometry = { coordinates: options.coordinates || "map", openings: options.openings !== false, spaces: !!options.spaces, drawings: options.drawings !== false };
   const location = model.location(geometry);
   postMessage({ type: "model", name: file.name, schema: model.schema, instances: model.count, location, version: ifc.version });
 
   const opaque = new Batch(false);
   const clear = new Batch(true);
+  const lineBatch = new LineBatch();
+  let texts = [];
+  let lineCount = 0, textCount = 0, lightCount = 0;
+  const flushTexts = () => {
+    if (texts.length) postMessage({ type: "texts", texts });
+    texts = [];
+  };
   // Textured batches by texture and transparency, and whether each
   // texture's image could be read (it is sent to the page once).
   const texturedBatches = new Map();
@@ -128,7 +189,7 @@ async function open(file, options) {
   };
   model.streamGeometry((shape) => {
     for (const e of shape.errors) if (errors.length < 1000) errors.push({ product: shape.product, ...e });
-    if (shape.pieces.length === 0) return;
+    if (shape.pieces.length === 0 && shape.lines.length === 0 && shape.texts.length === 0 && shape.lights.length === 0) return;
     const m = shape.placement;
     // The origin: the first product's position, rounded to 100 m, so every
     // coordinate the GPU sees is small.
@@ -195,9 +256,66 @@ async function open(file, options) {
       target.triangles += t;
       triangles += t;
     }
+    // Drawings, in the scene's coordinates.
+    const place = (x, y, z) => [
+      m[0] * x + m[4] * y + m[8] * z + tx,
+      m[1] * x + m[5] * y + m[9] * z + ty,
+      m[2] * x + m[6] * y + m[10] * z + tz,
+    ];
+    const turn = (x, y, z) => [m[0] * x + m[4] * y + m[8] * z, m[1] * x + m[5] * y + m[9] * z, m[2] * x + m[6] * y + m[10] * z];
+    const grow = (p) => {
+      for (let a = 0; a < 3; a++) {
+        if (p[a] < lo[a]) lo[a] = p[a];
+        if (p[a] > hi[a]) hi[a] = p[a];
+      }
+    };
+    for (const line of shape.lines) {
+      const src = line.points;
+      const out = new Float32Array(src.length);
+      for (let k = 0; k < src.length; k += 3) {
+        const w = place(src[k], src[k + 1], src[k + 2]);
+        out.set(w, k);
+        grow(w);
+      }
+      lineBatch.add(out, line.color ? rgba8(line.color) : LINE, slot);
+      lineCount++;
+    }
+    for (const t of shape.texts) {
+      const q = t.placement;
+      const at = place(q[12], q[13], q[14]);
+      grow(at);
+      texts.push({
+        slot,
+        text: t.text,
+        origin: at,
+        x: turn(q[0], q[1], q[2]),
+        y: turn(q[4], q[5], q[6]),
+        size: t.size ?? (t.extent ? Math.min(t.extent[1], TEXT_SIZE) : TEXT_SIZE),
+        color: t.color ? rgba8(t.color) : LINE,
+        path: t.path,
+        alignment: t.alignment,
+        font: t.font,
+      });
+      textCount++;
+      if (texts.length >= 4096) flushTexts();
+    }
+    for (const l of shape.lights) {
+      lightCount++;
+      if (l.kind === "ambient" || l.kind === "directional") continue;
+      const c = place(l.position[0], l.position[1], l.position[2]);
+      grow(c);
+      for (let a = 0; a < 3; a++) {
+        const p = new Float32Array([...c, ...c]);
+        p[a] -= LIGHT_SIZE;
+        p[3 + a] += LIGHT_SIZE;
+        lineBatch.add(p, LIGHT, slot);
+      }
+    }
     if (slots.length >= 4096) flushSlots();
   }, { ...geometry, progress: engine });
   flushSlots();
+  flushTexts();
+  lineBatch.send();
   opaque.send();
   clear.send();
   for (const b of texturedBatches.values()) b.send();
@@ -205,6 +323,9 @@ async function open(file, options) {
     type: "done",
     products: next,
     triangles,
+    lines: lineCount,
+    texts: textCount,
+    lights: lightCount,
     origin: origin ?? [0, 0, 0],
     bounds: next ? { lo, hi } : null,
     errors,

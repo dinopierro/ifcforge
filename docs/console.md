@@ -26,8 +26,8 @@ Download the archive for your system from the [latest release](https://github.co
 Extract the archive and run the program from a terminal (Terminal on macOS, PowerShell or Command Prompt on Windows):
 
 ```bash
-tar xzf ifcforge-0.3.1-macos-universal.tar.gz
-cd ifcforge-0.3.1-macos-universal
+tar xzf ifcforge-0.4.0-macos-universal.tar.gz
+cd ifcforge-0.4.0-macos-universal
 ./ifcforge --version
 ```
 

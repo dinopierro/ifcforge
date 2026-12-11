@@ -86,3 +86,6 @@ table.cov td.part b{color:var(--warn)}
 table.cov.api tfoot td{font-weight:400;color:var(--mute);font-size:13px}
 .modes .mode-here{align-self:center;padding:8px 14px;font-weight:600;border-bottom:2px solid var(--accent);color:var(--fg)}
 .modes a.mode-link.page{margin-left:0;padding:8px 14px}
+.example a{color:var(--accent)}
+.example ifc-viewer{margin-top:12px}
+@media (max-width:700px){.example ifc-viewer{height:340px!important}}

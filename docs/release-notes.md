@@ -1,13 +1,16 @@
-ifcforge 0.3.1 fixes the 3D viewer on phones and tablets. Everything else is as in 0.3.0, whose notes follow.
+ifcforge 0.4.0 lets programs write IFC models and their geometry, from any language, and puts the 3D viewer on any web page.
 
-## Fixed in 0.3.1
+## New in 0.4.0
 
-- On iPhone and iPad, IFC files (`.ifc`, `.ifcXML`, `.ifcZIP`) could not be picked in the viewer: the system greys out extensions it does not know. The viewer now accepts any file there and detects the format from the content, as the checking page already did.
-- On narrow screens the viewer's status line was hidden, so neither the progress of loading nor an error could be seen. It now shows below the buttons, and a file that is not IFC says so.
+- **Authoring** (`ifcforge-author`): one call each for the project structure, storeys and spaces, elements with their placement, shape and containment, openings and their fillings, colours, property sets and georeferencing. The same calls write valid IFC2x3, IFC4 and IFC4.3 models: what differs between versions is read from the schema. Lengths are in metres. See [authoring](https://github.com/dinopierro/ifcforge/blob/main/docs/authoring.md).
+- **Geometry from primitives**: blocks, cylinders, cones, spheres and pyramids; extrusions, revolutions, sweeps along a curve and pipes; polylines, circles and arcs, NURBS curves and composite curves as profiles and paths; NURBS surfaces, advanced breps with shared edges, faceted breps with holes; moved and scaled copies, mapped instances, Booleans, half spaces and clipping; the volume, area, bounds and mesh of any item. Each is written as the exact IFC entity, with sampled stand-ins and a note where IFC2x3 lacks it. See [geometry from primitives](https://github.com/dinopierro/ifcforge/blob/main/docs/authoring.md#geometry-from-primitives).
+- **Mesh Booleans and coordinate reference systems in every binding**: the exact Booleans that cut openings, on any two triangle meshes, and the EPSG functions of `ifcforge crs`, from C, Python, .NET and JavaScript.
+- **The viewer on any web page**: two lines of HTML show an IFC file in 3D on any site with the `<ifc-viewer>` element. The snippet decides the background colour; the file is read in the visitor's browser and sent to no server. See [put the viewer on any web page](https://github.com/dinopierro/ifcforge/blob/main/docs/web.md#put-the-viewer-on-any-web-page) and the [embedding page](https://dinopierro.github.io/ifcforge/embed.html).
+- **Viewer**: a loading card in the middle with one progress bar for the download, the reading and the meshing, and the reason when a file cannot be shown; a background colour option; full screen; `view.html?src=` opens a file from an address. The home page shows a ten-storey demo building written with the authoring API: 1,157 products in 800 KB, shown in about a third of a second.
 
-## 0.3.0
+## In 0.3
 
-ifcforge 0.3.0 adds the geometry engine and a 3D viewer, runs the buildingSMART validation rules natively, and knows the coordinate reference systems of the EPSG Dataset. Everything runs in the console, in the browser (WebAssembly) and from Rust, C, Python, .NET and JavaScript, within a memory budget.
+ifcforge 0.3.0 added the geometry engine, a 3D viewer, the buildingSMART validation rules run natively and the coordinate reference systems of the EPSG Dataset; 0.3.1 made the viewer work on phones and tablets. Everything runs in the console, in the browser (WebAssembly) and from Rust, C, Python, .NET and JavaScript, within a memory budget.
 
 ### New in 0.3.0
 
@@ -49,6 +52,7 @@ The IFC schemas are copyrighted by buildingSMART and are not included: they are 
 
 ## Documentation
 
+- [Authoring](https://github.com/dinopierro/ifcforge/blob/main/docs/authoring.md)
 - [Geometry](https://github.com/dinopierro/ifcforge/blob/main/docs/geometry.md)
 - [buildingSMART rules](https://github.com/dinopierro/ifcforge/blob/main/docs/rules.md)
 - [Coordinate reference systems](https://github.com/dinopierro/ifcforge/blob/main/docs/crs.md)

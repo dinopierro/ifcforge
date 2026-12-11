@@ -15,6 +15,12 @@
     <p class="sub">Check and convert IFC files (STEP, ifcXML, ifcZIP) in your browser, between formats and between schema versions, and view them in 3D. The file never leaves your device: it is read here, a slice at a time, by a WebAssembly module.</p>
   </header>
 
+  <section class="panel example" aria-labelledby="example-title">
+    <h2 id="example-title">A model in 3D</h2>
+    <p class="muted">A ten-storey office building of 1,157 products, written with ifcforge's authoring API and read here by the same engine that checks your files. Drag to orbit, scroll or pinch to zoom, click a product to select it. <a href="view.html">Open your own file</a>, or <a href="embed.html">put this viewer on your site</a>.</p>
+    <ifc-viewer src="demo.ifc" background="#ffffff" style="height: 420px"></ifc-viewer>
+  </section>
+
   <nav class="modes" role="tablist" aria-label="What to do">
     <button id="mode-check" class="on" role="tab" aria-selected="true" aria-controls="opt-check">Check</button>
     <button id="mode-convert" role="tab" aria-selected="false" aria-controls="opt-convert">Convert</button>
@@ -103,6 +109,7 @@
 
   <footer>ifcforge <span id="version"></span> &middot; <a href="coverage.html">coverage of the standard</a> &middot; <a href="https://github.com/dinopierro/ifcforge">source code</a> &middot; AGPL-3.0-only</footer>
 </main>
+<script src="embed.js?v=__BUILD__"></script>
 <script src="app.js"></script>
 </body>
 </html>

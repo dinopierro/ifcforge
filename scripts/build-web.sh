@@ -30,7 +30,7 @@ for f in app.js worker.js convert.js engine.js embed.js view.js view-worker.js r
   sed "s/__BUILD__/$STAMP/g" "web/$f" > "$OUT/$f"
 done
 cp bindings/javascript/ifcforge.mjs "$OUT/"
-sed -i.bak "s/app.js\"/app.js?v=$STAMP\"/" "$OUT/index.html" && rm -f "$OUT/index.html.bak"
+sed -i.bak -e "s/app.js\"/app.js?v=$STAMP\"/" -e "s/__BUILD__/$STAMP/g" "$OUT/index.html" && rm -f "$OUT/index.html.bak"
 sed -i.bak "s/view.js\"/view.js?v=$STAMP\"/" "$OUT/view.html" && rm -f "$OUT/view.html.bak"
 sed "s/__BUILD__/$STAMP/g" web/embed.html > "$OUT/embed.html"
 echo "web application in $OUT"

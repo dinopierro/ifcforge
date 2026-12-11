@@ -85,6 +85,13 @@ The schemas of the source, the target and the generations in between must be ava
 
 `ifc_model_geometry_write` and `ifc_model_geometry_write_to` write every product's geometry as GLB (`IFC_GEOMETRY_GLB`) or OBJ (`IFC_GEOMETRY_OBJ`), in memory or streamed, with progress stage `"geometry"`. `ifc_model_geometry_stream` streams every product's shape in a compact binary format, a product at a time, for viewers and large models; the format is described in the header. `ifc_model_geometry_json` gives the shapes of chosen products (or all of them) as JSON, to be drawn or processed by the host in batches. `ifc_model_location_json` gives the units, the georeferencing and the site. `ifc_model_texture` gives the image (PNG or JPEG) of a texture named by a piece. Each takes options as JSON or NULL: `{"coordinates": "map" | "project", "tolerance": 0.001, "angle": 0.2, "openings": true, "spaces": false, "drawings": true, "textureDir": "<folder>"}`. See [geometry](geometry.md).
 
+## Authoring, meshes and coordinate reference systems
+
+- `ifc_model_author_json(m, op, args)` runs a high-level authoring operation (`project`, `spatial`, `extrusion`, `mesh`, `element`, `opening`, `fill`, `color`, `properties`, `georeference`, `setup`) with its arguments as JSON, and returns the ids it created. Lengths are in metres. See [authoring](authoring.md).
+- `ifc_model_mesh_json(m, product, options)` gives a product's shape as one triangle mesh: `{"positions", "indices", "closed", "volume", "area"}`.
+- `ifc_mesh_boolean_json(a, b, op)` gives `a op b` of two such meshes (`difference`, `union`, `intersection`).
+- `ifc_crs_json(op, args)` gives the coordinate reference systems of the EPSG Dataset: `info`, `find`, `toLatLon`, `toMap`, `mapConversion` (see [crs](crs.md)).
+
 ## WebAssembly
 
 The same functions are exported by `ifcforge.wasm`; its only imports are the optional host functions above (`progress`, `read`, `spill_write`, `spill_read`, `write`). Hosts place inputs in the module's memory with `ifc_alloc` and free them with `ifc_dealloc`; `ifc_model_open_buffer` opens a file placed this way without copying it. The JavaScript binding ([bindings.md](bindings.md)) does all of this.

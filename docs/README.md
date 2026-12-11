@@ -9,6 +9,7 @@
 | [The report](report.md) | What the HTML and JSON reports contain: verdict, checks, rules, buildingSMART rules, geometry, what was read, problems. |
 | [buildingSMART rules](rules.md) | The normative rules of the buildingSMART Validation Service, run natively: how, in the report, conformance of every rule. |
 | [Coverage](coverage.md) | What is read, written, validated and migrated for IFC2x3, IFC4 and IFC4.3 (and the other releases), how it is verified, and the limits of the formats. |
+| [Authoring](authoring.md) | High-level authoring from every language: project structure, elements, extrusions, meshes, openings, colours, property sets, georeferencing; mesh Booleans; coordinate reference systems. |
 | [Model runtime](model.md) | Open, navigate, edit, validate, write and migrate models (Rust): API, migration between schema versions, measurements. |
 | [C API](c-api.md) | The `ifcforge.h` library for any language, and as WebAssembly. |
 | [Bindings](bindings.md) | Python, .NET and JavaScript packages. |

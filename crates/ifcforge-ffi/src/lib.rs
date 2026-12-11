@@ -11,7 +11,10 @@
 
 pub mod json;
 
+mod extra;
 mod ffi;
+
+pub use extra::{author_json, crs_json, mesh_boolean_json, product_mesh_json};
 
 use std::fmt::Write as _;
 use std::rc::Rc;
@@ -66,6 +69,17 @@ pub struct Schemas {
 #[derive(Debug)]
 pub struct Handle {
     pub model: Model,
+    /// What authoring keeps between calls (`GlobalId`s, relations).
+    pub author: ifcforge_author::Author,
+}
+
+impl Handle {
+    pub fn new(model: Model) -> Self {
+        Handle {
+            model,
+            author: ifcforge_author::Author::default(),
+        }
+    }
 }
 
 /// Receives the stage name, work done, total (0 when unknown) and detail.
@@ -130,9 +144,11 @@ pub fn open(
     if let Some(spill) = &schemas.spill {
         options.spill = Some(spill.clone());
     }
-    Ok(Handle {
-        model: Model::open_source(source, &mut schemas.lib, options)?,
-    })
+    Ok(Handle::new(Model::open_source(
+        source,
+        &mut schemas.lib,
+        options,
+    )?))
 }
 
 pub fn new_model(schemas: &mut Schemas, schema: &str, budget: u64) -> Result<Handle> {
@@ -147,9 +163,7 @@ pub fn new_model(schemas: &mut Schemas, schema: &str, budget: u64) -> Result<Han
     if let Some(spill) = &schemas.spill {
         options.spill = Some(spill.clone());
     }
-    Ok(Handle {
-        model: Model::new_with(ir, options),
-    })
+    Ok(Handle::new(Model::new_with(ir, options)))
 }
 
 /// A model migrated to another schema version, and the migration report
@@ -186,7 +200,7 @@ pub fn migrate(
         report.set_validation(&v, 100);
     }
     let (json, html) = (report.to_json(), report.to_html());
-    Ok((Handle { model }, json, html))
+    Ok((Handle::new(model), json, html))
 }
 
 /// What migrating a model of schema `from` to `to` changes, from the two

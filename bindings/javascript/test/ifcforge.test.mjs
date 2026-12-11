@@ -370,3 +370,44 @@ test("migrating between schema versions", () => {
     m.free();
   }
 });
+
+test("authoring, mesh Booleans and coordinate reference systems", () => {
+  const cube = {
+    positions: new Float64Array([-1, -1, -1, 1, -1, -1, 1, 1, -1, -1, 1, -1, -1, -1, 1, 1, -1, 1, 1, 1, 1, -1, 1, 1]),
+    indices: new Uint32Array([0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7]),
+  };
+  for (const schema of ["IFC2X3", "IFC4", "IFC4X3"]) {
+    const m = ifc.create(schemas, schema);
+    try {
+      const a = m.author;
+      const ids = a.project({ name: "Test", unit: "mm" });
+      assert.equal(ids.storeys.length, 1);
+      const body = a.extrusion({ profile: { rectangle: [5, 0.3] }, depth: 3 });
+      const wall = a.element({ entity: "IfcWall", items: [body.item], predefinedType: "SOLIDWALL" });
+      const hole = a.extrusion({ profile: { rectangle: [1, 0.5] }, depth: 2 });
+      a.opening({ host: wall.element, items: [hole.item], placement: { location: [0, 0, 0.5] } });
+      a.color({ items: [body.item], color: [0.8, 0.8, 0.8] });
+      a.properties({ objects: [wall.element], name: "Pset_WallCommon", properties: { IsExternal: true } });
+      const geo = a.georeference({ crs: 32632, latitude: 45.07, longitude: 7.69, trueNorth: 10 });
+      assert.ok(geo.eastings > 390000);
+      const mesh = m.mesh(wall.element, { coordinates: "project" });
+      assert.ok(Math.abs(mesh.volume - 3.9) < 1e-6, `wall volume ${mesh.volume}`);
+      const cut = ifc.meshBoolean(mesh, cube, "difference");
+      assert.ok(cut.closed);
+      const item = a.mesh({ positions: cut.positions, indices: cut.indices });
+      const proxy = a.element({ entity: "IfcBuildingElementProxy", items: [item.item], placement: { absolute: true } });
+      assert.ok(Math.abs(m.mesh(proxy.element, { coordinates: "project" }).volume - cut.volume) < 1e-6);
+      assert.ok(m.validate().valid);
+      assert.throws(() => a.run("nothing"), (e) => e instanceof IfcError && e.kind === "argument");
+    } finally {
+      m.free();
+    }
+  }
+  assert.equal(ifc.crs.toMap("EPSG:32632", 45, 9).easting, 500000);
+  assert.equal(ifc.crs.info(32632).kind, "Projected CRS");
+  assert.equal(ifc.crs.find(45.07, 7.69).utm.code, 32632);
+  const there = ifc.crs.toMap(32632, 45.07, 7.69);
+  const back = ifc.crs.toLatLon(32632, there.easting, there.northing);
+  assert.ok(Math.abs(back.latitude - 45.07) < 1e-9);
+  assert.equal(ifc.crs.mapConversion("EPSG:32632", 45.07, 7.69, { unit: "mm" }).mapConversion.scale, 0.001);
+});

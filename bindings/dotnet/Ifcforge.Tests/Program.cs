@@ -235,6 +235,47 @@ using (var fresh = Model.New(schemas, "IFC4X3_ADD2"))
     Throws(3, () => m.Migrate("IFC9"), "unknown migration target");
 }
 
+// Authoring, mesh Booleans and coordinate reference systems.
+{
+    var cube = new JsonObject
+    {
+        ["positions"] = new JsonArray(-1, -1, -1, 1, -1, -1, 1, 1, -1, -1, 1, -1, -1, -1, 1, 1, -1, 1, 1, 1, 1, -1, 1, 1),
+        ["indices"] = new JsonArray(0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7),
+    };
+    foreach (var schema in new[] { "IFC2X3", "IFC4", "IFC4X3" })
+    {
+        using var m = Model.New(schemas, schema);
+        var a = m.Author;
+        var ids = a.Project(new { Name = "Test", Unit = "mm" });
+        Check(ids["storeys"]!.AsArray().Count == 1, $"{schema}: project");
+        var body = a.Extrusion(new { Profile = new { Rectangle = new[] { 5.0, 0.3 } }, Depth = 3.0 });
+        var wall = a.Element(new { Entity = "IfcWall", Items = new[] { (ulong)body["item"]! }, PredefinedType = "SOLIDWALL" });
+        var hole = a.Extrusion(new { Profile = new { Rectangle = new[] { 1.0, 0.5 } }, Depth = 2.0 });
+        a.Opening(new { Host = (ulong)wall["element"]!, Items = new[] { (ulong)hole["item"]! }, Placement = new { Location = new[] { 0.0, 0.0, 0.5 } } });
+        a.Color(new { Items = new[] { (ulong)body["item"]! }, Color = new[] { 0.8, 0.8, 0.8 } });
+        a.Properties(new { Objects = new[] { (ulong)wall["element"]! }, Name = "Pset_WallCommon", Properties = new Dictionary<string, object> { ["IsExternal"] = true } });
+        var geo = a.Georeference(new { Crs = "EPSG:32632", Latitude = 45.07, Longitude = 7.69, TrueNorth = 10.0 });
+        Check((double)geo["eastings"]! > 390000, $"{schema}: georeference");
+        var mesh = m.Mesh((ulong)wall["element"]!, new GeometryOptions { Coordinates = "project" });
+        Check(Math.Abs((double)mesh["volume"]! - 3.9) < 1e-6, $"{schema}: wall volume {mesh["volume"]}");
+        var cut = Ifc.MeshBoolean(mesh, cube, "difference");
+        Check((bool)cut["closed"]!, $"{schema}: Boolean closed");
+        var item = a.Mesh(new JsonObject { ["positions"] = cut["positions"]!.DeepClone(), ["indices"] = cut["indices"]!.DeepClone() });
+        var proxy = a.Element(new { Entity = "IfcBuildingElementProxy", Items = new[] { (ulong)item["item"]! }, Placement = new { Absolute = true } });
+        var back = m.Mesh((ulong)proxy["element"]!, new GeometryOptions { Coordinates = "project" });
+        Check(Math.Abs((double)back["volume"]! - (double)cut["volume"]!) < 1e-6, $"{schema}: mesh written back");
+        Check((bool)m.Validate()["valid"]!, $"{schema}: authored model valid");
+        Throws(8, () => a.Run("nothing"), "unknown authoring operation");
+    }
+    Check((double)Crs.ToMap("EPSG:32632", 45, 9)["easting"]! == 500000, "CRS to map");
+    Check((string)Crs.Info("32632")["kind"]! == "Projected CRS", "CRS info");
+    Check((int)Crs.Find(45.07, 7.69)["utm"]!["code"]! == 32632, "CRS find");
+    var there = Crs.ToMap("EPSG:32632", 45.07, 7.69);
+    var latlon = Crs.ToLatLon("EPSG:32632", (double)there["easting"]!, (double)there["northing"]!);
+    Check(Math.Abs((double)latlon["latitude"]! - 45.07) < 1e-9, "CRS round trip");
+    Check((double)Crs.MapConversion("EPSG:32632", 45.07, 7.69, unit: "mm")["mapConversion"]!["scale"]! == 0.001, "map conversion");
+}
+
 if (failures > 0)
 {
     Console.Error.WriteLine($"{failures} checks failed");

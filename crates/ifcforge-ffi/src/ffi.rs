@@ -1507,6 +1507,60 @@ pub extern "C" fn ifc_model_location_json(m: *const c_void, options: *const c_ch
     })
 }
 
+/// Runs the authoring operation `op` (`project`, `element`, ...) with its
+/// arguments as JSON; returns the ids it created as JSON (free the
+/// string).
+#[unsafe(no_mangle)]
+pub extern "C" fn ifc_model_author_json(
+    m: *mut c_void,
+    op: *const c_char,
+    args: *const c_char,
+) -> *mut c_char {
+    guard(std::ptr::null_mut(), || {
+        let op = text(op, "op")?;
+        let args = optional_text(args, "args")?.unwrap_or("");
+        give_text(crate::author_json(model_mut(m)?, op, args)?)
+    })
+}
+
+/// Coordinate reference systems of the EPSG Dataset: `op` is `info`,
+/// `find`, `toLatLon`, `toMap` or `mapConversion` (free the string).
+#[unsafe(no_mangle)]
+pub extern "C" fn ifc_crs_json(op: *const c_char, args: *const c_char) -> *mut c_char {
+    guard(std::ptr::null_mut(), || {
+        let op = text(op, "op")?;
+        let args = optional_text(args, "args")?.unwrap_or("");
+        give_text(crate::crs_json(op, args)?)
+    })
+}
+
+/// `a op b` of two triangle meshes as JSON; `op` is `difference`,
+/// `union` or `intersection` (free the string).
+#[unsafe(no_mangle)]
+pub extern "C" fn ifc_mesh_boolean_json(
+    a: *const c_char,
+    b: *const c_char,
+    op: *const c_char,
+) -> *mut c_char {
+    guard(std::ptr::null_mut(), || {
+        let (a, b, op) = (text(a, "a")?, text(b, "b")?, text(op, "op")?);
+        give_text(crate::mesh_boolean_json(a, b, op)?)
+    })
+}
+
+/// The shape of a product as one triangle mesh, JSON (free the string).
+#[unsafe(no_mangle)]
+pub extern "C" fn ifc_model_mesh_json(
+    m: *const c_void,
+    product: u64,
+    options: *const c_char,
+) -> *mut c_char {
+    guard(std::ptr::null_mut(), || {
+        let options = optional_text(options, "options")?;
+        give_text(crate::product_mesh_json(model(m)?, product, options)?)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -767,6 +767,25 @@ model.Save(Path.Combine(Out, "tour-new.ifc"));
 
 The new model gets a header with the current time stamp and `ifcforge <version>` as the originating system. Validation names any rule a new model still breaks, with the instance: for example `IfcAxis2Placement3D.AxisAndRefDirProvision` when only one of `Axis` and `RefDirection` is given, or `IfcOwnerHistory.CorrectChangeAction` when a `ChangeAction` comes without a `LastModifiedDate`.
 
+## Authoring: one call per building block
+
+`model.Author` creates the project structure, extruded solids, meshes, elements with placement, shape and containment, openings, colours, property sets and georeferencing in one call each. Lengths are in metres, and the same calls work on IFC2X3, IFC4 and IFC4.3. The arguments are any object, an anonymous one included, serialized with camelCase names, or a `JsonNode`. Every operation is described in [authoring](authoring.md).
+
+```csharp
+using var model = Model.New(schemas, "IFC4X3_ADD2");
+var a = model.Author;
+var ids = a.Project(new { Name = "House", Unit = "mm" });
+var body = a.Extrusion(new { Profile = new { Rectangle = new[] { 5.0, 0.3 } }, Depth = 3.0 });
+var wall = a.Element(new { Entity = "IfcWall", Items = new[] { (ulong)body["item"]! }, PredefinedType = "SOLIDWALL" });
+var hole = a.Extrusion(new { Profile = new { Rectangle = new[] { 1.0, 0.5 } }, Depth = 2.0 });
+a.Opening(new { Host = (ulong)wall["element"]!, Items = new[] { (ulong)hole["item"]! }, Placement = new { Location = new[] { 0.0, 0.0, 0.9 } } });
+a.Georeference(new { Crs = "EPSG:25832", Latitude = 45.0703, Longitude = 7.6869 });
+
+var mesh = model.Mesh((ulong)wall["element"]!, new GeometryOptions { Coordinates = "project" });
+var cut = Ifc.MeshBoolean(mesh, otherMesh, "difference");   // also "union", "intersection"
+Console.WriteLine(Crs.ToMap("EPSG:25832", 45.0703, 7.6869)["easting"]);
+```
+
 ## Validating
 
 ```csharp
@@ -955,7 +974,9 @@ Using a disposed model or library throws `ObjectDisposedException`. The library 
 
 ## Reference
 
-`Ifc` (static): `Version`, `Registry()`, `DetectSchema(path)`, `DetectSchema(bytes)`, `MigrationPreview(schemas, source, target, tables = true)`, `Ref(id)`, `Enum(item)`, `Typed(type, value)`.
+`Ifc` (static): `Version`, `Registry()`, `DetectSchema(path)`, `DetectSchema(bytes)`, `MigrationPreview(schemas, source, target, tables = true)`, `Ref(id)`, `Enum(item)`, `Typed(type, value)`, `MeshBoolean(a, b, op = "difference")`.
+
+`Crs` (static, [crs](crs.md)): `Info(crs)`, `Find(latitude, longitude, allUnits = false, limit = 20)`, `ToLatLon(crs, easting, northing)`, `ToMap(crs, latitude, longitude)`, `MapConversion(crs, latitude, longitude, height = 0, trueNorth = 0, unit = "m")`.
 
 `Schemas`: `new Schemas(directory = null)`, `AddDirectory(dir)`, `AddText(id, express)`, `SetSpill(stream)`, `Dispose()`.
 
@@ -979,5 +1000,7 @@ Using a disposed model or library throws `ObjectDisposedException`. The library 
 | `Validate(rules = true, maxItems = 1000, progress = null)`, `ValidateInstance(id, maxItems = 1000)` | Validation. |
 | `Save(path, progress = null)`, `ToBytes(format = Step)`, `WriteTo(stream, format = Step, progress = null)` | Writing. |
 | `Migrate(target, tables = true, memoryBudget = 0, validate = false, progress = null)` | Migration, returning `Migration(Model, Report, Html)`. |
+| `Author`: `Project`, `Spatial`, `Extrusion`, `Mesh`, `Element`, `Opening`, `Fill`, `Color`, `Properties`, `Georeference`, `Run(op, args)` | High-level authoring ([authoring](authoring.md)). |
+| `Mesh(product, options = null)` | A product's shape as one triangle mesh. |
 | `Location(options = null)`, `Geometry(ids = null, options = null)`, `GeometryBytes(format = Glb, options = null, progress = null)`, `WriteGeometryTo(stream, format = Glb, options = null, progress = null)`, `StreamGeometry(onShape, options = null, progress = null)`, `Texture(id, options = null)` | Geometry: georeferencing, shapes, GLB and OBJ, texture images. |
 | `Dispose()` | Freeing. |

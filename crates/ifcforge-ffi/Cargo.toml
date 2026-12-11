@@ -18,6 +18,9 @@ ifcforge-step.workspace = true
 ifcforge-check.workspace = true
 ifcforge-model.workspace = true
 ifcforge-geometry.workspace = true
+ifcforge-author.workspace = true
+ifcforge-crs.workspace = true
+serde.workspace = true
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 
 # Not the workspace lints: the C boundary (src/ffi.rs) needs `unsafe` for

@@ -423,6 +423,21 @@ internal static class Native
     [DllImport(Lib)] internal static extern int ifc_model_geometry_stream(IntPtr m, [MarshalAs(UnmanagedType.LPUTF8Str)] string? options, Write write, IntPtr user, Progress? progress, IntPtr progressUser);
     [DllImport(Lib)] internal static extern int ifc_model_texture(IntPtr m, ulong texture, [MarshalAs(UnmanagedType.LPUTF8Str)] string? options, out IntPtr data, out nuint len);
     [DllImport(Lib)] internal static extern IntPtr ifc_model_location_json(IntPtr m, [MarshalAs(UnmanagedType.LPUTF8Str)] string? options);
+    [DllImport(Lib)] internal static extern IntPtr ifc_model_author_json(IntPtr m, [MarshalAs(UnmanagedType.LPUTF8Str)] string op, [MarshalAs(UnmanagedType.LPUTF8Str)] string? args);
+    [DllImport(Lib)] internal static extern IntPtr ifc_model_mesh_json(IntPtr m, ulong product, [MarshalAs(UnmanagedType.LPUTF8Str)] string? options);
+    [DllImport(Lib)] internal static extern IntPtr ifc_mesh_boolean_json([MarshalAs(UnmanagedType.LPUTF8Str)] string a, [MarshalAs(UnmanagedType.LPUTF8Str)] string b, [MarshalAs(UnmanagedType.LPUTF8Str)] string op);
+    [DllImport(Lib)] internal static extern IntPtr ifc_crs_json([MarshalAs(UnmanagedType.LPUTF8Str)] string op, [MarshalAs(UnmanagedType.LPUTF8Str)] string? args);
+
+    static readonly JsonSerializerOptions CamelCase = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+
+    /// <summary>Arguments as the JSON the library takes: a JsonNode as it is, any other object serialized with camelCase names.</summary>
+    internal static string? Args(object? args) => args switch
+    {
+        null => null,
+        JsonNode n => n.ToJsonString(),
+        string s => s,
+        _ => JsonSerializer.Serialize(args, args.GetType(), CamelCase),
+    };
 
     internal static IfcException Error() =>
         new(ifc_last_error_code(), Marshal.PtrToStringUTF8(ifc_last_error()) ?? "");
@@ -505,6 +520,99 @@ public static class Ifc
 
     /// <summary>A SELECT value of a defined type: <c>{"type": name, "value": value}</c>.</summary>
     public static JsonNode Typed(string type, JsonNode? value) => new JsonObject { ["type"] = type, ["value"] = value };
+
+    /// <summary>
+    /// <c>a op b</c> of two triangle meshes (<c>{"positions": [x, y, z, ...],
+    /// "indices": [...]}</c>, as <see cref="Model.Mesh"/> gives them):
+    /// <paramref name="op"/> is "difference", "union" or "intersection". The
+    /// result has the same form, with <c>closed</c>, <c>volume</c> and <c>area</c>.
+    /// </summary>
+    public static JsonObject MeshBoolean(object a, object b, string op = "difference") =>
+        (JsonObject)Native.Json(Native.ifc_mesh_boolean_json(Native.Args(a)!, Native.Args(b)!, op))!;
+}
+
+/// <summary>Coordinate reference systems of the EPSG Dataset (docs/crs.md).</summary>
+public static class Crs
+{
+    static Crs() => Native.Init();
+
+    static JsonObject Run(string op, JsonObject args) => (JsonObject)Native.Json(Native.ifc_crs_json(op, args.ToJsonString()))!;
+
+    /// <summary>A CRS ("EPSG:32632", "32632" or a name): kind, datum, ellipsoid, projection, unit, axes, area of use, transformation to WGS 84.</summary>
+    public static JsonObject Info(string crs) => Run("info", new JsonObject { ["crs"] = crs });
+
+    /// <summary>The projected CRS usable at a place, the most local first, and the UTM zone.</summary>
+    public static JsonObject Find(double latitude, double longitude, bool allUnits = false, int limit = 20) =>
+        Run("find", new JsonObject { ["latitude"] = latitude, ["longitude"] = longitude, ["allUnits"] = allUnits, ["limit"] = limit });
+
+    /// <summary>Map coordinates of a CRS to WGS 84 latitude and longitude.</summary>
+    public static JsonObject ToLatLon(string crs, double easting, double northing) =>
+        Run("toLatLon", new JsonObject { ["crs"] = crs, ["easting"] = easting, ["northing"] = northing });
+
+    /// <summary>WGS 84 latitude and longitude to map coordinates of a CRS, with the meridian convergence and the scale factor there.</summary>
+    public static JsonObject ToMap(string crs, double latitude, double longitude) =>
+        Run("toMap", new JsonObject { ["crs"] = crs, ["latitude"] = latitude, ["longitude"] = longitude });
+
+    /// <summary>
+    /// The IfcProjectedCRS, IfcMapConversion and IfcSite values that place a
+    /// project origin at a place: <paramref name="trueNorth"/> in degrees
+    /// counter-clockwise from the project's Y axis, <paramref name="unit"/> the
+    /// project's length unit (m, mm, cm, ft, in).
+    /// </summary>
+    public static JsonObject MapConversion(string crs, double latitude, double longitude, double height = 0, double trueNorth = 0, string unit = "m") =>
+        Run("mapConversion", new JsonObject
+        {
+            ["crs"] = crs, ["latitude"] = latitude, ["longitude"] = longitude,
+            ["height"] = height, ["trueNorth"] = trueNorth, ["unit"] = unit,
+        });
+}
+
+/// <summary>
+/// Authoring on a model (docs/authoring.md). Each method creates instances
+/// and returns their ids. Arguments are a <see cref="JsonNode"/> or any object
+/// (an anonymous one: <c>new { Unit = "mm" }</c>), its names in camelCase.
+/// Lengths in metres.
+/// </summary>
+public sealed class Author
+{
+    readonly Model model;
+    bool ready;
+
+    internal Author(Model m) => model = m;
+
+    /// <summary>Runs any authoring operation.</summary>
+    public JsonObject Run(string op, object? args = null)
+    {
+        if (!ready)
+        {
+            ready = true;
+            var seed = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
+            var setup = new JsonObject { ["seed"] = seed, ["time"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds() };
+            Native.Text(Native.ifc_model_author_json(model.Handle, "setup", setup.ToJsonString()));
+        }
+        return (JsonObject)Native.Json(Native.ifc_model_author_json(model.Handle, op, Native.Args(args)))!;
+    }
+
+    /// <summary>Project, units, contexts, site, building and storeys: name, unit (m, mm, cm, ft, in), site, building, storeys [{name, elevation}].</summary>
+    public JsonObject Project(object? args = null) => Run("project", args);
+    /// <summary>A spatial element (storey, space...) part of parent.</summary>
+    public JsonObject Spatial(object args) => Run("spatial", args);
+    /// <summary>An extruded solid: profile ({rectangle: [x, y]}, {circle: r} or {polygon, holes}), depth, position, direction. Returns {item}.</summary>
+    public JsonObject Extrusion(object args) => Run("extrusion", args);
+    /// <summary>A triangle mesh (positions, indices) as a shape item. Returns {item}.</summary>
+    public JsonObject Mesh(object args) => Run("mesh", args);
+    /// <summary>A product (entity: IfcWall, IfcSlab...) with items, placement and container.</summary>
+    public JsonObject Element(object args) => Run("element", args);
+    /// <summary>An opening in host with items.</summary>
+    public JsonObject Opening(object args) => Run("opening", args);
+    /// <summary>Fills an opening with a door or a window.</summary>
+    public JsonObject Fill(ulong opening, ulong element) => Run("fill", new JsonObject { ["opening"] = opening, ["element"] = element });
+    /// <summary>Colours shape items: color [r, g, b] from 0 to 1, transparency.</summary>
+    public JsonObject Color(object args) => Run("color", args);
+    /// <summary>A property set: objects, name, properties (name to value).</summary>
+    public JsonObject Properties(object args) => Run("properties", args);
+    /// <summary>Georeferences the project: crs, latitude, longitude, height, trueNorth.</summary>
+    public JsonObject Georeference(object args) => Run("georeference", args);
 }
 
 /// <summary>A migrated model and the migration report (JSON and HTML).</summary>
@@ -908,6 +1016,20 @@ public sealed class Model : IDisposable
             Native.ifc_bytes_free(data, len);
         }
     }
+
+    Author? author;
+
+    /// <summary>Authoring operations on this model.</summary>
+    public Author Author => author ??= new Author(this);
+
+    internal IntPtr Handle => H;
+
+    /// <summary>
+    /// The shape of a product as one triangle mesh: positions [x, y, z, ...] in
+    /// metres in the coordinates the options ask for, indices, closed, volume, area.
+    /// </summary>
+    public JsonObject Mesh(ulong product, GeometryOptions? options = null) =>
+        (JsonObject)Native.Json(Native.ifc_model_mesh_json(H, product, GeometryOptions.Json(options)))!;
 
     /// <summary>Units, georeferencing (map conversion, CRS, offsets, rotation, scale), site and the frame of the results.</summary>
     public JsonObject Location(GeometryOptions? options = null) =>

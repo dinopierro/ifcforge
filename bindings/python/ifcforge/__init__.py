@@ -41,6 +41,12 @@ __all__ = [
     "GEOMETRY_GLB",
     "GEOMETRY_OBJ",
     "GeometryParser",
+    "crs_find",
+    "crs_info",
+    "crs_map_conversion",
+    "crs_to_latlon",
+    "crs_to_map",
+    "mesh_boolean",
     "detect_schema",
     "enum",
     "ref",
@@ -203,6 +209,10 @@ _sig(
 _sig("ifc_model_geometry_write_to", _i32, _vp, _i32, _c, _WRITE, _vp, _PROGRESS, _vp)
 _sig("ifc_model_geometry_json", _vp, _vp, ctypes.POINTER(_u64), _size, _c)
 _sig("ifc_model_location_json", _vp, _vp, _c)
+_sig("ifc_model_author_json", _vp, _vp, _c, _c)
+_sig("ifc_model_mesh_json", _vp, _vp, _u64, _c)
+_sig("ifc_mesh_boolean_json", _vp, _c, _c, _c)
+_sig("ifc_crs_json", _vp, _c, _c)
 _sig("ifc_model_geometry_stream", _i32, _vp, _c, _WRITE, _vp, _PROGRESS, _vp)
 _sig("ifc_model_texture", _i32, _vp, _u64, _c, ctypes.POINTER(_vp), ctypes.POINTER(_size))
 
@@ -284,6 +294,151 @@ def detect_schema(path_or_bytes):
         data = bytes(path_or_bytes)
         return _text(_lib.ifc_detect_schema(data, len(data)))
     return _text(_lib.ifc_detect_schema_file(_b(os.fspath(path_or_bytes))))
+
+
+def _camel_key(key):
+    head, *rest = key.split("_")
+    return head + "".join(w[:1].upper() + w[1:] for w in rest)
+
+
+def _camel(value, keep_keys=False):
+    """Keys in snake_case as the library's camelCase; the names of a
+    ``properties`` mapping are kept as given."""
+    if isinstance(value, dict):
+        out = {}
+        for k, v in value.items():
+            key = k if keep_keys else _camel_key(k)
+            out[key] = _camel(v, keep_keys=key == "properties" and not keep_keys)
+        return out
+    if isinstance(value, (list, tuple)):
+        return [_camel(v) for v in value]
+    return value
+
+
+def _mesh(mesh):
+    return {"positions": [float(v) for v in mesh["positions"]], "indices": [int(i) for i in mesh["indices"]]}
+
+
+def mesh_boolean(a, b, op="difference"):
+    """``a op b`` of two triangle meshes (dicts with ``positions`` [x, y, z,
+    ...] and ``indices``, as ``Model.mesh`` gives them): ``op`` is
+    "difference", "union" or "intersection". Returns the same form with
+    ``closed``, ``volume`` and ``area``."""
+    return _json(
+        _lib.ifc_mesh_boolean_json(_b(json.dumps(_mesh(a))), _b(json.dumps(_mesh(b))), _b(op))
+    )
+
+
+def _crs(op, args):
+    return _json(_lib.ifc_crs_json(_b(op), _b(json.dumps(_camel(args)))))
+
+
+def crs_info(crs):
+    """A coordinate reference system of the EPSG Dataset (``"EPSG:32632"``,
+    ``32632`` or a name): kind, datum, ellipsoid, projection, unit, axes,
+    area of use, transformation to WGS 84."""
+    return _crs("info", {"crs": str(crs)})
+
+
+def crs_find(latitude, longitude, all_units=False, limit=20):
+    """The projected CRS usable at a place, the most local first, and the
+    UTM zone."""
+    return _crs("find", {"latitude": latitude, "longitude": longitude, "all_units": all_units, "limit": limit})
+
+
+def crs_to_latlon(crs, easting, northing):
+    """Map coordinates of a CRS to WGS 84 latitude and longitude."""
+    return _crs("toLatLon", {"crs": str(crs), "easting": easting, "northing": northing})
+
+
+def crs_to_map(crs, latitude, longitude):
+    """WGS 84 latitude and longitude to map coordinates of a CRS, with the
+    meridian convergence and the scale factor there."""
+    return _crs("toMap", {"crs": str(crs), "latitude": latitude, "longitude": longitude})
+
+
+def crs_map_conversion(crs, latitude, longitude, height=0.0, true_north=0.0, unit="m"):
+    """The ``IfcProjectedCRS``, ``IfcMapConversion`` and ``IfcSite`` values
+    that place a project origin at a place; ``true_north`` in degrees
+    counter-clockwise from the project's Y axis, ``unit`` the project's
+    length unit (m, mm, cm, ft, in or metres per unit)."""
+    return _crs(
+        "mapConversion",
+        {"crs": str(crs), "latitude": latitude, "longitude": longitude, "height": height, "true_north": true_north, "unit": unit},
+    )
+
+
+class Author:
+    """Authoring on a model (docs/authoring.md): each method creates
+    instances and returns their ids as a dict. Lengths in metres. Keyword
+    arguments may be in snake_case (``predefined_type``)."""
+
+    def __init__(self, model):
+        self._model = model
+        self._ready = False
+
+    def run(self, op, args=None, **kwargs):
+        """Runs any authoring operation."""
+        if not self._ready:
+            self._ready = True
+            seed = {"seed": os.urandom(16).hex(), "time": int(__import__("time").time())}
+            _json(_lib.ifc_model_author_json(self._model._h, b"setup", _b(json.dumps(seed))))
+        a = dict(args or {})
+        a.update(kwargs)
+        # An argument left as None is one not given.
+        a = {k: v for k, v in a.items() if v is not None}
+        return _json(_lib.ifc_model_author_json(self._model._h, _b(op), _b(json.dumps(_camel(a)))))
+
+    def project(self, **kwargs):
+        """Project, units, contexts, site, building and storeys: ``name``,
+        ``unit`` (m, mm, cm, ft, in), ``site``, ``building``, ``storeys``
+        [{``name``, ``elevation``}]."""
+        return self.run("project", **kwargs)
+
+    def spatial(self, **kwargs):
+        """A spatial element (storey, space...) part of ``parent``."""
+        return self.run("spatial", **kwargs)
+
+    def extrusion(self, **kwargs):
+        """An extruded solid: ``profile`` ({``rectangle``: [x, y]},
+        {``circle``: r} or {``polygon``: [[x, y], ...], ``holes``}),
+        ``depth``, ``position``, ``direction``. Returns {``item``}."""
+        return self.run("extrusion", **kwargs)
+
+    def mesh(self, **kwargs):
+        """A triangle mesh (``positions``, ``indices``) as a shape item."""
+        if "positions" in kwargs:
+            kwargs["positions"] = [float(v) for v in kwargs["positions"]]
+        if "indices" in kwargs:
+            kwargs["indices"] = [int(i) for i in kwargs["indices"]]
+        return self.run("mesh", **kwargs)
+
+    def element(self, **kwargs):
+        """A product (``entity``: IfcWall, IfcSlab...) with ``items``,
+        ``placement`` and ``container``."""
+        return self.run("element", **kwargs)
+
+    def opening(self, **kwargs):
+        """An opening in ``host`` with ``items``."""
+        return self.run("opening", **kwargs)
+
+    def fill(self, opening, element):
+        """Fills an opening with a door or a window."""
+        return self.run("fill", opening=opening, element=element)
+
+    def color(self, **kwargs):
+        """Colours shape ``items``: ``color`` [r, g, b] from 0 to 1,
+        ``transparency``."""
+        return self.run("color", **kwargs)
+
+    def properties(self, objects, name, properties):
+        """A property set: ``properties`` maps names to values."""
+        return self.run("properties", objects=list(objects), name=name, properties=properties)
+
+    def georeference(self, **kwargs):
+        """Georeferences the project: ``crs``, ``latitude``, ``longitude``,
+        ``height``, ``true_north``."""
+        return self.run("georeference", **kwargs)
 
 
 def ref(instance_id):
@@ -717,6 +872,19 @@ class Model:
             return ctypes.string_at(data, size.value)
         finally:
             _lib.ifc_bytes_free(data, size)
+
+    @property
+    def author(self):
+        """Authoring operations on this model (see ``Author``)."""
+        if getattr(self, "_author", None) is None:
+            self._author = Author(self)
+        return self._author
+
+    def mesh(self, product, **options):
+        """The shape of a product as one triangle mesh: ``positions`` [x, y,
+        z, ...] in metres in the coordinates the options ask for,
+        ``indices``, ``closed``, ``volume``, ``area``."""
+        return _json(_lib.ifc_model_mesh_json(self._h, int(product), _options(options)))
 
     def location(self, **options):
         """Units, georeferencing (map conversion, CRS, offsets, rotation,

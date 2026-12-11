@@ -768,6 +768,25 @@ m.free();
 
 The new model gets a header with the current time stamp and `ifcforge <version>` as the originating system. Validation names any rule a new model still breaks, with the instance: for example `IfcAxis2Placement3D.AxisAndRefDirProvision` when only one of `Axis` and `RefDirection` is given, or `IfcOwnerHistory.CorrectChangeAction` when a `ChangeAction` comes without a `LastModifiedDate`.
 
+## Authoring: one call per building block
+
+`model.author` creates the project structure, extruded solids, meshes, elements with placement, shape and containment, openings, colours, property sets and georeferencing in one call each. Lengths are in metres, and the same calls work on IFC2X3, IFC4 and IFC4.3. Every operation is described in [authoring](authoring.md).
+
+```js
+const model = ifc.create(schemas, "IFC4X3_ADD2");
+const a = model.author;
+const { storeys } = a.project({ name: "House", unit: "mm" });
+const body = a.extrusion({ profile: { rectangle: [5, 0.3] }, depth: 3 });
+const wall = a.element({ entity: "IfcWall", items: [body.item], predefinedType: "SOLIDWALL" });
+const hole = a.extrusion({ profile: { rectangle: [1, 0.5] }, depth: 2 });
+a.opening({ host: wall.element, items: [hole.item], placement: { location: [0, 0, 0.9] } });
+a.georeference({ crs: 25832, latitude: 45.0703, longitude: 7.6869 });
+
+const mesh = model.mesh(wall.element, { coordinates: "project" }); // one triangle mesh, metres
+const cut = ifc.meshBoolean(mesh, otherMesh, "difference");        // also "union", "intersection"
+console.log(ifc.crs.toMap("EPSG:25832", 45.0703, 7.6869), ifc.crs.find(45.0703, 7.6869).utm);
+```
+
 ## Validating
 
 ```js
@@ -978,7 +997,7 @@ Module exports:
 | `STEP`, `IFCXML`, `IFCZIP`, `IFCZIP_XML` | Output formats. |
 | `IfcError` | The error (`code`, `kind`). |
 
-`ifc`: `version`, `registry()`, `detectSchema(source)`, `schemas()`, `open(source, schemas, {strict, memoryBudget, progress})`, `create(schemas, schema, {memoryBudget})`, `migrationPreview(schemas, source, target, {tables})`.
+`ifc`: `version`, `registry()`, `detectSchema(source)`, `schemas()`, `open(source, schemas, {strict, memoryBudget, progress})`, `create(schemas, schema, {memoryBudget})`, `migrationPreview(schemas, source, target, {tables})`, `meshBoolean(a, b, op = "difference")`, `crs` (`info(crs)`, `find(latitude, longitude, {allUnits, limit})`, `toLatLon(crs, easting, northing)`, `toMap(crs, latitude, longitude)`, `mapConversion(crs, latitude, longitude, {height, trueNorth, unit})`).
 
 `Schemas`: `addText(id, express)`, `setSpill(device)`, `free()`.
 
@@ -998,5 +1017,7 @@ Module exports:
 | `validate({rules, maxItems, progress})`, `validateInstance(id, {maxItems})` | Validation. |
 | `save(path, format = STEP, {progress})`, `toBytes(format = STEP)`, `toBlob(format = STEP, {progress})`, `writeTo(format, sink, {progress})` | Writing. |
 | `migrate(target, {tables, memoryBudget, validate, progress})` | Migration, returning `{model, report, html}`. |
+| `author`: `project`, `spatial`, `extrusion`, `mesh`, `element`, `opening`, `fill`, `color`, `properties`, `georeference`, `run(op, args)` | High-level authoring ([authoring](authoring.md)). |
+| `mesh(product, options)` | A product's shape as one triangle mesh. |
 | `location(options)`, `geometry(ids, options)`, `geometryBytes(format = GEOMETRY_GLB, options)`, `writeGeometryTo(format, sink, options)`, `streamGeometry(onShape, options)`, `texture(id, options)` | Geometry: georeferencing, shapes, GLB and OBJ, texture images. |
 | `free()` | Freeing. |

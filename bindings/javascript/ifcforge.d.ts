@@ -267,6 +267,10 @@ export interface Model {
   geometry(ids?: Iterable<number> | null, options?: GeometryOptions | null): Shape[];
   /** Units, georeferencing, site and the frame of the results. */
   location(options?: GeometryOptions | null): Location;
+  /** Authoring operations on this model (docs/authoring.md); lengths in metres. */
+  readonly author: Author;
+  /** The shape of a product as one triangle mesh, metres, in the coordinates the options ask for. */
+  mesh(product: number, options?: GeometryOptions | null): MeshResult;
   /** The image of a texture (an IfcSurfaceTexture id): PNG or JPEG bytes. */
   texture(id: number, options?: GeometryOptions | null): Uint8Array;
   /** Streams every product's geometry as GLB or OBJ; progress counts products. */
@@ -334,6 +338,79 @@ export interface MigrationReport {
   context: [string, string][];
 }
 
+/** A triangle mesh: x, y, z per vertex (metres), three indices per triangle. */
+export interface TriangleMesh {
+  positions: ArrayLike<number>;
+  indices: ArrayLike<number>;
+}
+
+export interface MeshResult {
+  positions: number[];
+  indices: number[];
+  /** Every edge shared by two triangles. */
+  closed: boolean;
+  /** Cubic metres, when closed. */
+  volume: number | null;
+  area: number;
+}
+
+/** A placement: relative to the container (or `relativeTo`), or absolute. */
+export interface PlacementArgs {
+  location?: [number, number, number];
+  axis?: [number, number, number];
+  refDirection?: [number, number, number];
+  relativeTo?: number;
+  absolute?: boolean;
+}
+
+export interface ProfileArgs {
+  rectangle?: [number, number];
+  circle?: number;
+  polygon?: [number, number][];
+  holes?: [number, number][][];
+  name?: string;
+}
+
+export interface ElementIds {
+  element: number;
+  placement: number;
+  shape: number | null;
+  relation: number | null;
+  notes: string[];
+}
+
+/** Authoring operations (docs/authoring.md). Each returns the ids it created. */
+export interface Author {
+  run(op: string, args?: object): Record<string, unknown>;
+  project(args?: { name?: string; unit?: "m" | "mm" | "cm" | "ft" | "in"; site?: string; building?: string; storeys?: { name: string; elevation?: number }[] }): {
+    project: number; units: number; context: number; body: number; site: number | null; building: number | null; storeys: number[]; ownerHistory: number | null;
+  };
+  spatial(args: { entity: string; parent: number; name?: string; longName?: string; elevation?: number; placement?: PlacementArgs; items?: number[]; predefinedType?: string }): { element: number };
+  extrusion(args: { profile: ProfileArgs; depth: number; position?: PlacementArgs; direction?: [number, number, number] }): { item: number };
+  mesh(args: TriangleMesh & { closed?: boolean }): { item: number };
+  element(args: { entity: string; name?: string; description?: string; objectType?: string; predefinedType?: string; container?: number; placement?: PlacementArgs; items?: number[] }): ElementIds;
+  opening(args: { host: number; items: number[]; name?: string; placement?: PlacementArgs }): ElementIds;
+  fill(opening: number, element: number): { relation: number };
+  color(args: { items: number[]; color: [number, number, number]; transparency?: number; name?: string }): { styles: number[] };
+  properties(args: { objects: number[]; name: string; properties: Record<string, boolean | number | string | null | { type: string; value: unknown }> }): { set: number; relation: number };
+  georeference(args: { crs: string | number; latitude: number; longitude: number; height?: number; trueNorth?: number }): {
+    crs: number; conversion: number; eastings: number; northings: number; xAxisAbscissa: number; xAxisOrdinate: number; scale: number;
+  };
+}
+
+/** Coordinate reference systems of the EPSG Dataset (docs/crs.md). */
+export interface CrsFunctions {
+  info(crs: string | number): Record<string, unknown>;
+  find(latitude: number, longitude: number, options?: { allUnits?: boolean; limit?: number }): {
+    total: number; crs: { code: number; id: string; name: string; area: string }[]; utm: { code: number; id: string; name: string } | null;
+  };
+  toLatLon(crs: string | number, easting: number, northing: number): { latitude: number; longitude: number; transformation: number | null; accuracy: number | null; transformed: boolean };
+  toMap(crs: string | number, latitude: number, longitude: number): {
+    easting: number; northing: number; transformation: number | null; accuracy: number | null; transformed: boolean; convergence: number | null; scaleFactor: number | null;
+  };
+  mapConversion(crs: string | number, latitude: number, longitude: number, options?: { height?: number; trueNorth?: number; unit?: string | number }): Record<string, unknown>;
+}
+
 export interface Ifcforge {
   readonly version: string;
   registry(): { id: string; file_schema: string[]; release: string; status: string; file: string; url: string; sha256: string }[];
@@ -346,6 +423,10 @@ export interface Ifcforge {
   create(schemas: Schemas, schema: string, options?: { memoryBudget?: number }): Model;
   /** What migrating a model of schema `source` to `target` changes, from the schemas alone. */
   migrationPreview(schemas: Schemas, source: string, target: string, options?: { tables?: boolean }): MigrationChange[];
+  /** `a op b` of two triangle meshes. */
+  meshBoolean(a: TriangleMesh, b: TriangleMesh, op?: "difference" | "union" | "intersection"): MeshResult;
+  /** Coordinate reference systems of the EPSG Dataset. */
+  readonly crs: CrsFunctions;
 }
 
 /** Loads the WebAssembly module (bytes or URL; default: ifcforge.wasm next to the module). */

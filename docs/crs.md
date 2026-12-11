@@ -64,6 +64,16 @@ let (back, _) = site_of(&c, &mc)?;                    // the site again
 
 `Projection` gives the projection of a CRS on its own (latitude and longitude on the CRS's own geographic CRS), `datum` the Helmert transformations, `grid` the meridian convergence and point scale factor at a place, `to_compound` and `from_compound` IFC's compound plane angles.
 
+## From Python, .NET, JavaScript and C
+
+The same functions are in every binding: `crs_info`, `crs_find`, `crs_to_latlon`, `crs_to_map`, `crs_map_conversion` in Python, `ifc.crs.*` in JavaScript, the `Crs` class in .NET, and `ifc_crs_json(op, args)` in C. To write the georeferencing into a model, `georeference` does it in one call. See [authoring](authoring.md#coordinate-reference-systems).
+
+```python
+ifcforge.crs_find(45.0703, 7.6869)["utm"]["id"]          # 'EPSG:32632'
+ifcforge.crs_to_map("EPSG:25832", 45.0703, 7.6869)        # easting, northing, convergence, scale factor
+ifcforge.crs_map_conversion("EPSG:25832", 45.0703, 7.6869, height=239, unit="mm")
+```
+
 ## How it computes
 
 - **Projections.** The methods of IOGP Guidance Note 7-2: Transverse Mercator (by the Krüger series to the sixth order, as PROJ, so accurate far from the central meridian), and South Orientated; Lambert Conic Conformal (1SP, 2SP, variant B, Belgium, Michigan, West Orientated); Mercator (variants A and B, and Pseudo Mercator); Oblique Stereographic; Polar Stereographic (variants A, B and C); Hotine Oblique Mercator (variants A and B); Lambert Azimuthal Equal Area (and spherical); Albers Equal Area; Cassini-Soldner; Krovak (and North Orientated); Colombia Urban. They cover 5,307 of the 5,346 current projected CRS of the dataset (5,662 of 5,708 with the deprecated ones). Inverses whose formulas are truncated series (Cassini-Soldner, Colombia Urban) are refined until they give the forward back exactly.

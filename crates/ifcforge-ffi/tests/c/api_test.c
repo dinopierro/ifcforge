@@ -474,6 +474,49 @@ int main(int argc, char **argv) {
   ifc_model_free(new43);
   ifc_model_free(old);
 
+  /* Authoring: a project, a wall from an extrusion, an opening, a
+   * property set, georeferencing; then its mesh and a Boolean. */
+  IfcModel *built = ifc_model_new(s, "IFC4X3_ADD2", 0);
+  CHECK(built != NULL);
+  char *r = ifc_model_author_json(built, "setup", "{\"seed\": \"1234abcd\", \"time\": 0}");
+  CHECK(r != NULL);
+  ifc_string_free(r);
+  r = ifc_model_author_json(built, "project", "{\"unit\": \"mm\"}");
+  CHECK(r && strstr(r, "\"storeys\""));
+  ifc_string_free(r);
+  r = ifc_model_author_json(built, "extrusion",
+                            "{\"profile\": {\"rectangle\": [4, 0.2]}, \"depth\": 3}");
+  CHECK(r != NULL);
+  unsigned long long item = 0;
+  CHECK(r && sscanf(r, "{\"item\":%llu}", &item) == 1);
+  ifc_string_free(r);
+  char args[128];
+  snprintf(args, sizeof args, "{\"entity\": \"IfcWall\", \"items\": [%llu]}", item);
+  r = ifc_model_author_json(built, "element", args);
+  unsigned long long built_wall = 0;
+  CHECK(r && sscanf(r, "{\"element\":%llu", &built_wall) == 1);
+  ifc_string_free(r);
+  r = ifc_model_author_json(built, "georeference",
+                            "{\"crs\": \"EPSG:32632\", \"latitude\": 45, \"longitude\": 7.7}");
+  CHECK(r && strstr(r, "\"eastings\""));
+  ifc_string_free(r);
+  CHECK(ifc_model_author_json(built, "nothing", NULL) == NULL);
+  CHECK(ifc_last_error_code() == IFC_ERR_ARGUMENT);
+  char *mesh = ifc_model_mesh_json(built, built_wall, "{\"coordinates\": \"project\"}");
+  CHECK(mesh && strstr(mesh, "\"closed\":true"));
+  const char *cutter = "{\"positions\": [-1,-1,-1, 1,-1,-1, 1,1,-1, -1,1,-1, -1,-1,1, 1,-1,1, 1,1,1, -1,1,1],"
+                       " \"indices\": [0,2,1, 0,3,2, 4,5,6, 4,6,7, 0,1,5, 0,5,4, 1,2,6, 1,6,5, 2,3,7, 2,7,6, 3,0,4, 3,4,7]}";
+  char *cut = mesh ? ifc_mesh_boolean_json(mesh, cutter, "difference") : NULL;
+  CHECK(cut && strstr(cut, "\"volume\":"));
+  ifc_string_free(cut);
+  ifc_string_free(mesh);
+  CHECK(ifc_mesh_boolean_json(cutter, cutter, "xor") == NULL);
+  ifc_model_free(built);
+  char *crs = ifc_crs_json("toMap", "{\"crs\": \"EPSG:32632\", \"latitude\": 45, \"longitude\": 9}");
+  CHECK(crs && strstr(crs, "\"easting\":500000"));
+  ifc_string_free(crs);
+  CHECK(ifc_crs_json("info", "{\"crs\": \"EPSG:0\"}") == NULL);
+
   ifc_model_free(m);
   ifc_model_free(m);
   CHECK(ifc_model_count(m) == -1);

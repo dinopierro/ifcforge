@@ -335,6 +335,27 @@ int32_t ifc_model_texture(const IfcModel *m, uint64_t texture,
  * "factors", "toMap", "notes"} or null, "site", "trueNorth"}. */
 char *ifc_model_location_json(const IfcModel *m, const char *options);
 
+/* Authoring (docs/authoring.md). Runs operation op ("setup", "project",
+ * "spatial", "extrusion", "mesh", "element", "opening", "fill", "color",
+ * "properties", "georeference") with its arguments as a JSON object (NULL
+ * for none); returns the ids it created as JSON, NULL on failure. Lengths
+ * in metres. */
+char *ifc_model_author_json(IfcModel *m, const char *op, const char *args);
+/* The shape of a product as one triangle mesh: {"positions": [x, y, z,
+ * ...], "indices": [...], "closed", "volume", "area"}, in metres, in the
+ * coordinates options ask for. */
+char *ifc_model_mesh_json(const IfcModel *m, uint64_t product,
+                          const char *options);
+/* a op b of two triangle meshes {"positions", "indices"}; op is
+ * "difference", "union" or "intersection". The result has the form of
+ * ifc_model_mesh_json's. */
+char *ifc_mesh_boolean_json(const char *a, const char *b, const char *op);
+
+/* Coordinate reference systems of the EPSG Dataset: op is "info", "find",
+ * "toLatLon", "toMap" or "mapConversion", args a JSON object
+ * (docs/crs.md). */
+char *ifc_crs_json(const char *op, const char *args);
+
 #ifdef __cplusplus
 }
 #endif

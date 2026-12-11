@@ -456,6 +456,14 @@ export async function load(source) {
     }
   };
   const big = (id) => BigInt(id);
+  /** Typed arrays as plain arrays, for JSON. */
+  const plain = (v) => {
+    if (ArrayBuffer.isView(v)) return Array.from(v);
+    if (Array.isArray(v)) return v.map(plain);
+    if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, e]) => [k, plain(e)]));
+    return v;
+  };
+  const crsRun = (op, args) => withStrings([op, JSON.stringify(args)], (o, a) => json(x.ifc_crs_json(o, a)));
   /** Geometry options as a C string to place, or nothing for the defaults. */
   const optionsOf = (options) =>
     options && Object.keys(options).length ? [cstr(JSON.stringify(options))] : [];
@@ -804,6 +812,45 @@ export async function load(source) {
       }
     }
 
+    /**
+     * Authoring (docs/authoring.md): `project`, `spatial`, `extrusion`,
+     * `mesh`, `element`, `opening`, `fill`, `color`, `properties`,
+     * `georeference`, and `run(op, args)` for any. Each takes an object of
+     * arguments (lengths in metres) and returns the ids it created.
+     */
+    get author() {
+      if (!this._author) {
+        let ready = false;
+        const run = (op, args = {}) => {
+          if (!ready) {
+            ready = true;
+            const bytes = new Uint8Array(16);
+            if (globalThis.crypto?.getRandomValues) globalThis.crypto.getRandomValues(bytes);
+            else for (let i = 0; i < 16; i++) bytes[i] = Math.floor(Math.random() * 256);
+            const seed = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+            const setup = JSON.stringify({ seed, time: Math.floor(Date.now() / 1000) });
+            withStrings(["setup", setup], (o, a) => text(x.ifc_model_author_json(this.handle, o, a)));
+          }
+          return withStrings([op, JSON.stringify(plain(args))], (o, a) => json(x.ifc_model_author_json(this.handle, o, a)));
+        };
+        const author = { run, fill: (opening, element) => run("fill", { opening, element }) };
+        for (const op of ["project", "spatial", "extrusion", "mesh", "element", "opening", "color", "properties", "georeference"]) {
+          author[op] = (args) => run(op, args);
+        }
+        this._author = author;
+      }
+      return this._author;
+    }
+
+    /**
+     * The shape of a product as one triangle mesh: `{positions` ([x, y, z,
+     * ...], metres, in the coordinates the options ask for), `indices,
+     * closed, volume, area}`.
+     */
+    mesh(product, options = null) {
+      return withBytes(optionsOf(options), (o) => json(x.ifc_model_mesh_json(this.handle, big(product), o ? o[0] : 0)));
+    }
+
     /** Units, georeferencing (map conversion, CRS, offsets, rotation, scale), site and the frame of the results. */
     location(options = null) {
       return withBytes(optionsOf(options), (o) => json(x.ifc_model_location_json(this.handle, o ? o[0] : 0)));
@@ -948,6 +995,31 @@ export async function load(source) {
       withStrings([source, target], (a, b) =>
         json(x.ifc_migration_preview_json(schemas.handle, a, b, tables ? 1 : 0)),
       ),
+    /**
+     * `a op b` of two triangle meshes (`{positions, indices}`, as
+     * `model.mesh` gives them; typed arrays too): `op` is "difference",
+     * "union" or "intersection". The result has the same form, with
+     * `closed`, `volume` and `area`.
+     */
+    meshBoolean: (a, b, op = "difference") =>
+      withStrings(
+        [JSON.stringify({ positions: plain(a.positions), indices: plain(a.indices) }), JSON.stringify({ positions: plain(b.positions), indices: plain(b.indices) }), op],
+        (pa, pb, po) => json(x.ifc_mesh_boolean_json(pa, pb, po)),
+      ),
+    /** Coordinate reference systems of the EPSG Dataset (docs/crs.md). */
+    crs: {
+      /** A CRS ("EPSG:32632", 32632 or a name): kind, datum, ellipsoid, projection, unit, axes, area of use, transformation to WGS 84. */
+      info: (crs) => crsRun("info", { crs: String(crs) }),
+      /** The projected CRS usable at a place, the most local first, and the UTM zone. */
+      find: (latitude, longitude, { allUnits = false, limit = 20 } = {}) => crsRun("find", { latitude, longitude, allUnits, limit }),
+      /** Map coordinates of a CRS to WGS 84 latitude and longitude. */
+      toLatLon: (crs, easting, northing) => crsRun("toLatLon", { crs: String(crs), easting, northing }),
+      /** WGS 84 latitude and longitude to map coordinates, with the meridian convergence and the scale factor. */
+      toMap: (crs, latitude, longitude) => crsRun("toMap", { crs: String(crs), latitude, longitude }),
+      /** The IfcProjectedCRS, IfcMapConversion and IfcSite values for a project origin at a place. */
+      mapConversion: (crs, latitude, longitude, { height = 0, trueNorth = 0, unit = "m" } = {}) =>
+        crsRun("mapConversion", { crs: String(crs), latitude, longitude, height, trueNorth, unit }),
+    },
     /** An empty model of `schema` ("IFC4X3_ADD2", "IFC4"...). */
     create: (schemas, schema, { memoryBudget = 0 } = {}) =>
       withStrings([schema], (s) => new Model(x.ifc_model_new(schemas.handle, s, BigInt(memoryBudget)), schemas)),

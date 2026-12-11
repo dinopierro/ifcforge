@@ -135,6 +135,9 @@ Every operation is available in the C API and in the three bindings, which wrap 
 | Migrate between versions, with the report | ✅ | ✅ | ✅ | ✅ |
 | Geometry: meshes per product, streamed, with colours; GLB and OBJ; textures | ✅ | ✅ | ✅ | ✅ |
 | Georeferencing: map conversion and CRS | ✅ | ✅ | ✅ | ✅ |
+| Authoring: project, elements, extrusions, meshes, openings, colours, property sets, georeferencing | ✅ | ✅ | ✅ | ✅ |
+| Mesh Booleans: difference, union, intersection | ✅ | ✅ | ✅ | ✅ |
+| EPSG: CRS at a place, map coordinates and latitude/longitude, map conversion | ✅ | ✅ | ✅ | ✅ |
 
 ## Migration between versions
 

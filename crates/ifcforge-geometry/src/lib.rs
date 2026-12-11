@@ -38,6 +38,7 @@ use std::collections::HashMap;
 use ifcforge_model::Model;
 
 pub use access::Reader;
+pub use boolean::{BoolOp, boolean, boolean_with};
 pub use curve::{Curve, Tol};
 pub use drawing::{Light, LightKind, Line, Text, TextPath};
 pub use export::ExportSummary;

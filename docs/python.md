@@ -813,6 +813,28 @@ model.save(os.path.join(OUT, "tour-new.ifc"))
 
 The new model gets a header with today's time stamp and `ifcforge <version>` as the originating system; change it with `set_header`. Validation tells you exactly what a model still lacks: the first version of this example forgot that `Axis` and `RefDirection` of `IfcAxis2Placement3D` must be given together, and that an owner history with a `ChangeAction` needs a `LastModifiedDate`, and the report named both rules and instances.
 
+## Authoring: one call per building block
+
+`model.author` creates the project structure, extruded solids, meshes, elements with placement, shape and containment, openings, colours, property sets and georeferencing in one call each. Lengths are in metres, and the same calls work on IFC2X3, IFC4 and IFC4.3. Every operation is described in [authoring](authoring.md).
+
+```python
+with ifcforge.Model.new(schemas, "IFC4X3") as model:
+    a = model.author
+    ids = a.project(name="House", unit="mm")
+    body = a.extrusion(profile={"rectangle": [5, 0.3]}, depth=3)
+    wall = a.element(entity="IfcWall", items=[body["item"]], predefined_type="SOLIDWALL")
+    hole = a.extrusion(profile={"rectangle": [1, 0.5]}, depth=2)
+    a.opening(host=wall["element"], items=[hole["item"]], placement={"location": [0, 0, 0.9]})
+    a.georeference(crs="EPSG:25832", latitude=45.0703, longitude=7.6869)
+
+    mesh = model.mesh(wall["element"], coordinates="project")  # one triangle mesh, metres
+    print(round(mesh["volume"], 3))  # 3.9: 4.5 m3 less the 0.6 m3 opening
+    cut = ifcforge.mesh_boolean(mesh, other_mesh, "difference")  # also "union", "intersection"
+
+print(ifcforge.crs_to_map("EPSG:25832", 45.0703, 7.6869))  # easting, northing, convergence...
+print(ifcforge.crs_find(45.0703, 7.6869)["utm"])            # EPSG:32632
+```
+
 ## Validating
 
 ```python
@@ -1039,6 +1061,8 @@ Module functions and constants:
 | `detect_schema(path_or_bytes)` | The registry id of the schema a file declares. |
 | `migration_preview(schemas, source, target, tables=True)` | The changes of a migration, from the schemas. |
 | `ref(id)`, `enum(item)`, `typed(type, value)` | Value builders. |
+| `mesh_boolean(a, b, op="difference")` | Boolean of two triangle meshes ([authoring](authoring.md#meshes-and-booleans)). |
+| `crs_info(crs)`, `crs_find(latitude, longitude, all_units=False, limit=20)`, `crs_to_latlon(crs, easting, northing)`, `crs_to_map(crs, latitude, longitude)`, `crs_map_conversion(crs, latitude, longitude, height=0, true_north=0, unit="m")` | Coordinate reference systems of the EPSG Dataset ([crs](crs.md)). |
 | `STEP`, `IFCXML`, `IFCZIP`, `IFCZIP_XML` | Output formats. |
 | `Error` | The exception (`code`, `kind`). |
 
@@ -1064,5 +1088,7 @@ Module functions and constants:
 | `validate(rules=True, max_items=1000, progress=None)`, `validate_instance(id, max_items=1000)` | Validation. |
 | `save(path, progress=None)`, `to_bytes(format=STEP)`, `write_to(out, format=STEP, progress=None)` | Writing. |
 | `migrate(target, tables=True, memory_budget=0, validate=False, progress=None)` | Migration. |
+| `author`: `project`, `spatial`, `extrusion`, `mesh`, `element`, `opening`, `fill`, `color`, `properties`, `georeference`, `run(op, **args)` | High-level authoring ([authoring](authoring.md)). |
+| `mesh(product, **options)` | A product's shape as one triangle mesh. |
 | `location(**options)`, `geometry(ids=None, **options)`, `geometry_bytes(format=GEOMETRY_GLB, progress=None, **options)`, `write_geometry_to(out, format=GEOMETRY_GLB, progress=None, **options)`, `stream_geometry(on_shape, progress=None, **options)`, `texture(id, **options)` | Geometry: georeferencing, shapes, GLB and OBJ, texture images. |
 | `close()`, `with` | Freeing. |

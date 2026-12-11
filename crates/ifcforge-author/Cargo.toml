@@ -1,0 +1,23 @@
+[package]
+name = "ifcforge-author"
+description = "High-level authoring of IFC models: project structure, elements, solids, meshes, openings, colours, properties and georeferencing"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+ifcforge-model.workspace = true
+ifcforge-geometry.workspace = true
+ifcforge-crs.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+ifcforge-schema.workspace = true
+ifcforge-rules.workspace = true
+
+[lints]
+workspace = true

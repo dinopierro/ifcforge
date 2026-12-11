@@ -335,6 +335,44 @@ class BindingTest(unittest.TestCase):
             with self.assertRaises(ifcforge.Error):
                 m.migrate("IFC9")
 
+    def test_authoring_booleans_and_crs(self):
+        cube = {
+            "positions": [-1, -1, -1, 1, -1, -1, 1, 1, -1, -1, 1, -1, -1, -1, 1, 1, -1, 1, 1, 1, 1, -1, 1, 1],
+            "indices": [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7],
+        }
+        for schema in ("IFC2X3", "IFC4", "IFC4X3"):
+            with ifcforge.Model.new(self.schemas, schema) as m:
+                a = m.author
+                ids = a.project(name="Test", unit="mm", storeys=[{"name": "Ground", "elevation": 0}])
+                self.assertEqual(len(ids["storeys"]), 1)
+                body = a.extrusion(profile={"rectangle": [5, 0.3]}, depth=3)
+                wall = a.element(entity="IfcWall", items=[body["item"]], predefined_type="SOLIDWALL")
+                hole = a.extrusion(profile={"rectangle": [1, 0.5]}, depth=2)
+                a.opening(host=wall["element"], items=[hole["item"]], placement={"location": [0, 0, 0.5]})
+                a.color(items=[body["item"]], color=[0.8, 0.8, 0.8])
+                a.properties([wall["element"]], "Pset_WallCommon", {"IsExternal": True})
+                geo = a.georeference(crs=32632, latitude=45.07, longitude=7.69, true_north=10)
+                self.assertGreater(geo["eastings"], 390000)
+                mesh = m.mesh(wall["element"], coordinates="project")
+                self.assertAlmostEqual(mesh["volume"], 3.9, places=6)
+                cut = ifcforge.mesh_boolean(mesh, cube, "difference")
+                self.assertTrue(cut["closed"])
+                item = a.mesh(positions=cut["positions"], indices=cut["indices"])
+                proxy = a.element(entity="IfcBuildingElementProxy", items=[item["item"]], placement={"absolute": True})
+                self.assertAlmostEqual(m.mesh(proxy["element"], coordinates="project")["volume"], cut["volume"], places=6)
+                self.assertTrue(m.validate()["valid"])
+                with self.assertRaises(ifcforge.Error):
+                    a.run("nothing")
+        self.assertEqual(ifcforge.crs_to_map("EPSG:32632", 45, 9)["easting"], 500000)
+        self.assertEqual(ifcforge.crs_info(32632)["kind"], "Projected CRS")
+        self.assertEqual(ifcforge.crs_find(45.07, 7.69)["utm"]["code"], 32632)
+        there = ifcforge.crs_to_map("EPSG:32632", 45.07, 7.69)
+        back = ifcforge.crs_to_latlon("EPSG:32632", there["easting"], there["northing"])
+        self.assertAlmostEqual(back["latitude"], 45.07, places=9)
+        self.assertAlmostEqual(back["longitude"], 7.69, places=9)
+        mc = ifcforge.crs_map_conversion("EPSG:32632", 45.07, 7.69, unit="mm")
+        self.assertEqual(mc["mapConversion"]["scale"], 0.001)
+
 
 if __name__ == "__main__":
     unittest.main()

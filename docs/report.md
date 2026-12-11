@@ -49,6 +49,8 @@ Checks appear in the order performed. Each has a stable `id`, a `name`, a `descr
 | `rules.derived` | Derived attribute values | Every derived attribute is evaluated and its value conforms to its type. |
 | `rules.bounds` | Bounds depending on values | Aggregate bounds and widths computed from other attributes. |
 | `rules.global` | Global rules | The RULE declarations, on the extents of their entities. |
+| `buildingsmart.rules` | buildingSMART rules | The normative rules of the buildingSMART Validation Service (IFC files only); see [below](#buildingsmart-rules). |
+| `geometry` | Geometry | The body of every product meshed by the geometry engine (IFC files only); see [below](#geometry). It does not change the verdict. |
 
 A rule fails only when it evaluates to FALSE; UNKNOWN satisfies it (ISO 10303-11). A rule that cannot be evaluated (for example a function that does not terminate within the step budget) counts as an error with the reason.
 
@@ -65,6 +67,41 @@ A rule fails only when it evaluates to FALSE; UNKNOWN satisfies it (ISO 10303-11
 | `violations`, `errors` | How many times it was FALSE, or could not be evaluated |
 
 In the HTML page the table can be filtered by text and narrowed to the rules with problems.
+
+## buildingSMART rules
+
+`buildingsmart` holds the outcome of the normative rules of the buildingSMART Validation Service: every rule with its status, errors and warnings, and the first problems with the instance, what was expected and what was observed. The fields are described in [the rules](rules.md#in-the-report). Their errors make the file invalid and are counted in `result.errors`; their warnings in `result.warnings`.
+
+## Geometry
+
+`geometry` holds what the geometry engine found while meshing the body of every product (see [geometry](geometry.md)). It is about the geometry as written, not about conformance to the schema, so it never changes the verdict.
+
+| Field | Meaning |
+|---|---|
+| `status`, `note` | `failed` when some body items could not be converted, `warnings` when a result is doubtful, else `passed` (`not_applicable` when no product has a body); the note sums up the products. |
+| `products`, `with_body` | Products looked at (openings are cut, spaces left out), and those with a body representation. |
+| `converted`, `partly`, `failed` | Products whose every body item was converted, some of them, none. |
+| `triangles` | Triangles of all the products. |
+| `totals` | Per kind of finding: `kind`, `severity`, `description`, how many `products` and the `count` (items, edges, corners, faces). |
+| `findings`, `issues` | How many findings, and the first `options.max_items` of them: the `product` (id, `entity`, `global_id`, `name`), `kind`, `severity`, the representation item or opening concerned (`instance`), `count` and `detail`. |
+
+| `kind` | Severity | Meaning |
+|---|---|---|
+| `not-converted` | error | A body item that could not be meshed, with the reason (the rest of the product is kept). |
+| `empty` | warning | A body item that gave no triangles. |
+| `cut-away` | warning | A body item the openings of the element take away whole. |
+| `open-mesh` | warning | A solid whose mesh is not closed, with the number of open edges. Face sets count as solids only when they say `Closed`. |
+| `no-volume` | warning | A closed solid with no volume (under a cubic millimetre). |
+| `negative-volume` | warning | A closed solid facing inward. |
+| `gaps-closed` | repair | Corners of faces written a little apart, joined within the precision of the model: the gaps and cracks they left are closed. |
+| `duplicate-faces-dropped` | repair | Faces written twice, kept once. |
+| `faces-flipped` | repair | Faces written against the sense of their neighbours, turned. |
+| `shell-turned-outward` | repair | A closed shell written facing inward, turned outward. |
+| `holes-filled` | repair | Flat holes of a closed shell (missing faces), filled. |
+| `cutter-snapped` | repair | A Boolean cutter written a little off the faces it is flush with, moved on to them. |
+| `opening-left-out` | repair | An opening matching a hole the element already has (both tessellated, differently), not cut again. |
+
+A repair means the file is not quite right, but the shape is. `ifcforge check --no-geometry` skips the section.
 
 ## What was read
 
@@ -86,7 +123,7 @@ For ifcXML, instances are numbered `#1`, `#2`, ... in document order (the number
 
 ## Run
 
-- `timings`: milliseconds of each step (`decompress`, `transcode`, `read`, `schema`, `validate`, `rules`, `lines`).
+- `timings`: milliseconds of each step (`decompress`, `transcode`, `read`, `schema`, `validate`, `rules`, `lines`, `buildingSMART rules`, `geometry`).
 - `memory`: the budget, the bytes of the instance index in memory, and the bytes written to the spill store (index, decompressed or transcoded data).
 - `options`: strict mode, budget, rules, items listed, schema override.
 - `tool`: name, version, platform (`console (macos aarch64)`, `web (WebAssembly)`, ...), start time.

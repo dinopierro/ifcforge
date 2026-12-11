@@ -151,27 +151,89 @@ fn name_key(name: &str) -> (usize, usize) {
     (name.as_ptr() as usize, name.len())
 }
 
-/// The evaluator for one schema and population.
-pub struct Interp<'m, 'a, S: ?Sized> {
-    pub(crate) m: &'m Model<'a, S>,
-    pub(crate) ir: &'a SchemaIr,
+/// The names of a schema the evaluator looks up, built once per model.
+pub(crate) struct Tables<'a> {
     functions: FxMap<String, &'a ast::FunctionDecl>,
     procedures: FxMap<String, &'a ast::ProcedureDecl>,
     constants: FxMap<String, &'a ast::Constant>,
-    constant_values: RefCell<HashMap<String, Val>>,
     entities: FxMap<String, EntityId>,
     types: FxMap<String, TypeId>,
     /// Types declaring each enumeration item.
     items: FxMap<String, Vec<TypeId>>,
+    /// `'SCHEMA.ENTITY'` and `'SCHEMA.TYPE'` names for TYPEOF.
+    pub(crate) entity_names: Vec<Rc<str>>,
+    pub(crate) type_names_q: Vec<Rc<str>>,
+}
+
+impl std::fmt::Debug for Tables<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Tables")
+            .field("entities", &self.entities.len())
+            .finish()
+    }
+}
+
+impl<'a> Tables<'a> {
+    fn new(ir: &'a SchemaIr) -> Self {
+        let up = |s: &str| s.to_ascii_uppercase();
+        let mut items: FxMap<String, Vec<TypeId>> = FxMap::default();
+        for t in &ir.types {
+            if let Underlying::Enumeration { all_items, .. } = &t.underlying {
+                for i in all_items {
+                    items.entry(up(i)).or_default().push(t.id);
+                }
+            }
+        }
+        let mut entities: FxMap<String, EntityId> =
+            ir.entities.iter().map(|e| (up(&e.name), e.id)).collect();
+        let mut types: FxMap<String, TypeId> =
+            ir.types.iter().map(|t| (up(&t.name), t.id)).collect();
+        for a in &ir.aliases {
+            if let Some(&e) = entities.get(&up(&a.target)) {
+                entities.insert(up(&a.alias), e);
+            }
+            if let Some(&t) = types.get(&up(&a.target)) {
+                types.insert(up(&a.alias), t);
+            }
+        }
+        Tables {
+            functions: ir.functions.iter().map(|f| (up(&f.name.name), f)).collect(),
+            procedures: ir
+                .procedures
+                .iter()
+                .map(|p| (up(&p.name.name), p))
+                .collect(),
+            constants: ir.constants.iter().map(|c| (up(&c.name.name), c)).collect(),
+            entities,
+            types,
+            items,
+            entity_names: ir
+                .entities
+                .iter()
+                .map(|e| Rc::from(format!("{}.{}", up(&ir.name), up(&e.name)).as_str()))
+                .collect(),
+            type_names_q: ir
+                .types
+                .iter()
+                .map(|t| Rc::from(format!("{}.{}", up(&ir.name), up(&t.name)).as_str()))
+                .collect(),
+        }
+    }
+}
+
+/// The evaluator for one schema and population.
+pub struct Interp<'m, 'a, S: ?Sized> {
+    pub(crate) m: &'m Model<'a, S>,
+    pub(crate) ir: &'a SchemaIr,
+    /// Names of the schema, built once per model.
+    pub(crate) t: Rc<Tables<'a>>,
+    constant_values: RefCell<HashMap<String, Val>>,
     fuel: Cell<u64>,
     depth: Cell<u32>,
     /// Stack address when the current evaluation started, and the bytes
     /// it may use from there.
     stack_base: Cell<usize>,
     stack_budget: Cell<usize>,
-    /// `'SCHEMA.ENTITY'` and `'SCHEMA.TYPE'` names for TYPEOF.
-    pub(crate) entity_names: Vec<Rc<str>>,
-    pub(crate) type_names_q: Vec<Rc<str>>,
     found: RefCell<FxMap<FoundKey, Found>>,
     declared: RefCell<FxMap<DeclaredKey, bool>>,
     /// Results of function calls (functions are pure), direct-mapped.
@@ -202,69 +264,34 @@ impl<'m, 'a, S: ?Sized> std::fmt::Debug for Interp<'m, 'a, S> {
 impl<'m, 'a, S: Population + ?Sized> Interp<'m, 'a, S> {
     pub fn new(m: &'m Model<'a, S>) -> Self {
         let ir = m.ir;
-        let up = |s: &str| s.to_ascii_uppercase();
-        let mut items: FxMap<String, Vec<TypeId>> = FxMap::default();
-        for t in &ir.types {
-            if let Underlying::Enumeration { all_items, .. } = &t.underlying {
-                for i in all_items {
-                    items.entry(up(i)).or_default().push(t.id);
-                }
-            }
-        }
-        let mut entities: FxMap<String, EntityId> =
-            ir.entities.iter().map(|e| (up(&e.name), e.id)).collect();
-        let mut types: FxMap<String, TypeId> =
-            ir.types.iter().map(|t| (up(&t.name), t.id)).collect();
-        for a in &ir.aliases {
-            if let Some(&e) = entities.get(&up(&a.target)) {
-                entities.insert(up(&a.alias), e);
-            }
-            if let Some(&t) = types.get(&up(&a.target)) {
-                types.insert(up(&a.alias), t);
-            }
-        }
+        let (t, first) = m.tables(|| Tables::new(ir));
         let me = Self {
             m,
             ir,
-            functions: ir.functions.iter().map(|f| (up(&f.name.name), f)).collect(),
-            procedures: ir
-                .procedures
-                .iter()
-                .map(|p| (up(&p.name.name), p))
-                .collect(),
-            constants: ir.constants.iter().map(|c| (up(&c.name.name), c)).collect(),
+            t,
             constant_values: RefCell::new(HashMap::new()),
-            entities,
-            types,
-            items,
             fuel: Cell::new(DEFAULT_FUEL),
             depth: Cell::new(0),
             stack_base: Cell::new(0),
             stack_budget: Cell::new(DEFAULT_STACK),
-            entity_names: ir
-                .entities
-                .iter()
-                .map(|e| Rc::from(format!("{}.{}", up(&ir.name), up(&e.name)).as_str()))
-                .collect(),
-            type_names_q: ir
-                .types
-                .iter()
-                .map(|t| Rc::from(format!("{}.{}", up(&ir.name), up(&t.name)).as_str()))
-                .collect(),
             found: RefCell::new(FxMap::default()),
-            memo: RefCell::new((0..MEMO_SLOTS).map(|_| None).collect()),
+            // Allocated on the first call remembered.
+            memo: RefCell::new(Vec::new()),
             memo_keys: std::collections::hash_map::RandomState::new(),
             declared: RefCell::new(FxMap::default()),
         };
-        // Schema constants, for `#NAME` and `@NAME` in files (edition 3).
-        for c in &ir.constants {
-            me.start(DEFAULT_FUEL, DEFAULT_STACK);
-            let v = me
-                .constant(&c.name.name)
-                .ok()
-                .flatten()
-                .unwrap_or(Val::Indet);
-            m.set_constant(&c.name.name, v);
+        // Schema constants, for `#NAME` and `@NAME` in files (edition 3),
+        // once per model.
+        if first {
+            for c in &ir.constants {
+                me.start(DEFAULT_FUEL, DEFAULT_STACK);
+                let v = me
+                    .constant(&c.name.name)
+                    .ok()
+                    .flatten()
+                    .unwrap_or(Val::Indet);
+                m.set_constant(&c.name.name, v);
+            }
         }
         me
     }
@@ -287,17 +314,20 @@ impl<'m, 'a, S: Population + ?Sized> Interp<'m, 'a, S> {
     }
 
     pub(crate) fn entity_named(&self, name: &str) -> Option<EntityId> {
-        with_upper(name, |k| self.entities.get(k).copied())
+        with_upper(name, |k| self.t.entities.get(k).copied())
     }
 
     pub(crate) fn type_named(&self, name: &str) -> Option<TypeId> {
-        with_upper(name, |k| self.types.get(k).copied())
+        with_upper(name, |k| self.t.types.get(k).copied())
     }
 
     /// Position of an enumeration item in its type, for ordering.
     pub(crate) fn enum_index(&self, ty: Option<TypeId>, item: &str) -> Option<usize> {
-        let ty = ty
-            .or_else(|| with_upper(item, |k| self.items.get(k).and_then(|v| v.first().copied())))?;
+        let ty = ty.or_else(|| {
+            with_upper(item, |k| {
+                self.t.items.get(k).and_then(|v| v.first().copied())
+            })
+        })?;
         match &self.ir.defined_type(ty).underlying {
             Underlying::Enumeration { all_items, .. } => {
                 all_items.iter().position(|i| i.eq_ignore_ascii_case(item))
@@ -418,7 +448,7 @@ impl<'m, 'a, S: Population + ?Sized> Interp<'m, 'a, S> {
                     let Some(e) = name
                         .split_once('.')
                         .and_then(|(_, n)| self.entity_named(n))
-                        .filter(|&e| *self.entity_names[e as usize] == **name)
+                        .filter(|&e| *self.t.entity_names[e as usize] == **name)
                     else {
                         return Ok(Val::logical(false));
                     };
@@ -567,7 +597,7 @@ impl<'m, 'a, S: Population + ?Sized> Interp<'m, 'a, S> {
         if let Some(v) = self.constant(name)? {
             return Ok(v);
         }
-        if let Some(types) = with_upper(name, |k| self.items.get(k).cloned()) {
+        if let Some(types) = with_upper(name, |k| self.t.items.get(k).cloned()) {
             return Ok(Val::Enum {
                 ty: if types.len() == 1 {
                     Some(types[0])
@@ -577,14 +607,14 @@ impl<'m, 'a, S: Population + ?Sized> Interp<'m, 'a, S> {
                 item: with_upper(name, |k| self.m.intern(k)),
             });
         }
-        if let Some(f) = with_upper(name, |k| self.functions.get(k).copied()) {
+        if let Some(f) = with_upper(name, |k| self.t.functions.get(k).copied()) {
             return self.call_function(f, Vec::new());
         }
         err(format!("unknown name '{name}'"))
     }
 
     fn constant(&self, name: &str) -> EResult<Option<Val>> {
-        let Some(c) = with_upper(name, |k| self.constants.get(k).copied()) else {
+        let Some(c) = with_upper(name, |k| self.t.constants.get(k).copied()) else {
             return Ok(None);
         };
         let key = name.to_ascii_uppercase();
@@ -1283,7 +1313,7 @@ impl<'m, 'a, S: Population + ?Sized> Interp<'m, 'a, S> {
     // -----------------------------------------------------------------
 
     fn call(&self, name: &str, args: &'a [Expr], env: &mut Env<'a>) -> EResult<Val> {
-        if let Some(f) = with_upper(name, |k| self.functions.get(k).copied()) {
+        if let Some(f) = with_upper(name, |k| self.t.functions.get(k).copied()) {
             let mut values = Vec::with_capacity(args.len());
             for a in args {
                 values.push(self.eval(a, env)?);
@@ -1365,7 +1395,7 @@ impl<'m, 'a, S: Population + ?Sized> Interp<'m, 'a, S> {
                 h = h.rotate_left(17) ^ crate::val::hash_val(a, &self.memo_keys);
             }
             let slot = (h as usize) % MEMO_SLOTS;
-            if let Some(m) = &self.memo.borrow()[slot] {
+            if let Some(Some(m)) = self.memo.borrow().get(slot) {
                 if std::ptr::eq(m.function, f)
                     && m.args.len() == args.len()
                     && m.args.iter().zip(&args).all(|(a, b)| same(a, b, 0))
@@ -1384,7 +1414,11 @@ impl<'m, 'a, S: Population + ?Sized> Interp<'m, 'a, S> {
         self.depth.set(depth);
         if let (Some(slot), Some(args), Ok(v)) = (slot, kept, &result) {
             if size(v, 0) <= MEMO_MAX_VALUES {
-                self.memo.borrow_mut()[slot] = Some(Memo {
+                let mut memo = self.memo.borrow_mut();
+                if memo.is_empty() {
+                    memo.resize_with(MEMO_SLOTS, || None);
+                }
+                memo[slot] = Some(Memo {
                     function: f,
                     args,
                     result: fresh(v, &mut Vec::new(), 0),
@@ -1895,7 +1929,7 @@ impl<'m, 'a, S: Population + ?Sized> Interp<'m, 'a, S> {
                 self.assign(target, Val::Agg(Rc::new(agg)), env)
             }
             _ => {
-                let Some(p) = self.procedures.get(&upper).copied() else {
+                let Some(p) = self.t.procedures.get(&upper).copied() else {
                     return err(format!("unknown procedure '{name}'"));
                 };
                 let depth = self.depth.get();

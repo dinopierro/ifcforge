@@ -20,7 +20,8 @@ use crate::live::Live;
 use crate::{Failure, schemas_dir};
 
 pub(crate) const USAGE: &str = "\
-    ifcforge check <FILE> [--memory MiB] [--strict] [--no-rules] [--schema SCHEMA]
+    ifcforge check <FILE> [--memory MiB] [--strict] [--no-rules] [--no-buildingsmart] [--no-geometry]
+        [--schema SCHEMA]
         [--schemas DIR] [--offline] [--out DIR] [--json PATH] [--html PATH]
         [--no-report] [--max N] [--quiet]
         Read and validate a STEP (.ifc, .stp), ifcXML (.ifcXML) or ifcZIP
@@ -32,8 +33,12 @@ pub(crate) const USAGE: &str = "\
         user cache); --offline never downloads. --schema validates against
         another registered schema or an .exp file. --memory bounds the
         memory of the structures that grow with the file, spilling the rest
-        to temporary files. Exit status: 0 valid, 1 invalid, 2 not read or
-        not validated, 3 usage error.
+        to temporary files. The normative rules of the buildingSMART
+        Validation Service run on IFC files too (--no-buildingsmart skips
+        them), and the body of every product is meshed to report what could
+        not be converted, doubtful results and repairs (--no-geometry skips
+        it; it does not change the verdict). Exit status: 0 valid, 1 invalid, 2 not read or not
+        validated, 3 usage error.
 ";
 
 struct Args {
@@ -41,6 +46,8 @@ struct Args {
     memory: Option<usize>,
     strict: bool,
     rules: bool,
+    buildingsmart: bool,
+    geometry: bool,
     schema: Option<String>,
     schemas: Option<PathBuf>,
     offline: bool,
@@ -58,6 +65,8 @@ fn args(raw: &[&str]) -> Result<Args, Failure> {
         memory: None,
         strict: false,
         rules: true,
+        buildingsmart: true,
+        geometry: true,
         schema: None,
         schemas: None,
         offline: false,
@@ -78,6 +87,8 @@ fn args(raw: &[&str]) -> Result<Args, Failure> {
             }
             "--strict" => a.strict = true,
             "--no-rules" => a.rules = false,
+            "--no-buildingsmart" => a.buildingsmart = false,
+            "--no-geometry" => a.geometry = false,
             "--schema" => a.schema = Some(value()?.to_string()),
             "--schemas" => a.schemas = Some(PathBuf::from(value()?)),
             "--offline" => a.offline = true,
@@ -305,6 +316,90 @@ pub(crate) fn run(raw: &[&str]) -> Result<ExitCode, Failure> {
     if let Some(e) = forced_entry {
         if let Some(s) = report.schema.as_mut() {
             s.matching = format!("forced by --schema ({})", e.id);
+        }
+    }
+    if (a.buildingsmart || a.geometry) && ifcforge_rules::report::applies(&report) {
+        let t0 = Instant::now();
+        let first = if a.buildingsmart {
+            Stage::BuildingSmart
+        } else {
+            Stage::Geometry
+        };
+        live.set(first.name(), "", 0, 0, "opening the model", false);
+        let id = report
+            .schema
+            .as_ref()
+            .map(|s| s.id.clone())
+            .unwrap_or_default();
+        let user = options.schema_override.as_ref().map(|(_, t)| t.clone());
+        let mut resolve = |_: Option<&str>| -> Result<Rc<ifcforge_schema::SchemaIr>, String> {
+            let (text, lenient) = match &user {
+                Some(t) => (t.clone(), false),
+                None => {
+                    let entry = forced_entry
+                        .or_else(|| ifcforge_schema::registry::by_id(&id))
+                        .ok_or_else(|| format!("unknown schema {id}"))?;
+                    (provide(&dir, offline, entry, &live)?, entry.lenient)
+                }
+            };
+            Ok(Rc::new(
+                ifcforge_check::compile_schema(&text.text, lenient)?.0,
+            ))
+        };
+        let opened = FileSource::open(&a.file)
+            .map_err(|e| e.to_string())
+            .and_then(|f| {
+                let options = ifcforge_model::OpenOptions {
+                    memory_budget: a.memory,
+                    read_only: true,
+                    ..ifcforge_model::OpenOptions::default()
+                };
+                ifcforge_model::Model::open_with(Box::new(f), options, &mut resolve)
+                    .map_err(|e| e.to_string())
+            });
+        match opened {
+            Ok(model) => {
+                if a.buildingsmart {
+                    let stage = Stage::BuildingSmart;
+                    let mut progress = |done, total, code: &str| {
+                        live.set(stage.name(), stage.unit(), done, total, code, false);
+                    };
+                    let section = ifcforge_rules::report::section(
+                        &ifcforge_rules::Rules::builtin(),
+                        &model,
+                        a.max,
+                        &mut progress,
+                    );
+                    report.add_buildingsmart(section);
+                    report.timings.push(ifcforge_check::Timing {
+                        stage: "buildingSMART rules".into(),
+                        ms: (t0.elapsed().as_secs_f64() * 10_000.0).round() / 10.0,
+                    });
+                }
+                if a.geometry {
+                    let t1 = Instant::now();
+                    let stage = Stage::Geometry;
+                    let mut progress = |done, total| {
+                        live.set(stage.name(), stage.unit(), done, total, "", false);
+                    };
+                    let engine = ifcforge_geometry::Engine::new(
+                        &model,
+                        ifcforge_geometry::Options::default(),
+                    );
+                    report.add_geometry(engine.quality(a.max, &mut progress));
+                    report.timings.push(ifcforge_check::Timing {
+                        stage: "geometry".into(),
+                        ms: (t1.elapsed().as_secs_f64() * 10_000.0).round() / 10.0,
+                    });
+                }
+            }
+            Err(e) => {
+                if a.buildingsmart {
+                    report.add_buildingsmart(ifcforge_rules::report::not_performed(&format!(
+                        "the model could not be opened: {e}"
+                    )));
+                }
+            }
         }
     }
     if a.report {

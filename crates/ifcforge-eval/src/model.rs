@@ -102,6 +102,8 @@ pub struct Model<'a, S: ?Sized> {
     spill: Option<ifcforge_step::spill::SpillFactory>,
     /// Told how the reverse index is being built.
     progress: Option<crate::RuleProgress>,
+    /// The names of the schema the evaluators look up.
+    tables: OnceCell<Rc<crate::interp::Tables<'a>>>,
 }
 
 impl<'a, S: Population + ?Sized> Model<'a, S> {
@@ -156,6 +158,7 @@ impl<'a, S: Population + ?Sized> Model<'a, S> {
             budget,
             spill: file.options().spill.clone(),
             progress: None,
+            tables: OnceCell::new(),
         }
     }
 
@@ -163,6 +166,20 @@ impl<'a, S: Population + ?Sized> Model<'a, S> {
     /// the file, done on first use) to `progress`.
     pub fn set_progress(&mut self, progress: Option<crate::RuleProgress>) {
         self.progress = progress;
+    }
+
+    /// The names of the schema for the evaluators, made by `make` on
+    /// first use (then `true`).
+    pub(crate) fn tables(
+        &self,
+        make: impl FnOnce() -> crate::interp::Tables<'a>,
+    ) -> (Rc<crate::interp::Tables<'a>>, bool) {
+        let mut first = false;
+        let t = self.tables.get_or_init(|| {
+            first = true;
+            Rc::new(make())
+        });
+        (t.clone(), first)
     }
 
     /// Sets the value of a schema constant, for `#NAME` and `@NAME`.

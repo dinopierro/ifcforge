@@ -103,6 +103,8 @@ The detailed report is written next to where you run the program: `<file name>.r
 | `--memory <MiB>` | Memory budget: the structures that grow with the file (instance index, reverse references, UNIQUE hashes, rule extents, decompressed data) keep about this many MiB in memory and spill the rest to temporary files. Without it, there is no limit. `--memory 0` spills everything. Results are the same with any budget; only time changes. |
 | `--strict` | Stop at the first deviation from ISO 10303-21 instead of reporting it and reading on. |
 | `--no-rules` | Do not evaluate the rules of the schema (reading and instance checks only). |
+| `--no-buildingsmart` | Do not run the normative rules of the buildingSMART Validation Service (see [the rules](rules.md)). |
+| `--no-geometry` | Do not mesh the body of every product for the geometry section of the report. |
 | `--schema <ID or file.exp>` | Validate against this schema instead of the one the file declares: a registered id (see `ifcforge schema list`) or an EXPRESS file. |
 | `--schemas <DIR>` | Where the EXPRESS schemas are kept (see below). |
 | `--offline` | Never download a schema; fail the schema step if it is not already there. |

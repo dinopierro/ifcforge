@@ -82,6 +82,24 @@
     <p class="muted">The files are the buildingSMART certification data sets and IFC 4.3 sample models, and the test files of IfcOpenShell and web-ifc. Where ifcforge and IfcOpenShell differ, the exact value was computed by hand or by Monte Carlo sampling; the kinds of difference and their causes are listed in the <a href="https://github.com/dinopierro/ifcforge/blob/main/docs/geometry.md#comparison-with-ifcopenshell">geometry documentation</a>.</p>
   </section>
 
+  <section class="panel" aria-labelledby="bs-title">
+    <h2 id="bs-title">buildingSMART validation rules</h2>
+    <p>The normative rules of the buildingSMART Validation Service (implementer agreements, informal propositions, industry practices) run natively in the console and in this web application, on IFC2x3, IFC4 and IFC4.3 files. Each rule comes with test files named after the outcome the validation service gives; every one is run on every change.</p>
+    <div class="scroll">
+<!-- rules coverage: start -->
+    <table class="cov">
+      <tbody>
+        <tr><th>Rules run natively</th><td class="full"><b>100%</b> <span>97 of 97 enabled rules</span></td></tr>
+        <tr><th>Test files giving the outcome the validation service gives</th><td class="part"><b>94%</b> <span>707 of 753 files</span></td></tr>
+        <tr><th>Rules giving it on every one of their test files</th><td class="part"><b>97%</b> <span>94 of 97 rules</span></td></tr>
+      </tbody>
+    </table>
+    <p class="muted">Rules short of it: GRF004, GRF005, GRF007.</p>
+<!-- rules coverage: end -->
+    </div>
+    <p class="muted">The rules short of it need the EPSG geodetic parameter data, which is not embedded yet; they report that they could not be run. The rules are those of <a href="https://github.com/buildingSMART/ifc-gherkin-rules">ifc-gherkin-rules</a> (MIT license), embedded unchanged; the list of every rule is in the <a href="https://github.com/dinopierro/ifcforge/blob/main/docs/rules.md">rules documentation</a>.</p>
+  </section>
+
   <section class="panel" aria-labelledby="api-title">
     <h2 id="api-title">Reading and writing from your code: C, Python, .NET, JavaScript</h2>
     <p>One Rust core, exposed through a C API; the bindings wrap it without dependencies, so every language has the same operations and the same results.</p>

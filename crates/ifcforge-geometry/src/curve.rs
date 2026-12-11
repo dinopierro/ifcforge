@@ -607,7 +607,10 @@ impl Curve {
     }
 }
 
-/// The frame at `t` along a sampled curve (linear interpolation).
+/// The frame at `t` along a sampled curve. The position follows the
+/// cubic through the two samples around `t` with their tangents (the x
+/// axes of the frames), so that a point between samples stays on a curved
+/// path far closer than the chord; the axes are interpolated linearly.
 pub fn sampled_frame(s: &[(f64, Transform)], t: f64) -> Transform {
     if s.is_empty() {
         return Transform::IDENTITY;
@@ -630,8 +633,25 @@ pub fn sampled_frame(s: &[(f64, Transform)], t: f64) -> Transform {
         x: f0.x.lerp(f1.x, f).normalized().unwrap_or(f0.x),
         y: f0.y.lerp(f1.y, f).normalized().unwrap_or(f0.y),
         z: f0.z.lerp(f1.z, f).normalized().unwrap_or(f0.z),
-        t: f0.t.lerp(f1.t, f),
+        t: hermite(f0, f1, f),
     }
+}
+
+/// The point at `f` (0 to 1) of the cubic from `a.t` to `b.t` leaving
+/// along `a.x` and arriving along `b.x`, with tangents as long as the
+/// chord; the straight chord where the axes do not run along it.
+fn hermite(a: &Transform, b: &Transform, f: f64) -> Vec3 {
+    let chord = b.t - a.t;
+    let len = chord.length();
+    if len < 1e-12 || a.x.dot(chord) <= 0.0 || b.x.dot(chord) <= 0.0 {
+        return a.t.lerp(b.t, f);
+    }
+    let (f2, f3) = (f * f, f * f * f);
+    let h00 = 2.0 * f3 - 3.0 * f2 + 1.0;
+    let h10 = f3 - 2.0 * f2 + f;
+    let h01 = -2.0 * f3 + 3.0 * f2;
+    let h11 = f3 - f2;
+    a.t * h00 + a.x * (h10 * len) + b.t * h01 + b.x * (h11 * len)
 }
 
 /// Segments needed between `t0` and `t1` so that the chord error stays

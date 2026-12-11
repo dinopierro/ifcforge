@@ -410,8 +410,9 @@ impl Mesh {
     /// triangle shares are moved onto such a corner within `tol` (metres),
     /// triangles thinner than `tol` are dropped, then edges are split where
     /// a corner lies on them. Corners of shared edges never move, so thin
-    /// but closed parts keep their shape.
-    pub fn close_within(&mut self, tol: f64) {
+    /// but closed parts keep their shape. Gives the number of corners
+    /// moved.
+    pub fn close_within(&mut self, tol: f64) -> usize {
         // Face sets often index a few points of a long shared list.
         self.drop_unused();
         use std::collections::HashMap;
@@ -419,7 +420,7 @@ impl Mesh {
         let (canon, _) = canonical(&self.positions, bits);
         let open_edges = open_edges(&self.triangles, &canon);
         if open_edges.is_empty() {
-            return;
+            return 0;
         }
         let mut open = vec![false; canon.len()];
         for e in &open_edges {
@@ -432,6 +433,7 @@ impl Mesh {
         let size = 2.0 * tol;
         let mut grid: HashMap<[i64; 3], Vec<Vec3>> = HashMap::new();
         let mut moved: Vec<Option<Vec3>> = vec![None; canon.len()];
+        let mut joined = 0;
         for (p, &c) in self.positions.iter_mut().zip(&canon) {
             let c = c as usize;
             if !open[c] {
@@ -465,6 +467,9 @@ impl Mesh {
                 grid.entry(at).or_default().push(*p);
                 *p
             });
+            if q != *p {
+                joined += 1;
+            }
             moved[c] = Some(q);
             *p = q;
         }
@@ -479,6 +484,7 @@ impl Mesh {
         self.split_t_junctions_within(tol);
         self.fill_thin_holes(4.0 * tol);
         self.compact();
+        joined
     }
 
     /// Fills the holes left between faces cut a little differently (a

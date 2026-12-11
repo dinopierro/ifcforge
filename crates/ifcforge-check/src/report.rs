@@ -41,6 +41,14 @@ pub struct Report {
     /// Failed rules (the first ones; `rule_failures_total` counts all).
     pub rule_failures: Vec<RuleFailureItem>,
     pub rule_failures_total: Counts,
+    /// The normative rules of the buildingSMART Validation Service, when
+    /// they were run.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub buildingsmart: Option<BsRules>,
+    /// The geometry of the products as the geometry engine meshes it,
+    /// when it was computed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub geometry: Option<GeometryReport>,
     pub timings: Vec<Timing>,
     pub memory: Memory,
     pub result: Verdict,
@@ -255,6 +263,171 @@ pub struct RuleFailureItem {
     pub outcome: String,
     pub detail: String,
     pub text: String,
+}
+
+/// The normative rules of the buildingSMART Validation Service
+/// (implementer agreements, informal propositions and industry practices,
+/// from `ifc-gherkin-rules`), run on the file.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct BsRules {
+    /// The rules run: their repository and revision.
+    pub source: String,
+    pub status: Status,
+    pub note: String,
+    /// Every rule: whether it applies, and its errors and warnings.
+    pub rules: Vec<BsRule>,
+    /// The problems found (the first ones; `totals` counts all).
+    pub outcomes: Vec<BsOutcome>,
+    pub totals: Counts,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct BsRule {
+    /// `ALB001`.
+    pub code: String,
+    pub name: String,
+    /// `implementer-agreement`, `informal-proposition`,
+    /// `industry-practice`.
+    pub kind: String,
+    pub version: u32,
+    /// Passed, failed, warnings, not applicable, or not performed (a step
+    /// that could not be run).
+    pub status: Status,
+    pub errors: u64,
+    pub warnings: u64,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct BsOutcome {
+    pub code: String,
+    /// `error` or `warning`.
+    pub severity: String,
+    pub instance: Option<u64>,
+    /// The entity of the instance.
+    pub entity: String,
+    pub scenario: String,
+    pub step: String,
+    pub expected: Option<String>,
+    pub observed: Option<String>,
+}
+
+impl Report {
+    /// Adds the outcome of the buildingSMART rules: their section, a check
+    /// and their errors and warnings in the verdict.
+    pub fn add_buildingsmart(&mut self, bs: BsRules) {
+        let applied = bs
+            .rules
+            .iter()
+            .filter(|r| r.status != Status::NotApplicable)
+            .count() as u64;
+        self.checks.push(Check {
+            id: "buildingsmart.rules".into(),
+            name: "buildingSMART rules".into(),
+            description: "The normative rules of the buildingSMART Validation Service (implementer agreements, informal propositions, industry practices).".into(),
+            status: bs.status,
+            checked: applied,
+            unit: "rules".into(),
+            errors: bs.totals.errors,
+            warnings: bs.totals.warnings,
+            note: bs.note.clone(),
+        });
+        let v = &mut self.result;
+        if matches!(v.outcome, Outcome::Valid | Outcome::Invalid) {
+            v.errors += bs.totals.errors;
+            v.warnings += bs.totals.warnings;
+            if bs.totals.errors > 0 {
+                v.outcome = Outcome::Invalid;
+            }
+            if bs.totals.errors + bs.totals.warnings > 0 {
+                v.summary = format!(
+                    "{}; buildingSMART rules: {} errors, {} warnings",
+                    v.summary, bs.totals.errors, bs.totals.warnings
+                );
+            }
+        }
+        self.buildingsmart = Some(bs);
+    }
+}
+
+/// The geometry of the products, as the geometry engine meshes their
+/// body: what could not be converted, what is wrong with the result, and
+/// what the engine repaired.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct GeometryReport {
+    pub status: Status,
+    pub note: String,
+    /// Products looked at (openings, and spaces, are cut or left out).
+    pub products: u64,
+    /// Products with a body representation.
+    pub with_body: u64,
+    /// Products whose every body item was converted.
+    pub converted: u64,
+    /// Products with some body items not converted.
+    pub partly: u64,
+    /// Products with a body of which nothing was converted.
+    pub failed: u64,
+    pub triangles: u64,
+    /// Per kind of finding: how many products, and how many times.
+    pub totals: Vec<GeometryTotal>,
+    /// The number of findings (`issues` lists the first ones).
+    pub findings: u64,
+    /// The findings (the first ones; `totals` counts all).
+    pub issues: Vec<GeometryIssue>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct GeometryTotal {
+    /// `not-converted`, `open-mesh`, `gaps-closed`, ...
+    pub kind: String,
+    /// `error` (not converted), `warning` (a doubtful result) or `repair`
+    /// (the file was not quite right; the result is).
+    pub severity: String,
+    pub description: String,
+    pub products: u64,
+    pub count: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct GeometryIssue {
+    pub product: u64,
+    pub entity: String,
+    pub global_id: String,
+    pub name: String,
+    pub kind: String,
+    pub severity: String,
+    /// The representation item (or opening) concerned.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instance: Option<u64>,
+    /// Edges, corners, faces or holes.
+    pub count: u64,
+    pub detail: String,
+}
+
+impl Report {
+    /// Adds the geometry section and its check. It does not change the
+    /// verdict: the geometry is not part of conformance to the schema.
+    pub fn add_geometry(&mut self, g: GeometryReport) {
+        let count = |sev: &str| {
+            g.totals
+                .iter()
+                .filter(|t| t.severity == sev)
+                .map(|t| t.count)
+                .sum::<u64>()
+        };
+        self.checks.push(Check {
+            id: "geometry".into(),
+            name: "Geometry".into(),
+            description: "The body of every product meshed by the geometry engine: items not converted, open or inside-out results, and repairs made to the geometry as written.".into(),
+            status: g.status,
+            checked: g.with_body,
+            unit: "products".into(),
+            errors: count("error"),
+            warnings: count("warning"),
+            note: g.note.clone(),
+        });
+        self.geometry = Some(g);
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize)]

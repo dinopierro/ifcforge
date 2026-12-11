@@ -5,7 +5,8 @@
 | [Console application](console.md) | Install and use `ifcforge check`, `ifcforge convert` and `ifcforge geometry` on macOS, Windows and Linux: options, memory budget, schemas, conversion and migration, exit status. |
 | [Web application](web.md) | Check, convert and view in 3D files in the browser (WebAssembly): open, use, host it yourself. |
 | [Geometry](geometry.md) | The geometry engine: what is read, georeferencing and map coordinates, options, GLB and OBJ outputs, verification. |
-| [The report](report.md) | What the HTML and JSON reports contain: verdict, checks, rules, what was read, problems. |
+| [The report](report.md) | What the HTML and JSON reports contain: verdict, checks, rules, buildingSMART rules, geometry, what was read, problems. |
+| [buildingSMART rules](rules.md) | The normative rules of the buildingSMART Validation Service, run natively: how, in the report, conformance of every rule. |
 | [Coverage](coverage.md) | What is read, written, validated and migrated for IFC2x3, IFC4 and IFC4.3 (and the other releases), how it is verified, and the limits of the formats. |
 | [Model runtime](model.md) | Open, navigate, edit, validate, write and migrate models (Rust): API, migration between schema versions, measurements. |
 | [C API](c-api.md) | The `ifcforge.h` library for any language, and as WebAssembly. |

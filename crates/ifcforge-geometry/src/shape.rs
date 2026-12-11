@@ -17,6 +17,8 @@ pub struct Shape {
     pub pieces: Vec<Piece>,
     /// Items that could not be meshed (the rest of the shape is kept).
     pub errors: Vec<GeomError>,
+    /// The repairs made to the geometry as written.
+    pub repairs: Vec<crate::Repair>,
 }
 
 /// Representation identifiers in order of preference for the body.
@@ -100,8 +102,11 @@ impl Engine<'_> {
             placement,
             pieces: Vec::new(),
             errors: error.into_iter().collect(),
+            repairs: Vec::new(),
         };
+        crate::repair::take();
         for item in self.r.insts(&rep, "Items")? {
+            crate::repair::set_item(item.id);
             match self.item(&item) {
                 Ok(pieces) => shape.pieces.extend(pieces),
                 Err(e) => shape.errors.push(e),
@@ -119,6 +124,7 @@ impl Engine<'_> {
         if self.options.openings && placed {
             self.subtract_openings(&p, &mut shape);
         }
+        shape.repairs = crate::repair::take();
         self.r.trim();
         Ok(Some(shape))
     }

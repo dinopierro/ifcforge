@@ -117,6 +117,10 @@ mod web {
         /// MiB; absent: no budget.
         memory_mib: Option<u64>,
         rules: bool,
+        /// Whether the buildingSMART rules run too.
+        buildingsmart: bool,
+        /// Whether the body of every product is meshed for the report.
+        geometry: bool,
         max_items: Option<usize>,
         /// Whether the host has an OPFS spill file.
         spill: bool,
@@ -142,7 +146,7 @@ mod web {
             file_name: o.file_name.clone(),
             strict: o.strict,
             memory_budget: o.memory_mib.map(|m| (m as usize).saturating_mul(1 << 20)),
-            spill,
+            spill: spill.clone(),
             rules: o.rules,
             max_items: o.max_items.unwrap_or(1000),
             platform: "web (WebAssembly)".into(),
@@ -177,7 +181,91 @@ mod web {
                 ))
             }
         };
-        let report = check(HostFile, &opts, &mut provider);
+        // Instances are read back one at a time (rules, references): from
+        // blocks kept in memory, within the budget.
+        let cache = opts
+            .memory_budget
+            .map_or(32 << 20, |b| (b / 4).clamp(1 << 20, 32 << 20));
+        let mut report = check(
+            ifcforge_step::CachedSource::new(HostFile, cache),
+            &opts,
+            &mut provider,
+        );
+        if (o.buildingsmart || o.geometry) && ifcforge_rules::report::applies(&report) {
+            let first = if o.buildingsmart {
+                Stage::BuildingSmart
+            } else {
+                Stage::Geometry
+            };
+            ffi::progress(first as u32, 0, 0, "opening the model");
+            let user = opts.schema_override.as_ref().map(|(_, t)| t.text.clone());
+            let id = report
+                .schema
+                .as_ref()
+                .map(|s| s.id.clone())
+                .unwrap_or_default();
+            let mut resolve = |_: Option<&str>| -> Result<Rc<ifcforge_schema::SchemaIr>, String> {
+                let (text, lenient) = match &user {
+                    Some(t) => (t.clone(), false),
+                    None => {
+                        let lenient = registry::by_id(&id).is_some_and(|e| e.lenient);
+                        (schema_text.clone(), lenient)
+                    }
+                };
+                Ok(Rc::new(ifcforge_check::compile_schema(&text, lenient)?.0))
+            };
+            let options = ifcforge_model::OpenOptions {
+                memory_budget: opts.memory_budget,
+                spill: spill.clone(),
+                read_only: true,
+                ..ifcforge_model::OpenOptions::default()
+            };
+            let source = ifcforge_step::CachedSource::new(HostFile, cache);
+            match ifcforge_model::Model::open_with(Box::new(source), options, &mut resolve) {
+                Ok(model) => {
+                    if o.buildingsmart {
+                        let t0 = ffi::now();
+                        let stage = Stage::BuildingSmart;
+                        let mut progress = |done, total, code: &str| {
+                            ffi::progress(stage as u32, done, total, code)
+                        };
+                        let section = ifcforge_rules::report::section(
+                            &ifcforge_rules::Rules::builtin(),
+                            &model,
+                            opts.max_items,
+                            &mut progress,
+                        );
+                        report.add_buildingsmart(section);
+                        report.timings.push(ifcforge_check::Timing {
+                            stage: "buildingSMART rules".into(),
+                            ms: ((ffi::now() - t0) * 10.0).round() / 10.0,
+                        });
+                    }
+                    if o.geometry {
+                        let t0 = ffi::now();
+                        let stage = Stage::Geometry;
+                        let mut progress =
+                            |done, total| ffi::progress(stage as u32, done, total, "");
+                        let engine = ifcforge_geometry::Engine::new(
+                            &model,
+                            ifcforge_geometry::Options::default(),
+                        );
+                        report.add_geometry(engine.quality(opts.max_items, &mut progress));
+                        report.timings.push(ifcforge_check::Timing {
+                            stage: "geometry".into(),
+                            ms: ((ffi::now() - t0) * 10.0).round() / 10.0,
+                        });
+                    }
+                }
+                Err(e) => {
+                    if o.buildingsmart {
+                        report.add_buildingsmart(ifcforge_rules::report::not_performed(&format!(
+                            "the model could not be opened: {e}"
+                        )));
+                    }
+                }
+            }
+        }
         LAST_HTML.with(|h| *h.borrow_mut() = html::to_html(&report));
         report.to_json()
     }

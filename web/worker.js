@@ -13,7 +13,7 @@ const reader = new FileReaderSync();
 
 // The engine's steps, in the order of `Stage` (crates/ifcforge-check).
 const ENGINE_STEPS = ["identify", "decompress", "schema", "transcode", "scan", "validate",
-  "rules", "reverse", "unique", "global", "lines"];
+  "rules", "reverse", "unique", "global", "lines", "buildingsmart", "geometry"];
 const decoder = new TextDecoder();
 let last = { key: "", detail: "", at: 0 };
 

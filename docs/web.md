@@ -24,12 +24,14 @@ Supported browsers: current Chrome, Edge, Firefox and Safari (WebAssembly, Web W
    - *Memory budget (MiB)*: memory for the structures that grow with the file; the rest is written to the browser's private storage (OPFS) and read back when needed. Leave it empty for no limit. A WebAssembly module cannot use more than 4 GiB, so for large files set a budget (for example 512).
    - *Schema file*: an EXPRESS file to validate against instead of the schema the file declares (for STEP files of other schemas).
    - *Evaluate the rules of the schema*: WHERE, UNIQUE, inverse, global rules and derived attributes. Clear it to only read the file and check the instances.
+   - *Run the buildingSMART rules*: the normative rules of the buildingSMART Validation Service, on IFC2x3, IFC4 and IFC4.3 files (see [the rules](rules.md)).
+   - *Mesh the geometry*: the body of every product, for the geometry section of the report (items not converted, open or inside-out solids, repairs; see [the report](report.md#geometry)).
    - *Strict reading*: stop at the first deviation from ISO 10303-21.
 3. **Check the file**. Every step appears as it starts, and the page is never still while the check runs:
    - a spinner and the total elapsed time next to the *Progress* title;
    - for each step, a bar with the percentage, the amount done and the total, the elapsed time, the speed and the estimated time left when the total is known; an animated sliding bar when it is not;
    - under the bar, what the step is doing right now (the ZIP entry, the pass of the transcoder or of the reference index, the global rule being evaluated, where the schema is downloaded from);
-   - the steps: loading and starting the engine, identifying the file, downloading the schema (or reading it from the browser cache), preparing browser storage, decompressing, compiling the schema, transcoding ifcXML, reading, checking instances, evaluating rules (with indexing references nested in it), comparing UNIQUE values, evaluating global rules, locating lines, building the report, freeing browser storage.
+   - the steps: loading and starting the engine, identifying the file, downloading the schema (or reading it from the browser cache), preparing browser storage, decompressing, compiling the schema, transcoding ifcXML, reading, checking instances, evaluating rules (with indexing references nested in it), comparing UNIQUE values, evaluating global rules, locating lines, running the buildingSMART rules, meshing the geometry, building the report, freeing browser storage.
 
    The clocks tick in the page even while the engine is busy inside a step. With *reduce motion* set in the operating system, the bars and spinners pulse gently instead of moving.
 4. **Result**: the verdict, the full report in the page, and buttons to open it in a tab or download it as HTML and JSON (`<file name>.report.html`, `<file name>.report.json`), identical in content to the console's.

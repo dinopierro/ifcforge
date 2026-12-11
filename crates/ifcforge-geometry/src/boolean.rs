@@ -653,6 +653,7 @@ fn boolean_closed(a: &Mesh, b: &Mesh, op: BoolOp) -> Mesh {
         m.open_edge_count()
     };
     let mut best = (open(&plain), plain);
+    let mut snapped_used = false;
     // First within twice the tolerance, then, for a face written a little
     // askew, within ten times it.
     for snap in [SNAP, 5.0 * SNAP] {
@@ -666,7 +667,11 @@ fn boolean_closed(a: &Mesh, b: &Mesh, op: BoolOp) -> Mesh {
         let n = open(&other);
         if n < best.0 {
             best = (n, other);
+            snapped_used = true;
         }
+    }
+    if snapped_used {
+        crate::repair::note(crate::repair::RepairKind::CutterSnapped, 1);
     }
     best.1
 }
@@ -836,7 +841,7 @@ impl Engine<'_> {
         Ok(a)
     }
 
-    fn piece_is_surface(&self, item: u64) -> bool {
+    pub(crate) fn piece_is_surface(&self, item: u64) -> bool {
         self.r.inst(item).is_ok_and(|i| self.is_surface_item(&i))
     }
 
@@ -1191,6 +1196,7 @@ impl Engine<'_> {
             let tol = self.precision.max(EPS);
             let chord = self.options.chord_tolerance;
             let cut = |each: bool| {
+                let mut left_out = 0;
                 let mut m = piece.mesh.clone();
                 for c in &cutters {
                     if !m.bounds().overlaps(&c.bounds(), EPS * 10.0) {
@@ -1205,6 +1211,7 @@ impl Engine<'_> {
                         let (v0, v1) = (m.volume(), next.volume());
                         let removed = (v0 - v1).abs();
                         if removed <= 0.5 * c.area() * chord && removed <= 1e-4 * v0.abs() {
+                            left_out += 1;
                             continue;
                         }
                     }
@@ -1216,15 +1223,26 @@ impl Engine<'_> {
                 }
                 m.split_t_junctions();
                 m.close_within(tol);
-                m
+                (m, left_out)
             };
-            let mut m = cut(false);
+            // The repairs of the trial whose result is kept only.
+            crate::repair::set_item(piece.item);
+            let earlier = crate::repair::take();
+            let (mut m, mut left_out) = cut(false);
+            let mut noted = crate::repair::take();
             let open = m.open_edge_count();
             if closed && (1..=RETRY_OPEN).contains(&open) {
-                let e = cut(true);
+                let (e, l) = cut(true);
+                let other = crate::repair::take();
                 if e.open_edge_count() < open {
-                    m = e;
+                    (m, left_out, noted) = (e, l, other);
                 }
+            }
+            crate::repair::restore(earlier);
+            crate::repair::restore(noted);
+            crate::repair::note(crate::repair::RepairKind::OpeningLeftOut, left_out);
+            if m.triangles.is_empty() && !piece.mesh.triangles.is_empty() {
+                crate::repair::note(crate::repair::RepairKind::CutAway, 1);
             }
             piece.mesh = m;
             piece.mesh.compact();

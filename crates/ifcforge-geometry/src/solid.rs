@@ -10,6 +10,7 @@ use crate::access::{Inst, boolean, list, number};
 use crate::math::{Transform, Vec3, v3};
 use crate::mesh::Mesh;
 use crate::profile::Profile;
+use crate::repair::{RepairKind, note, note_at};
 use crate::style::Color;
 use crate::{Engine, GeomError};
 
@@ -511,12 +512,20 @@ impl Engine<'_> {
         // Faces as written: points repeated a little apart are joined.
         if r.is(inst, "IfcTriangulatedFaceSet") || r.is(inst, "IfcTriangulatedIrregularNetwork") {
             let mut m = self.triangulated_face_set(inst)?;
-            m.close_within(self.precision);
+            note_at(
+                RepairKind::GapsClosed,
+                inst.id,
+                m.close_within(self.precision),
+            );
             return Ok(m);
         }
         if r.is(inst, "IfcPolygonalFaceSet") {
             let mut m = self.polygonal_face_set(inst)?;
-            m.close_within(self.precision);
+            note_at(
+                RepairKind::GapsClosed,
+                inst.id,
+                m.close_within(self.precision),
+            );
             return Ok(m);
         }
         if r.is(inst, "IfcManifoldSolidBrep") {
@@ -530,18 +539,31 @@ impl Engine<'_> {
             // within the tolerance of Boolean operations if that closes
             // more.
             let mut wide = m.clone();
-            m.close_within(self.precision);
+            let mut joined = m.close_within(self.precision);
             let open = m.open_edge_count();
             if open > 0 && self.precision < crate::boolean::EPS {
-                wide.close_within(crate::boolean::EPS);
+                let more = wide.close_within(crate::boolean::EPS);
                 if wide.open_edge_count() < open {
                     m = wide;
+                    joined = more;
                 }
             }
-            m.drop_duplicates();
-            m.orient_consistently();
+            note_at(RepairKind::GapsClosed, inst.id, joined);
+            note_at(
+                RepairKind::DuplicateFacesDropped,
+                inst.id,
+                m.drop_duplicates(),
+            );
+            note_at(RepairKind::FacesFlipped, inst.id, m.orient_consistently());
             // A face missing from a closed shell, where the hole is flat.
-            m.fill_flat_holes(self.precision);
+            note_at(
+                RepairKind::HolesFilled,
+                inst.id,
+                m.fill_flat_holes(self.precision),
+            );
+            if m.volume() < 0.0 {
+                note_at(RepairKind::ShellTurnedOutward, inst.id, 1);
+            }
             m.orient_outward();
             if r.has_attr(inst, "Voids") {
                 for v in r.insts(inst, "Voids")? {
@@ -976,7 +998,10 @@ impl Engine<'_> {
             }
         }
         if r.is(inst, "IfcClosedShell") {
-            drop_faces_written_twice(&mut m, &spans);
+            note(
+                RepairKind::DuplicateFacesDropped,
+                drop_faces_written_twice(&mut m, &spans),
+            );
         }
         // Each merged face takes the orientation its edges have with the
         // faces around it.
@@ -1617,10 +1642,10 @@ fn against_neighbours(m: &Mesh, face: &Mesh) -> bool {
 
 /// Removes the faces (`spans` of triangles of `m`) written twice: every
 /// side of such a face is run the same way by another face and run back
-/// by fewer, so that without it the sides balance.
-fn drop_faces_written_twice(m: &mut Mesh, spans: &[(usize, usize)]) {
+/// by fewer, so that without it the sides balance. Gives how many went.
+fn drop_faces_written_twice(m: &mut Mesh, spans: &[(usize, usize)]) -> usize {
     if spans.len() < 2 {
-        return;
+        return 0;
     }
     let key = |v: u32| {
         let p = m.positions[v as usize];
@@ -1659,7 +1684,7 @@ fn drop_faces_written_twice(m: &mut Mesh, spans: &[(usize, usize)]) {
         all[i..].iter().take_while(|x| **x == e).count()
     };
     let mut gone = vec![false; m.triangles.len()];
-    let mut any = false;
+    let mut dropped = 0;
     for &(t0, t1) in spans {
         if t1 == t0 {
             continue;
@@ -1674,7 +1699,7 @@ fn drop_faces_written_twice(m: &mut Mesh, spans: &[(usize, usize)]) {
         });
         if twice {
             gone[t0..t1].iter_mut().for_each(|g| *g = true);
-            any = true;
+            dropped += 1;
             // Its edges no longer count.
             for t in &m.triangles[t0..t1] {
                 for k in 0..3 {
@@ -1688,13 +1713,14 @@ fn drop_faces_written_twice(m: &mut Mesh, spans: &[(usize, usize)]) {
             }
         }
     }
-    if any {
+    if dropped > 0 {
         let mut k = 0;
         m.triangles.retain(|_| {
             k += 1;
             !gone[k - 1]
         });
     }
+    dropped
 }
 
 #[cfg(test)]

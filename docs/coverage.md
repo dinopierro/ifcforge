@@ -15,6 +15,7 @@ This page states what ifcforge reads, validates, writes and migrates for the off
 | Validate (types, WHERE rules, UNIQUE, inverses, global rules, functions) | ✅ every rule of the schema | ✅ every rule of the schema | ✅ every rule of the schema |
 | Migrate to the other two versions | ✅ with a report of every change | ✅ with a report of every change | ✅ with a report of every change |
 | Geometry: entities meshed or used | ✅ every one ([table](#geometry)) | ✅ every one | ✅ every one |
+| buildingSMART validation rules (implementer agreements, industry practices) | ✅ run natively ([figures](#buildingsmart-validation-rules)) | ✅ run natively | ✅ run natively |
 
 *Complete* means: every entity of the schema that can be instantiated, with every explicit attribute, every item of every enumeration and every member of every SELECT, written and read back with no difference, in every format. The tests check this on every change to the code (see [how it is verified](#how-it-is-verified)).
 
@@ -98,6 +99,21 @@ How it is verified:
 - Every entity counted as handled appears in a test file of `crates/ifcforge-geometry/tests/data`, where the tests check the volume, the area or the position of the shape it gives against the exact value (`entities.ifc` and `entities-2x3.ifc` hold one product for each entity no other test file has). The test fails if one is missing.
 - On real files: 371 public IFC files (54,975 products with a body, IFC2x3, IFC4 and IFC4.3) were meshed and compared product by product with IfcOpenShell 0.8.4. 99.4% have the same volume, area and bounds; each kind of difference in the other 0.6% was traced to the source data (see [geometry](geometry.md#comparison-with-ifcopenshell)).
 
+## buildingSMART validation rules
+
+The normative rules of the buildingSMART Validation Service ([ifc-gherkin-rules](https://github.com/buildingSMART/ifc-gherkin-rules), MIT license) run natively in every application: the rules themselves are embedded unchanged, and ifcforge implements each of their steps. Every rule comes with test files named after the outcome the validation service gives (`pass-`, `fail-`, `na-`); a test runs each file with its rule on every change. See [the rules](rules.md) for every rule.
+
+<!-- rules coverage: start -->
+| | Rules | Test files with the expected outcome |
+|---|---|---|
+| Run natively | 97 of 97 enabled rules | 707 of 753 (94%) |
+| Every test file of the rule as expected | 94 of 97 rules with test files | |
+
+Rules short of it: `GRF004`, `GRF005`, `GRF007`.
+<!-- rules coverage: end -->
+
+The rules short of it need the EPSG geodetic parameter data (to compare the coordinate reference system of a file with its EPSG code), which is not embedded yet; they report that they could not be run. The other rules give the outcome of the validation service on every one of their test files.
+
 ## From your code: C, Python, .NET, JavaScript
 
 Every operation is available in the C API and in the three bindings, which wrap it without dependencies (see [bindings](bindings.md)):
@@ -150,4 +166,3 @@ The 27 other releases that a file can name in `FILE_SCHEMA` (`IFC151`, `IFC20`, 
 
 - **IFC5 / IFCX**: a new format, not based on EXPRESS; planned separately.
 - **ifcJSON, ifcOWL (RDF) and HDF5**: not official buildingSMART formats for exchange; not read or written.
-- **Geometry**: shapes are read, validated, written and migrated as data; computing meshes from them is not part of the SDK yet.

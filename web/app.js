@@ -27,6 +27,8 @@ const STEPS = {
   unique: { label: "Comparing UNIQUE values", unit: "instances" },
   global: { label: "Evaluating global rules", unit: "rules" },
   lines: { label: "Locating lines", unit: "bytes" },
+  buildingsmart: { label: "Running the buildingSMART rules", unit: "rules" },
+  geometry: { label: "Meshing the geometry", unit: "products" },
   report: { label: "Building the report" },
   cleanup: { label: "Freeing browser storage" },
   // Conversion (the engine names its stages).
@@ -308,6 +310,8 @@ $("run").addEventListener("click", () => {
   const options = {
     strict: $("strict").checked,
     rules: $("rules").checked,
+    buildingsmart: $("bsrules").checked,
+    geometry: $("geometry").checked,
     memory_mib: mem === "" ? null : Math.max(0, parseInt(mem, 10) || 0),
   };
   started = performance.now();

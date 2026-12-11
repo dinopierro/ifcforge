@@ -153,6 +153,7 @@ impl Engine<'_> {
                     placement: Transform::IDENTITY,
                     pieces: Vec::new(),
                     errors: vec![e],
+                    repairs: Vec::new(),
                 },
             };
             s.products += 1;

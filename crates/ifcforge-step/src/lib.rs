@@ -37,7 +37,7 @@ pub use reader::{
     Anchor, COMPLEX, DataSection, Diagnostic, Diagnostics, ExternalReference, ReadError,
     ReadOptions, Severity, StepFile,
 };
-pub use source::{ByteSource, FileSource, Progress};
+pub use source::{ByteSource, CachedSource, FileSource, Progress};
 pub use strings::{Decoded, decode_string};
 pub use validate::{Validation, check_value, validate, validate_instance, validate_with};
 pub use value::{

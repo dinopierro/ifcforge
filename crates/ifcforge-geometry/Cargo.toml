@@ -9,6 +9,7 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
+ifcforge-check.workspace = true
 ifcforge-model.workspace = true
 ifcforge-schema.workspace = true
 ifcforge-step.workspace = true

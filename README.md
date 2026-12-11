@@ -37,6 +37,7 @@ ifcforge aims to cover the openBIM standards published by [buildingSMART Interna
 | Standard | Scope | Status |
 |---|---|---|
 | **IFC 2x3 / IFC 4 / IFC 4.3** (ISO 16739-1:2024) | Parse, author, validate STEP (`.ifc`), XML (`.ifcXML`) and zipped (`.ifcZIP`) models | Reading, validation, editing and writing ✅ |
+| **Validation Service rules** | The normative rules of the buildingSMART Validation Service (`ifc-gherkin-rules`) | Run natively ✅ ([rules](docs/rules.md)) |
 | **IDS 1.0** | Information Delivery Specification: author and check requirements | Planned |
 | **BCF 2.1 / 3.0** | BIM Collaboration Format: file-based (`.bcfzip`) and BCF API | Planned |
 | **bSDD** | buildingSMART Data Dictionary: lookup and classification | Planned |

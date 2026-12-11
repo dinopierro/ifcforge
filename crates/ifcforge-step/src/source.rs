@@ -61,6 +61,83 @@ pub trait ByteSource {
     }
 }
 
+/// A source whose small reads are served from a bounded cache of blocks:
+/// for sources where each read is costly (a browser `Blob` read through
+/// the host), when instances are read back one at a time. Large reads go
+/// to the source directly.
+pub struct CachedSource<S> {
+    inner: S,
+    block: usize,
+    capacity: usize,
+    blocks: std::cell::RefCell<CachedBlocks>,
+}
+
+#[derive(Default)]
+struct CachedBlocks {
+    map: std::collections::HashMap<u64, Box<[u8]>>,
+    order: std::collections::VecDeque<u64>,
+}
+
+impl<S> std::fmt::Debug for CachedSource<S> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CachedSource")
+            .field("block", &self.block)
+            .field("capacity", &self.capacity)
+            .finish()
+    }
+}
+
+impl<S: ByteSource> CachedSource<S> {
+    /// Caches at most `bytes` (at least one block) in blocks of 64 KiB.
+    pub fn new(inner: S, bytes: usize) -> Self {
+        const BLOCK: usize = 64 << 10;
+        CachedSource {
+            inner,
+            block: BLOCK,
+            capacity: (bytes / BLOCK).max(1),
+            blocks: Default::default(),
+        }
+    }
+
+    /// Copies from block `b` at `within` into `buf`; gives the bytes
+    /// copied (0 past the end).
+    fn read_block(&self, b: u64, within: usize, buf: &mut [u8]) -> io::Result<usize> {
+        let mut c = self.blocks.borrow_mut();
+        if !c.map.contains_key(&b) {
+            let start = b * self.block as u64;
+            let len = (self.inner.len().saturating_sub(start)).min(self.block as u64) as usize;
+            let mut data = vec![0u8; len];
+            self.inner.read_exact_at(start, &mut data)?;
+            if c.map.len() >= self.capacity
+                && let Some(old) = c.order.pop_front()
+            {
+                c.map.remove(&old);
+            }
+            c.map.insert(b, data.into_boxed_slice());
+            c.order.push_back(b);
+        }
+        let data: &[u8] = &c.map[&b];
+        let n = <[u8]>::len(data).saturating_sub(within).min(buf.len());
+        buf[..n].copy_from_slice(&data[within..within + n]);
+        Ok(n)
+    }
+}
+
+impl<S: ByteSource> ByteSource for CachedSource<S> {
+    fn len(&self) -> u64 {
+        self.inner.len()
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
+        if buf.len() >= self.block {
+            return self.inner.read_at(offset, buf);
+        }
+        let b = offset / self.block as u64;
+        let within = (offset % self.block as u64) as usize;
+        self.read_block(b, within, buf)
+    }
+}
+
 impl ByteSource for [u8] {
     fn len(&self) -> u64 {
         <[u8]>::len(self) as u64

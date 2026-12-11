@@ -23,6 +23,7 @@ dependencies = [
  "ifcforge-express",
  "ifcforge-geometry",
  "ifcforge-model",
+ "ifcforge-rules",
  "ifcforge-schema",
  "ifcforge-step",
 ]
@@ -60,6 +61,7 @@ dependencies = [
 name = "ifcforge-geometry"
 version = "0.2.0"
 dependencies = [
+ "ifcforge-check",
  "ifcforge-model",
  "ifcforge-schema",
  "ifcforge-step",
@@ -76,6 +78,18 @@ dependencies = [
  "ifcforge-schema",
  "ifcforge-step",
  "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "ifcforge-rules"
+version = "0.2.0"
+dependencies = [
+ "ifcforge-check",
+ "ifcforge-geometry",
+ "ifcforge-model",
+ "ifcforge-schema",
+ "ifcforge-step",
  "serde_json",
 ]
 
@@ -101,6 +115,9 @@ name = "ifcforge-web"
 version = "0.2.0"
 dependencies = [
  "ifcforge-check",
+ "ifcforge-geometry",
+ "ifcforge-model",
+ "ifcforge-rules",
  "ifcforge-schema",
  "ifcforge-step",
  "serde",

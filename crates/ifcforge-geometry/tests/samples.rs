@@ -805,3 +805,53 @@ fn every_geometry_entity_meshes_to_its_size() {
     assert!(checked > 60, "{checked} products");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// The geometry section of the check report on `tests/data/quality.ifc`:
+/// one product for each kind of finding.
+#[test]
+fn quality_lists_each_kind_of_finding() {
+    let Some(mut lib) = library() else { return };
+    let path = root().join("crates/ifcforge-geometry/tests/data/quality.ifc");
+    let model = Model::open(&path, &mut lib, OpenOptions::default()).unwrap();
+    let engine = Engine::new(&model, Options::default());
+    let mut calls = 0;
+    let g = engine.quality(100, &mut |_, _| calls += 1);
+    assert!(calls > 0);
+    assert_eq!(
+        (g.products, g.with_body, g.converted, g.failed),
+        (6, 6, 5, 1)
+    );
+    let found: Vec<(&str, &str, u64)> = g
+        .issues
+        .iter()
+        .map(|i| (i.name.as_str(), i.kind.as_str(), i.count))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("Duplicated face", "duplicate-faces-dropped", 1),
+            ("Missing face", "holes-filled", 1),
+            ("Gap", "gaps-closed", 1),
+            ("Open", "open-mesh", 6),
+            ("Cut away", "cut-away", 1),
+            ("Not converted", "not-converted", 1),
+        ]
+    );
+    assert_eq!(g.findings, 6);
+    assert_eq!(g.status, ifcforge_check::Status::Failed);
+    let severity = |k: &str| {
+        g.totals
+            .iter()
+            .find(|t| t.kind == k)
+            .unwrap()
+            .severity
+            .clone()
+    };
+    assert_eq!(severity("not-converted"), "error");
+    assert_eq!(severity("open-mesh"), "warning");
+    assert_eq!(severity("cut-away"), "warning");
+    assert_eq!(severity("gaps-closed"), "repair");
+    // At most the items asked for are listed; all are counted.
+    let g = engine.quality(2, &mut |_, _| {});
+    assert_eq!((g.issues.len(), g.findings), (2, 6));
+}

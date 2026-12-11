@@ -202,7 +202,7 @@ impl<S: Population + ?Sized> Interp<'_, '_, S> {
                     let items = self
                         .entity_types(i)?
                         .iter()
-                        .map(|&e| Val::String(self.entity_names[e as usize].clone()))
+                        .map(|&e| Val::String(self.t.entity_names[e as usize].clone()))
                         .collect();
                     return Ok(Val::Agg(Rc::new(Agg::new(AggKind::Set, items))));
                 }
@@ -228,18 +228,18 @@ impl<S: Population + ?Sized> Interp<'_, '_, S> {
     fn type_names(&self, v: &Val, out: &mut Vec<String>) -> EResult<()> {
         match v {
             Val::Defined(t, inner) => {
-                out.push(self.type_names_q[*t as usize].to_string());
+                out.push(self.t.type_names_q[*t as usize].to_string());
                 self.type_names(inner, out)?;
             }
             Val::Inst(i) | Val::Group(i, _) => {
                 for &e in self.entity_types(i)?.iter() {
-                    out.push(self.entity_names[e as usize].to_string());
+                    out.push(self.t.entity_names[e as usize].to_string());
                 }
             }
             Val::Enum { ty, .. } => {
                 let mut t = *ty;
                 while let Some(id) = t {
-                    out.push(self.type_names_q[id as usize].to_string());
+                    out.push(self.t.type_names_q[id as usize].to_string());
                     t = match &self.ir.defined_type(id).underlying {
                         Underlying::Enumeration { based_on, .. } => *based_on,
                         _ => None,
@@ -366,7 +366,7 @@ impl<S: Population + ?Sized> Interp<'_, '_, S> {
                 if contains_ref(&self.m.convert(&a.raw, ty), id) {
                     out.push(format!(
                         "{}.{}",
-                        self.entity_names[oe as usize],
+                        self.t.entity_names[oe as usize],
                         oname.to_ascii_uppercase()
                     ));
                 }

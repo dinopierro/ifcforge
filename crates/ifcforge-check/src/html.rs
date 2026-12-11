@@ -6,7 +6,7 @@
 
 use std::fmt::Write;
 
-use crate::report::{Check, Outcome, Report, Status};
+use crate::report::{BsRules, Check, GeometryReport, Outcome, Report, Status};
 
 fn esc(s: &str) -> String {
     let mut o = String::with_capacity(s.len());
@@ -102,6 +102,150 @@ function filt(id){const q=document.getElementById(id+'-q').value.toLowerCase();c
 for(const tr of document.querySelectorAll('#'+id+' tbody tr')){const t=tr.textContent.toLowerCase();const bad=tr.dataset.s==='failed'||tr.dataset.s==='warnings'||tr.dataset.s==='not performed';tr.hidden=!(t.includes(q)&&(!only||bad));}}
 function tog(id){const b=document.getElementById(id+'-f');b.setAttribute('aria-pressed',b.getAttribute('aria-pressed')==='true'?'false':'true');filt(id);}
 "#;
+
+/// The section of the buildingSMART rules: the problems found, then every
+/// rule with its status.
+fn buildingsmart(o: &mut String, bs: &BsRules) {
+    let applied = bs
+        .rules
+        .iter()
+        .filter(|x| x.status != Status::NotApplicable)
+        .count();
+    let _ = write!(
+        o,
+        "<h2>buildingSMART rules ({} errors, {} warnings)</h2><p class=\"muted\">The normative rules of the buildingSMART Validation Service, run natively: {} rules, {} applied to this file. Source: {}.</p>",
+        num(bs.totals.errors),
+        num(bs.totals.warnings),
+        num(bs.rules.len() as u64),
+        num(applied as u64),
+        esc(&bs.source)
+    );
+    if !bs.note.is_empty() {
+        let _ = write!(o, "<p class=\"muted\">{}</p>", esc(&bs.note));
+    }
+    if !bs.outcomes.is_empty() {
+        let total = bs.totals.errors + bs.totals.warnings;
+        if total > bs.outcomes.len() as u64 {
+            let _ = write!(
+                o,
+                "<p class=\"muted\">The first {} problems are listed; the table of rules counts them all.</p>",
+                num(bs.outcomes.len() as u64)
+            );
+        }
+        o.push_str("<table><thead><tr><th>Severity</th><th>Rule</th><th class=\"n\">Instance</th><th>Scenario</th><th>Expected</th><th>Observed</th></tr></thead><tbody>");
+        for x in &bs.outcomes {
+            let _ = write!(
+                o,
+                "<tr><td>{}</td><td><code>{}</code></td><td class=\"n\">{}</td><td>{}<div class=\"desc\">{}</div></td><td>{}</td><td>{}</td></tr>",
+                if x.severity == "error" {
+                    pill(Status::Failed).replace(">failed<", ">error<")
+                } else {
+                    pill(Status::Warnings).replace(">warnings<", ">warning<")
+                },
+                esc(&x.code),
+                x.instance
+                    .map_or(String::new(), |i| format!("#{i} {}", esc(&x.entity))),
+                esc(&x.scenario),
+                esc(&x.step),
+                esc(x.expected.as_deref().unwrap_or("")),
+                esc(x.observed.as_deref().unwrap_or(""))
+            );
+        }
+        o.push_str("</tbody></table>");
+    }
+    o.push_str("<div class=\"tools\"><input id=\"bsrules-q\" placeholder=\"Filter rules\" oninput=\"filt('bsrules')\"><button id=\"bsrules-f\" aria-pressed=\"false\" onclick=\"tog('bsrules')\">Only problems</button></div>");
+    o.push_str("<table id=\"bsrules\"><thead><tr><th>Status</th><th>Rule</th><th>Name</th><th>Kind</th><th class=\"n\">Errors</th><th class=\"n\">Warnings</th><th>Note</th></tr></thead><tbody>");
+    for x in &bs.rules {
+        let _ = write!(
+            o,
+            "<tr data-s=\"{}\"><td>{}</td><td><code>{}</code></td><td>{}</td><td>{}</td><td class=\"n\">{}</td><td class=\"n\">{}</td><td>{}</td></tr>",
+            x.status.label(),
+            pill(x.status),
+            esc(&x.code),
+            esc(&x.name),
+            esc(&x.kind),
+            num(x.errors),
+            num(x.warnings),
+            esc(&x.note)
+        );
+    }
+    o.push_str("</tbody></table>");
+}
+
+/// The geometry section: totals per kind of finding, then the findings,
+/// filterable.
+fn geometry(o: &mut String, g: &GeometryReport) {
+    let sum = |sev: &str| {
+        g.totals
+            .iter()
+            .filter(|t| t.severity == sev)
+            .map(|t| t.count)
+            .sum::<u64>()
+    };
+    let _ = write!(
+        o,
+        "<h2>Geometry ({} not converted, {} warnings, {} repairs)</h2><p class=\"muted\">The body of every product meshed by the geometry engine. {}.</p>",
+        num(sum("error")),
+        num(sum("warning")),
+        num(sum("repair")),
+        esc(&g.note)
+    );
+    let sev = |s: &str| match s {
+        "error" => pill(Status::Failed).replace(">failed<", ">error<"),
+        "warning" => pill(Status::Warnings).replace(">warnings<", ">warning<"),
+        _ => pill(Status::Passed).replace(">passed<", ">repair<"),
+    };
+    if !g.totals.is_empty() {
+        o.push_str("<table><thead><tr><th>Severity</th><th>Finding</th><th>Description</th><th class=\"n\">Products</th><th class=\"n\">Count</th></tr></thead><tbody>");
+        for t in &g.totals {
+            let _ = write!(
+                o,
+                "<tr><td>{}</td><td><code>{}</code></td><td>{}</td><td class=\"n\">{}</td><td class=\"n\">{}</td></tr>",
+                sev(&t.severity),
+                esc(&t.kind),
+                esc(&t.description),
+                num(t.products),
+                num(t.count)
+            );
+        }
+        o.push_str("</tbody></table>");
+    }
+    if g.issues.is_empty() {
+        return;
+    }
+    if g.findings > g.issues.len() as u64 {
+        let _ = write!(
+            o,
+            "<p class=\"muted\">The first {} of {} findings are listed; the table above counts them all.</p>",
+            num(g.issues.len() as u64),
+            num(g.findings)
+        );
+    }
+    o.push_str("<div class=\"tools\"><input id=\"geometry-q\" placeholder=\"Filter findings\" oninput=\"filt('geometry')\"><button id=\"geometry-f\" aria-pressed=\"false\" onclick=\"tog('geometry')\">Only problems</button></div>");
+    o.push_str("<table id=\"geometry\"><thead><tr><th>Severity</th><th>Product</th><th>Finding</th><th class=\"n\">Item</th><th class=\"n\">Count</th><th>Detail</th></tr></thead><tbody>");
+    for x in &g.issues {
+        let state = match x.severity.as_str() {
+            "error" => "failed",
+            "warning" => "warnings",
+            _ => "passed",
+        };
+        let _ = write!(
+            o,
+            "<tr data-s=\"{}\"><td>{}</td><td>#{} {}<div class=\"desc\">{} {}</div></td><td><code>{}</code></td><td class=\"n\">{}</td><td class=\"n\">{}</td><td>{}</td></tr>",
+            state,
+            sev(&x.severity),
+            x.product,
+            esc(&x.entity),
+            esc(&x.global_id),
+            esc(&x.name),
+            esc(&x.kind),
+            x.instance.map_or(String::new(), |i| format!("#{i}")),
+            num(x.count),
+            esc(&x.detail)
+        );
+    }
+    o.push_str("</tbody></table>");
+}
 
 fn row_check(o: &mut String, c: &Check) {
     let _ = write!(
@@ -263,6 +407,12 @@ pub fn to_html(r: &Report) -> String {
             );
         }
         o.push_str("</tbody></table>");
+    }
+    if let Some(bs) = &r.buildingsmart {
+        buildingsmart(&mut o, bs);
+    }
+    if let Some(g) = &r.geometry {
+        geometry(&mut o, g);
     }
     // What was read.
     o.push_str("<h2>What was read</h2>");

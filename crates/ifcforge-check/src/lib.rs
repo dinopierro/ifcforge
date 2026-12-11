@@ -66,10 +66,14 @@ pub enum Stage {
     Global,
     /// Locating the lines of the problems listed (bytes).
     Lines,
+    /// Running the buildingSMART rules (rules).
+    BuildingSmart,
+    /// Meshing the body of every product (products).
+    Geometry,
 }
 
 impl Stage {
-    pub const ALL: [Stage; 11] = [
+    pub const ALL: [Stage; 13] = [
         Stage::Identify,
         Stage::Decompress,
         Stage::Schema,
@@ -81,6 +85,8 @@ impl Stage {
         Stage::Unique,
         Stage::Global,
         Stage::Lines,
+        Stage::BuildingSmart,
+        Stage::Geometry,
     ];
 
     pub fn name(self) -> &'static str {
@@ -96,6 +102,8 @@ impl Stage {
             Stage::Unique => "comparing UNIQUE values",
             Stage::Global => "evaluating global rules",
             Stage::Lines => "locating lines",
+            Stage::BuildingSmart => "running the buildingSMART rules",
+            Stage::Geometry => "meshing the geometry",
         }
     }
 
@@ -104,7 +112,8 @@ impl Stage {
         match self {
             Stage::Decompress | Stage::Transcode | Stage::Scan | Stage::Lines => "bytes",
             Stage::Validate | Stage::Rules | Stage::ReverseIndex | Stage::Unique => "instances",
-            Stage::Global => "rules",
+            Stage::Global | Stage::BuildingSmart => "rules",
+            Stage::Geometry => "products",
             Stage::Schema => "steps",
             Stage::Identify => "",
         }

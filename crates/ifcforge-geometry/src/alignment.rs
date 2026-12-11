@@ -169,7 +169,32 @@ impl Parent {
                 };
                 by_angle.max(by_chord)
             }
-            Parent::Polynomial { .. } | Parent::Other(_) => (len / 0.5).ceil() as usize,
+            Parent::Polynomial { .. } | Parent::Other(_) => {
+                // Turning of the tangent and length decide the steps.
+                let k = 64usize;
+                let mut turn: f64 = 0.0;
+                let mut kmax: f64 = 0.0;
+                let mut arc = 0.0;
+                for i in 0..k {
+                    let a = s0 + (s1 - s0) * i as f64 / k as f64;
+                    let b = s0 + (s1 - s0) * (i + 1) as f64 / k as f64;
+                    let ((pa, ta), (pb, tb)) = (self.eval(a), self.eval(b));
+                    let d = ta.dot(tb).clamp(-1.0, 1.0).acos();
+                    let l = (pb - pa).length();
+                    turn += d;
+                    arc += l;
+                    if l > 0.0 {
+                        kmax = kmax.max(d / l);
+                    }
+                }
+                let by_angle = (turn / tol.angle.max(1e-3)).ceil() as usize;
+                let by_chord = if kmax > 0.0 {
+                    (arc / (8.0 * tol.chord / kmax).sqrt()).ceil() as usize
+                } else {
+                    1
+                };
+                by_angle.max(by_chord).max((len / 0.5).ceil() as usize)
+            }
         };
         let n = n.clamp(1, 1 << 16);
         (0..=n)
@@ -548,10 +573,6 @@ impl Engine<'_> {
 
     fn offset_by_distances(&self, inst: &Inst) -> Result<Curve, GeomError> {
         let r = &self.r;
-        let base = match self.curve(&*r.need_inst(inst, "BasisCurve")?)? {
-            Curve::Sampled(s) => s,
-            c => by_distance(&c, &self.tol()),
-        };
         let mut keys = Vec::new();
         for o in r.insts(inst, "OffsetValues")? {
             let (d, _) = measure(r.attr(&o, "DistanceAlong"));
@@ -563,6 +584,21 @@ impl Engine<'_> {
             ));
         }
         keys.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let base = match self.curve(&*r.need_inst(inst, "BasisCurve")?)? {
+            Curve::Sampled(s) => s,
+            // An unbounded line: over the distances the offsets are given at.
+            Curve::Line { origin, dir } if keys.len() >= 2 => {
+                let len = dir.length().max(1e-300);
+                let (d0, d1) = (keys[0].0, keys[keys.len() - 1].0);
+                let a = origin + dir * (d0 / len);
+                let b = origin + dir * (d1 / len);
+                by_distance(&Curve::Polyline(vec![a, b]), &self.tol())
+                    .into_iter()
+                    .map(|(d, f)| (d + d0, f))
+                    .collect()
+            }
+            c => by_distance(&c, &self.tol()),
+        };
         let at = |d: f64| -> (f64, f64) {
             if keys.is_empty() {
                 return (0.0, 0.0);

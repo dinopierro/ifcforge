@@ -722,3 +722,86 @@ fn exports_are_well_formed() {
         }
     }
 }
+
+/// tests/data/entities.ifc and entities-2x3.ifc: one product for each
+/// geometry entity the engine handles that no other test file holds. The
+/// name of each product is the entity it shows; its description the
+/// volume or area it must have (`volume=`, `area=`), the relative
+/// tolerance (`tol=`), the lowest corner of its placed shape (`min=`),
+/// and `open` for a surface.
+#[test]
+fn every_geometry_entity_meshes_to_its_size() {
+    let Some(mut lib) = library() else { return };
+    let mut failures = Vec::new();
+    let mut checked = 0;
+    for file in ["entities.ifc", "entities-2x3.ifc"] {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/data")
+            .join(file);
+        let text = std::fs::read_to_string(&path).unwrap();
+        let model = Model::open(&path, &mut lib, OpenOptions::default()).unwrap();
+        let engine = Engine::new(&model, Options::default());
+        for line in text.lines() {
+            let Some((id, rest)) = line.split_once("=IFCBUILDINGELEMENTPROXY(") else {
+                continue;
+            };
+            let id: u64 = id.trim_start_matches('#').parse().unwrap();
+            let quoted: Vec<&str> = rest.split('\'').skip(1).step_by(2).collect();
+            let (name, expect) = (quoted[1], quoted[2]);
+            checked += 1;
+            let shape = match engine.product_shape(id) {
+                Ok(Some(s)) => s,
+                other => {
+                    failures.push(format!("{name}: no shape ({other:?})"));
+                    continue;
+                }
+            };
+            if !shape.errors.is_empty() {
+                failures.push(format!("{name}: {:?}", shape.errors));
+                continue;
+            }
+            let m = joined(&shape.pieces);
+            let mut tol = 1e-9;
+            let mut closed = true;
+            for kv in expect.split(';') {
+                match kv.split_once('=') {
+                    Some(("tol", v)) => tol = v.parse().unwrap(),
+                    None if kv == "open" => closed = false,
+                    _ => {}
+                }
+            }
+            for kv in expect.split(';') {
+                let Some((k, v)) = kv.split_once('=') else {
+                    continue;
+                };
+                let got = match k {
+                    "volume" => m.volume(),
+                    "area" => m.area(),
+                    "min" => {
+                        let want: Vec<f64> = v.split(',').map(|c| c.parse().unwrap()).collect();
+                        let mut lo = [f64::INFINITY; 3];
+                        for p in &m.positions {
+                            let q = shape.placement.point(*p);
+                            lo = [lo[0].min(q.x), lo[1].min(q.y), lo[2].min(q.z)];
+                        }
+                        if (0..3).any(|i| (lo[i] - want[i]).abs() > 1e-9) {
+                            failures
+                                .push(format!("{name}: lowest corner {lo:?}, expected {want:?}"));
+                        }
+                        continue;
+                    }
+                    _ => continue,
+                };
+                let want: f64 = v.parse().unwrap();
+                if (got - want).abs() > tol * want.abs() {
+                    failures.push(format!("{name}: {k} {got}, expected {want} within {tol}"));
+                }
+            }
+            if closed && m.open_edge_count() > 0 {
+                failures.push(format!("{name}: {} open edges", m.open_edge_count()));
+            }
+        }
+    }
+    assert!(checked > 60, "{checked} products");
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

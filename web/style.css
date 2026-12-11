@@ -71,3 +71,18 @@ footer a{color:var(--accent)}
 @media (max-width:700px){.stage{grid-template-columns:18px 1fr;grid-template-areas:"icon label" ". bar" ". num" ". detail" ". meta";gap:4px 10px}.stage .num,.stage .meta{text-align:left}}
 /* Reduced motion: still moving, gently (a pulse instead of sliding). */
 @media (prefers-reduced-motion:reduce){.stage .bar i{transition:none}.stage.running .bar i,.stage .bar.indet i{animation:pulse 1.6s ease-in-out infinite}.stage .bar.indet i{left:0;width:100%}.spinner,.stage.running .icon{animation:pulse 1.6s ease-in-out infinite}}
+/* Coverage tables */
+.scroll{overflow-x:auto}
+table.cov{width:100%;border-collapse:collapse;font-size:14px}
+table.cov th,table.cov td{padding:9px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+table.cov thead th{font-size:13px;color:var(--mute);font-weight:600;white-space:nowrap}
+table.cov tbody th,table.cov tfoot th{font-weight:500;min-width:11em}
+table.cov tfoot th,table.cov tfoot td{border-top:2px solid var(--line);border-bottom:0;font-weight:600}
+table.cov td{font-variant-numeric:tabular-nums}
+table.cov td b{display:block;font-size:15px}
+table.cov td span{display:block;color:var(--mute);font-size:12.5px;font-weight:400}
+table.cov td.full b{color:var(--ok)}
+table.cov td.part b{color:var(--warn)}
+table.cov.api tfoot td{font-weight:400;color:var(--mute);font-size:13px}
+.modes .mode-here{align-self:center;padding:8px 14px;font-weight:600;border-bottom:2px solid var(--accent);color:var(--fg)}
+.modes a.mode-link.page{margin-left:0;padding:8px 14px}

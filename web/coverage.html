@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Copyright (C) 2026 Dino Pierro and ifcforge contributors -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ifcforge - coverage of the IFC standard</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <header>
+    <h1>ifcforge</h1>
+    <p class="sub">What ifcforge covers of the IFC standard, for each official version, and how each figure is checked. The figures come from the automated tests, which run on every change.</p>
+  </header>
+
+  <nav class="modes" aria-label="Pages">
+    <a class="mode-link page" href="index.html">Check and convert</a>
+    <a class="mode-link page" href="view.html">View in 3D</a>
+    <span class="mode-here" aria-current="page">Coverage</span>
+  </nav>
+
+  <section class="panel" aria-labelledby="std-title">
+    <h2 id="std-title">The standard: reading, writing, validation, migration</h2>
+    <div class="scroll">
+    <table class="cov">
+      <thead><tr><th></th><th>IFC2x3 TC1</th><th>IFC4 ADD2 TC1</th><th>IFC4.3 ADD2</th></tr></thead>
+      <tbody>
+        <tr><th>Read STEP (ISO 10303-21)</th><td class="full"><b>100%</b> <span>complete</span></td><td class="full"><b>100%</b> <span>complete</span></td><td class="full"><b>100%</b> <span>complete</span></td></tr>
+        <tr><th>Read ifcXML (ISO 10303-28)</th><td class="full"><b>100%</b> <span>complete</span></td><td class="full"><b>100%</b> <span>complete</span></td><td class="full"><b>100%</b> <span>complete</span></td></tr>
+        <tr><th>Read ifcZIP</th><td class="full"><b>100%</b> <span>complete</span></td><td class="full"><b>100%</b> <span>complete</span></td><td class="full"><b>100%</b> <span>complete</span></td></tr>
+        <tr><th>Write STEP, ifcXML (both encodings), ifcZIP</th><td class="full"><b>100%</b> <span>complete</span></td><td class="full"><b>100%</b> <span>complete</span></td><td class="full"><b>100%</b> <span>complete</span></td></tr>
+        <tr><th>Validate: types, WHERE rules, UNIQUE, inverses, global rules, functions</th><td class="full"><b>100%</b> <span>every rule</span></td><td class="full"><b>100%</b> <span>every rule</span></td><td class="full"><b>100%</b> <span>every rule</span></td></tr>
+        <tr><th>Migrate to the other two versions</th><td class="full"><b>100%</b> <span>with a report</span></td><td class="full"><b>100%</b> <span>with a report</span></td><td class="full"><b>100%</b> <span>with a report</span></td></tr>
+        <tr><th>Entities that can be instantiated</th><td>556</td><td>653</td><td>743</td></tr>
+        <tr><th>Explicit attributes</th><td>3,554</td><td>4,705</td><td>5,400</td></tr>
+      </tbody>
+    </table>
+    </div>
+    <p class="muted"><em>Complete</em>: every entity of the schema that can be instantiated, with every explicit attribute, every item of every enumeration and every member of every SELECT, written and read back with no difference, in every format. The same holds for the 27 other IFC releases a file can name, from IFC 1.5.1 to the IFC 4.4 previews.</p>
+  </section>
+
+  <section class="panel" aria-labelledby="geo-title">
+    <h2 id="geo-title">Geometry: the entities each schema defines, and how many the engine handles</h2>
+    <p>Handled means meshed into the shape of a product (solids, surfaces, tessellations, mapped items) or used to build one (curves, profiles, placements, topology). Every entity counted appears in a test file, where the volume, area or position of its shape is checked against the exact value.</p>
+    <div class="scroll">
+<!-- geometry coverage: start -->
+<table class="cov">
+<thead><tr><th>Group</th><th>IFC2x3 TC1</th><th>IFC4 ADD2 TC1</th><th>IFC4.3 ADD2</th></tr></thead>
+<tbody>
+<tr><th>Placements and transformations</th><td class="full"><b>100%</b> <span>10 of 10</span></td><td class="full"><b>100%</b> <span>10 of 10</span></td><td class="full"><b>100%</b> <span>12 of 12</span></td></tr>
+<tr><th>Points and directions</th><td class="full"><b>100%</b> <span>5 of 5</span></td><td class="full"><b>100%</b> <span>7 of 7</span></td><td class="full"><b>100%</b> <span>8 of 8</span></td></tr>
+<tr><th>Curves</th><td class="full"><b>100%</b> <span>12 of 12</span></td><td class="full"><b>100%</b> <span>20 of 20</span></td><td class="full"><b>100%</b> <span>31 of 31</span></td></tr>
+<tr><th>Profiles</th><td class="full"><b>100%</b> <span>22 of 22</span></td><td class="full"><b>100%</b> <span>21 of 21</span></td><td class="full"><b>100%</b> <span>22 of 22</span></td></tr>
+<tr><th>Swept solids</th><td class="full"><b>100%</b> <span>5 of 5</span></td><td class="full"><b>100%</b> <span>9 of 9</span></td><td class="full"><b>100%</b> <span>11 of 11</span></td></tr>
+<tr><th>CSG, Booleans and half spaces</th><td class="full"><b>100%</b> <span>12 of 12</span></td><td class="full"><b>100%</b> <span>12 of 12</span></td><td class="full"><b>100%</b> <span>12 of 12</span></td></tr>
+<tr><th>Breps and topology</th><td class="full"><b>100%</b> <span>17 of 17</span></td><td class="full"><b>100%</b> <span>20 of 20</span></td><td class="full"><b>100%</b> <span>20 of 20</span></td></tr>
+<tr><th>Surfaces</th><td class="full"><b>100%</b> <span>5 of 5</span></td><td class="full"><b>100%</b> <span>11 of 11</span></td><td class="full"><b>100%</b> <span>12 of 12</span></td></tr>
+<tr><th>Surface models and tessellations</th><td class="full"><b>100%</b> <span>2 of 2</span></td><td class="full"><b>100%</b> <span>6 of 6</span></td><td class="full"><b>100%</b> <span>7 of 7</span></td></tr>
+<tr><th>Mapped items, sets and styles</th><td class="full"><b>100%</b> <span>3 of 3</span></td><td class="full"><b>100%</b> <span>3 of 3</span></td><td class="full"><b>100%</b> <span>3 of 3</span></td></tr>
+</tbody>
+<tfoot><tr><th>All geometry</th><td class="full"><b>100%</b> <span>93 of 93</span></td><td class="full"><b>100%</b> <span>119 of 119</span></td><td class="full"><b>100%</b> <span>138 of 138</span></td></tr></tfoot>
+</table>
+<p class="muted">Not counted: entities that describe no shape (5 in IFC2x3 TC1, 5 in IFC4 ADD2 TC1, 5 in IFC4.3 ADD2: a bare profile, vertex, loop or path, a set of curves only), and drawing and presentation entities (33 in IFC2x3 TC1, 12 in IFC4 ADD2 TC1, 12 in IFC4.3 ADD2: annotations, dimensions, text, hatches, lights).</p>
+<!-- geometry coverage: end -->
+    </div>
+  </section>
+
+  <section class="panel" aria-labelledby="real-title">
+    <h2 id="real-title">Geometry on real files</h2>
+    <div class="scroll">
+    <table class="cov">
+      <tbody>
+        <tr><th>Public IFC files meshed</th><td>371 <span>IFC2x3, IFC4, IFC4.3, up to 73 MB</span></td></tr>
+        <tr><th>Products with a body</th><td>54,975</td></tr>
+        <tr><th>Same volume, area and bounds as IfcOpenShell 0.8.4</th><td class="full"><b>99.4%</b> <span>54,637 products</span></td></tr>
+        <tr><th>Different, each kind traced to the source data</th><td>0.6% <span>338 products</span></td></tr>
+      </tbody>
+    </table>
+    </div>
+    <p class="muted">The files are the buildingSMART certification data sets and IFC 4.3 sample models, and the test files of IfcOpenShell and web-ifc. Where ifcforge and IfcOpenShell differ, the exact value was computed by hand or by Monte Carlo sampling; the kinds of difference and their causes are listed in the <a href="https://github.com/dinopierro/ifcforge/blob/main/docs/geometry.md#comparison-with-ifcopenshell">geometry documentation</a>.</p>
+  </section>
+
+  <section class="panel" aria-labelledby="api-title">
+    <h2 id="api-title">Reading and writing from your code: C, Python, .NET, JavaScript</h2>
+    <p>One Rust core, exposed through a C API; the bindings wrap it without dependencies, so every language has the same operations and the same results.</p>
+    <div class="scroll">
+    <table class="cov api">
+      <thead><tr><th></th><th>C API</th><th>Python</th><th>.NET</th><th>JavaScript</th></tr></thead>
+      <tbody>
+        <tr><th>Open STEP, ifcXML, ifcZIP (format and schema recognized from the content)</th><td class="full"><b>✓</b></td><td class="full"><b>✓</b></td><td class="full"><b>✓</b></td><td class="full"><b>✓</b></td></tr>
+        <tr><th>Open from</th><td class="full"><b>✓</b> <span>path, bytes, host reader</span></td><td class="full"><b>✓</b> <span>path, bytes, file object</span></td><td class="full"><b>✓</b> <span>path, bytes, stream</span></td><td class="full"><b>✓</b> <span>path, bytes, File, Blob</span></td></tr>
+        <tr><th>Read with a memory budget, spilling to disk</th><td class="full"><b>✓</b> <span>any store</span></td><td class="full"><b>✓</b> <span>file</span></td><td class="full"><b>✓</b> <span>stream</span></td><td class="full"><b>✓</b> <span>file in Node, OPFS in browsers</span></td></tr>
+        <tr><th>Navigate: instances by type, attributes, inverse references, aggregates</th><td class="full"><b>✓</b></td><td class="full"><b>✓</b></td><td class="full"><b>✓</b></td><td class="full"><b>✓</b></td></tr>
+        <tr><th>The schema as data: entities, attributes, types</th><td class="full"><b>✓</b></td><td class="full"><b>✓</b></td><td class="full"><b>✓</b></td><td class="full"><b>✓</b></td></tr>
+        <tr><th>Edit: set and unset attributes, create, delete with references</th><td class="full"><b>✓</b></td><td class="full"><b>✓</b></td><td class="full"><b>✓</b></td><td class="full"><b>✓</b></td></tr>
+        <tr><th>Transactions (commit, rollback) and read-only access</th><td class="full"><b>✓</b></td><td class="full"><b>✓</b></td><td class="full"><b>✓</b></td><td class="full"><b>✓</b></td></tr>
+        <tr><th>Create a model from nothing</th><td class="full"><b>✓</b></td><td class="full"><b>✓</b></td><td class="full"><b>✓</b></td><td class="full"><b>✓</b></td></tr>
+        <tr><th>Validate: every rule of the schema</th><td class="full"><b>✓</b></td><td class="full"><b>✓</b></td><td class="full"><b>✓</b></td><td class="full"><b>✓</b></td></tr>
+        <tr><th>Write STEP, ifcXML (both encodings), ifcZIP holding either</th><td class="full"><b>✓</b></td><td class="full"><b>✓</b></td><td class="full"><b>✓</b></td><td class="full"><b>✓</b></td></tr>
+        <tr><th>Write streamed, a piece at a time</th><td class="full"><b>✓</b> <span>callback</span></td><td class="full"><b>✓</b> <span>file object, function</span></td><td class="full"><b>✓</b> <span>Stream</span></td><td class="full"><b>✓</b> <span>callback, Blob</span></td></tr>
+        <tr><th>Migrate between IFC2x3, IFC4, IFC4.3, with the report</th><td class="full"><b>✓</b></td><td class="full"><b>✓</b></td><td class="full"><b>✓</b></td><td class="full"><b>✓</b></td></tr>
+        <tr><th>Geometry: meshes per product, streamed, with colours</th><td class="full"><b>✓</b></td><td class="full"><b>✓</b></td><td class="full"><b>✓</b></td><td class="full"><b>✓</b></td></tr>
+        <tr><th>Geometry: GLB and OBJ export, textures</th><td class="full"><b>✓</b></td><td class="full"><b>✓</b></td><td class="full"><b>✓</b></td><td class="full"><b>✓</b></td></tr>
+        <tr><th>Georeferencing: map conversion and CRS</th><td class="full"><b>✓</b></td><td class="full"><b>✓</b></td><td class="full"><b>✓</b></td><td class="full"><b>✓</b></td></tr>
+      </tbody>
+      <tfoot><tr><th>Runs on</th><td>Linux, macOS, Windows, WebAssembly</td><td>Python 3.8+</td><td>.NET 10</td><td>Node 18+, browsers</td></tr></tfoot>
+    </table>
+    </div>
+    <p class="muted">Each binding has a complete guide with an example for every operation, run as a test on every change: <a href="https://github.com/dinopierro/ifcforge/blob/main/docs/c-api.md">C</a>, <a href="https://github.com/dinopierro/ifcforge/blob/main/docs/python.md">Python</a>, <a href="https://github.com/dinopierro/ifcforge/blob/main/docs/dotnet.md">.NET</a>, <a href="https://github.com/dinopierro/ifcforge/blob/main/docs/javascript.md">JavaScript</a>.</p>
+  </section>
+
+  <footer>ifcforge &middot; <a href="https://github.com/dinopierro/ifcforge/blob/main/docs/coverage.md">coverage in detail</a> &middot; <a href="https://github.com/dinopierro/ifcforge">source code</a> &middot; AGPL-3.0-only</footer>
+</main>
+</body>
+</html>

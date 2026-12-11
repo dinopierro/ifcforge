@@ -36,7 +36,7 @@ The engine reads the body of each product. It prefers the representation with id
 | Sections | `IfcSectionedSolidHorizontal` and `IfcSectionedSurface` (sections interpolated along the directrix), `IfcSectionedSpine` (sections joined by straight lofts) |
 | Boundary representations | `IfcFacetedBrep` (also with voids), `IfcAdvancedBrep` (also with voids): planes, cylinders, cones, spheres, tori, B-spline surfaces (also rational), surfaces of extrusion and revolution, trimmed surfaces; edges on any curve, on surface curves (`IfcSurfaceCurve`, `IfcIntersectionCurve`, `IfcSeamCurve`), on curves in the parameter space of a surface (`IfcPcurve`, `IfcCompositeCurveOnSurface`), and subedges; vertices on curves and surfaces (`IfcPointOnCurve`, `IfcPointOnSurface`) |
 | Tessellations | `IfcTriangulatedFaceSet`, `IfcTriangulatedIrregularNetwork`, `IfcPolygonalFaceSet` (with voids); colours by face (`IfcIndexedColourMap`) |
-| Surfaces | `IfcShellBasedSurfaceModel`, `IfcFaceBasedSurfaceModel`, `IfcConnectedFaceSet`, `IfcFace`, and surfaces as items: `IfcRectangularTrimmedSurface`, `IfcCurveBoundedPlane`, `IfcCurveBoundedSurface` (also with an implicit outer boundary), and every bounded surface above |
+| Surfaces | `IfcShellBasedSurfaceModel`, `IfcFaceBasedSurfaceModel`, `IfcConnectedFaceSet`, `IfcFace`, the surfaces of an `IfcGeometricSet`, and surfaces as items: `IfcRectangularTrimmedSurface`, `IfcCurveBoundedPlane`, `IfcCurveBoundedSurface` (also with an implicit outer boundary), and every bounded surface above |
 | Constructive solid geometry | `IfcBooleanResult` and `IfcBooleanClippingResult` (union, difference, intersection), `IfcHalfSpaceSolid` (also boxed; bounded by a plane, a cylinder, a sphere or a torus), `IfcPolygonalBoundedHalfSpace`, `IfcCsgSolid`, `IfcBlock`, `IfcRectangularPyramid`, `IfcRightCircularCylinder`, `IfcRightCircularCone`, `IfcSphere` |
 | Profiles | arbitrary closed (with voids), open and centre line profiles, `IfcOpenCrossProfileDef`, derived (also mirrored), composite, rectangle (hollow, rounded), circle (hollow), ellipse, trapezium, I (also asymmetric), L, T, U, C, Z, with fillets and their IFC2x3 names, and the IFC2x3 crane rails (types A and F, as drawn in the standard) |
 | Curves | lines, polylines, indexed poly curves (with arcs), circles, ellipses, trimmed curves (by parameter or point), composite curves, B-spline curves (also rational) and IFC2x3 Bézier curves (pieces sharing their ends), offset curves (2D and 3D) |
@@ -49,7 +49,7 @@ A Boolean operand that is a surface (a surface model, a surface, or a face set d
 
 Curved surfaces are tessellated within the chord tolerance (`tolerance` option, 1 mm by default). For B-spline surfaces the error is measured on the surface itself, and steps are added until it falls within the tolerance (at most 65,536 cells a face).
 
-Not meshed, because they hold no surface or volume: curves and curve sets, points, text and annotations, light sources, and the fill styles of annotations.
+Not meshed, because they hold no surface or volume: curves, curve sets and the curves and points of geometric sets, points, text and annotations, light sources, and the fill styles of annotations.
 
 ## Textures
 

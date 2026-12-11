@@ -18,7 +18,7 @@ TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
 WASM="$TARGET_DIR/wasm32-unknown-unknown/release/ifcforge_web.wasm"
 FFI="$TARGET_DIR/wasm32-unknown-unknown/release/ifcforge.wasm"
 mkdir -p "$OUT"
-cp web/index.html web/view.html web/style.css web/view.css "$WASM" "$FFI" "$OUT/"
+cp web/index.html web/view.html web/coverage.html web/style.css web/view.css "$WASM" "$FFI" "$OUT/"
 # A build stamp in the URLs of the worker and the module, so that browsers
 # never mix a cached file of an older build with a newer one.
 if command -v sha256sum >/dev/null; then

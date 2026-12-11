@@ -1,0 +1,192 @@
+# Every geometry entity that can be instantiated in IFC2X3_TC1, IFC4_ADD2_TC1
+# and IFC4X3_ADD2, with its group and what the engine does with it:
+#   shape    meshed into the shape of a product
+#   part     handled as part of another item (a curve, a profile, a placement...)
+#   nothing  describes no shape (meshed as nothing on purpose)
+#   drawing  drawing and presentation: annotations, dimensions, lights, hatches
+# tests/coverage.rs checks that every entity is listed, and that every shape and
+# part entity appears in a test file of tests/data. It writes the coverage
+# tables of docs/coverage.md and web/coverage.html from this file.
+# entity	group	status
+IfcAxis1Placement	Placements and transformations	part
+IfcAxis2Placement2D	Placements and transformations	part
+IfcAxis2Placement3D	Placements and transformations	part
+IfcAxis2PlacementLinear	Placements and transformations	part
+IfcCartesianTransformationOperator2D	Placements and transformations	part
+IfcCartesianTransformationOperator2DnonUniform	Placements and transformations	part
+IfcCartesianTransformationOperator3D	Placements and transformations	part
+IfcCartesianTransformationOperator3DnonUniform	Placements and transformations	part
+IfcGridPlacement	Placements and transformations	part
+IfcLinearPlacement	Placements and transformations	part
+IfcLocalPlacement	Placements and transformations	part
+IfcVirtualGridIntersection	Placements and transformations	part
+IfcCartesianPoint	Points and directions	part
+IfcCartesianPointList2D	Points and directions	part
+IfcCartesianPointList3D	Points and directions	part
+IfcDirection	Points and directions	part
+IfcPointByDistanceExpression	Points and directions	part
+IfcPointOnCurve	Points and directions	part
+IfcPointOnSurface	Points and directions	part
+IfcVector	Points and directions	part
+Ifc2DCompositeCurve	Curves	part
+IfcBSplineCurveWithKnots	Curves	part
+IfcBezierCurve	Curves	part
+IfcBoundaryCurve	Curves	part
+IfcCircle	Curves	part
+IfcClothoid	Curves	part
+IfcCompositeCurve	Curves	part
+IfcCompositeCurveOnSurface	Curves	part
+IfcCompositeCurveSegment	Curves	part
+IfcCosineSpiral	Curves	part
+IfcCurveSegment	Curves	part
+IfcEllipse	Curves	part
+IfcGradientCurve	Curves	part
+IfcIndexedPolyCurve	Curves	part
+IfcIntersectionCurve	Curves	part
+IfcLine	Curves	part
+IfcOffsetCurve2D	Curves	part
+IfcOffsetCurve3D	Curves	part
+IfcOffsetCurveByDistances	Curves	part
+IfcOuterBoundaryCurve	Curves	part
+IfcPcurve	Curves	part
+IfcPolyline	Curves	part
+IfcPolynomialCurve	Curves	part
+IfcRationalBSplineCurveWithKnots	Curves	part
+IfcRationalBezierCurve	Curves	part
+IfcReparametrisedCompositeCurveSegment	Curves	part
+IfcSeamCurve	Curves	part
+IfcSecondOrderPolynomialSpiral	Curves	part
+IfcSegmentedReferenceCurve	Curves	part
+IfcSeventhOrderPolynomialSpiral	Curves	part
+IfcSineSpiral	Curves	part
+IfcSurfaceCurve	Curves	part
+IfcThirdOrderPolynomialSpiral	Curves	part
+IfcTrimmedCurve	Curves	part
+IfcArbitraryClosedProfileDef	Profiles	part
+IfcArbitraryOpenProfileDef	Profiles	part
+IfcArbitraryProfileDefWithVoids	Profiles	part
+IfcAsymmetricIShapeProfileDef	Profiles	part
+IfcCShapeProfileDef	Profiles	part
+IfcCenterLineProfileDef	Profiles	part
+IfcCircleHollowProfileDef	Profiles	part
+IfcCircleProfileDef	Profiles	part
+IfcCompositeProfileDef	Profiles	part
+IfcCraneRailAShapeProfileDef	Profiles	part
+IfcCraneRailFShapeProfileDef	Profiles	part
+IfcDerivedProfileDef	Profiles	part
+IfcEllipseProfileDef	Profiles	part
+IfcIShapeProfileDef	Profiles	part
+IfcLShapeProfileDef	Profiles	part
+IfcMirroredProfileDef	Profiles	part
+IfcOpenCrossProfileDef	Profiles	part
+IfcProfileDef	Profiles	nothing
+IfcRectangleHollowProfileDef	Profiles	part
+IfcRectangleProfileDef	Profiles	part
+IfcRoundedRectangleProfileDef	Profiles	part
+IfcTShapeProfileDef	Profiles	part
+IfcTrapeziumProfileDef	Profiles	part
+IfcUShapeProfileDef	Profiles	part
+IfcZShapeProfileDef	Profiles	part
+IfcDirectrixDerivedReferenceSweptAreaSolid	Swept solids	shape
+IfcExtrudedAreaSolid	Swept solids	shape
+IfcExtrudedAreaSolidTapered	Swept solids	shape
+IfcFixedReferenceSweptAreaSolid	Swept solids	shape
+IfcRevolvedAreaSolid	Swept solids	shape
+IfcRevolvedAreaSolidTapered	Swept solids	shape
+IfcSectionedSolidHorizontal	Swept solids	shape
+IfcSectionedSpine	Swept solids	shape
+IfcSurfaceCurveSweptAreaSolid	Swept solids	shape
+IfcSweptDiskSolid	Swept solids	shape
+IfcSweptDiskSolidPolygonal	Swept solids	shape
+IfcBlock	CSG, Booleans and half spaces	shape
+IfcBooleanClippingResult	CSG, Booleans and half spaces	shape
+IfcBooleanResult	CSG, Booleans and half spaces	shape
+IfcBoundingBox	CSG, Booleans and half spaces	part
+IfcBoxedHalfSpace	CSG, Booleans and half spaces	shape
+IfcCsgSolid	CSG, Booleans and half spaces	shape
+IfcHalfSpaceSolid	CSG, Booleans and half spaces	shape
+IfcPolygonalBoundedHalfSpace	CSG, Booleans and half spaces	shape
+IfcRectangularPyramid	CSG, Booleans and half spaces	shape
+IfcRightCircularCone	CSG, Booleans and half spaces	shape
+IfcRightCircularCylinder	CSG, Booleans and half spaces	shape
+IfcSphere	CSG, Booleans and half spaces	shape
+IfcAdvancedBrep	Breps and topology	shape
+IfcAdvancedBrepWithVoids	Breps and topology	shape
+IfcAdvancedFace	Breps and topology	shape
+IfcClosedShell	Breps and topology	shape
+IfcConnectedFaceSet	Breps and topology	shape
+IfcEdge	Breps and topology	part
+IfcEdgeCurve	Breps and topology	part
+IfcEdgeLoop	Breps and topology	part
+IfcFace	Breps and topology	shape
+IfcFaceBound	Breps and topology	part
+IfcFaceOuterBound	Breps and topology	part
+IfcFaceSurface	Breps and topology	shape
+IfcFacetedBrep	Breps and topology	shape
+IfcFacetedBrepWithVoids	Breps and topology	shape
+IfcLoop	Breps and topology	nothing
+IfcOpenShell	Breps and topology	shape
+IfcOrientedEdge	Breps and topology	part
+IfcPath	Breps and topology	nothing
+IfcPolyLoop	Breps and topology	part
+IfcSubedge	Breps and topology	part
+IfcVertex	Breps and topology	nothing
+IfcVertexLoop	Breps and topology	part
+IfcVertexPoint	Breps and topology	part
+IfcBSplineSurfaceWithKnots	Surfaces	shape
+IfcBoundedSurface	Surfaces	nothing
+IfcCurveBoundedPlane	Surfaces	shape
+IfcCurveBoundedSurface	Surfaces	shape
+IfcCylindricalSurface	Surfaces	shape
+IfcPlane	Surfaces	shape
+IfcRationalBSplineSurfaceWithKnots	Surfaces	shape
+IfcRectangularTrimmedSurface	Surfaces	shape
+IfcSectionedSurface	Surfaces	shape
+IfcSphericalSurface	Surfaces	shape
+IfcSurfaceOfLinearExtrusion	Surfaces	shape
+IfcSurfaceOfRevolution	Surfaces	shape
+IfcToroidalSurface	Surfaces	shape
+IfcFaceBasedSurfaceModel	Surface models and tessellations	shape
+IfcIndexedPolygonalFace	Surface models and tessellations	part
+IfcIndexedPolygonalFaceWithVoids	Surface models and tessellations	part
+IfcPolygonalFaceSet	Surface models and tessellations	shape
+IfcShellBasedSurfaceModel	Surface models and tessellations	shape
+IfcTriangulatedFaceSet	Surface models and tessellations	shape
+IfcTriangulatedIrregularNetwork	Surface models and tessellations	shape
+IfcGeometricCurveSet	Mapped items, sets and styles	nothing
+IfcGeometricSet	Mapped items, sets and styles	shape
+IfcMappedItem	Mapped items, sets and styles	shape
+IfcStyledItem	Mapped items, sets and styles	part
+IfcAngularDimension	Drawing and presentation	drawing
+IfcAnnotationCurveOccurrence	Drawing and presentation	drawing
+IfcAnnotationFillArea	Drawing and presentation	drawing
+IfcAnnotationFillAreaOccurrence	Drawing and presentation	drawing
+IfcAnnotationSurface	Drawing and presentation	drawing
+IfcAnnotationSurfaceOccurrence	Drawing and presentation	drawing
+IfcAnnotationSymbolOccurrence	Drawing and presentation	drawing
+IfcAnnotationTextOccurrence	Drawing and presentation	drawing
+IfcDefinedSymbol	Drawing and presentation	drawing
+IfcDiameterDimension	Drawing and presentation	drawing
+IfcDimensionCurve	Drawing and presentation	drawing
+IfcDimensionCurveDirectedCallout	Drawing and presentation	drawing
+IfcDimensionCurveTerminator	Drawing and presentation	drawing
+IfcDraughtingCallout	Drawing and presentation	drawing
+IfcFillAreaStyleHatching	Drawing and presentation	drawing
+IfcFillAreaStyleTileSymbolWithStyle	Drawing and presentation	drawing
+IfcFillAreaStyleTiles	Drawing and presentation	drawing
+IfcLightSourceAmbient	Drawing and presentation	drawing
+IfcLightSourceDirectional	Drawing and presentation	drawing
+IfcLightSourceGoniometric	Drawing and presentation	drawing
+IfcLightSourcePositional	Drawing and presentation	drawing
+IfcLightSourceSpot	Drawing and presentation	drawing
+IfcLinearDimension	Drawing and presentation	drawing
+IfcOneDirectionRepeatFactor	Drawing and presentation	drawing
+IfcPlanarBox	Drawing and presentation	drawing
+IfcPlanarExtent	Drawing and presentation	drawing
+IfcProjectionCurve	Drawing and presentation	drawing
+IfcRadiusDimension	Drawing and presentation	drawing
+IfcStructuredDimensionCallout	Drawing and presentation	drawing
+IfcTerminatorSymbol	Drawing and presentation	drawing
+IfcTextLiteral	Drawing and presentation	drawing
+IfcTextLiteralWithExtent	Drawing and presentation	drawing
+IfcTwoDirectionRepeatFactor	Drawing and presentation	drawing

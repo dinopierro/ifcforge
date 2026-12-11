@@ -14,6 +14,7 @@ This page states what ifcforge reads, validates, writes and migrates for the off
 | Write ifcZIP (STEP or ifcXML inside) | ✅ complete | ✅ complete | ✅ complete |
 | Validate (types, WHERE rules, UNIQUE, inverses, global rules, functions) | ✅ every rule of the schema | ✅ every rule of the schema | ✅ every rule of the schema |
 | Migrate to the other two versions | ✅ with a report of every change | ✅ with a report of every change | ✅ with a report of every change |
+| Geometry: entities meshed or used | ✅ every one ([table](#geometry)) | ✅ every one | ✅ every one |
 
 *Complete* means: every entity of the schema that can be instantiated, with every explicit attribute, every item of every enumeration and every member of every SELECT, written and read back with no difference, in every format. The tests check this on every change to the code (see [how it is verified](#how-it-is-verified)).
 
@@ -68,6 +69,55 @@ The ifcXML reader is also tested with documents in both encodings, including the
 ### Large files
 
 A 450 MiB IFC4 file (237,200 instances, large geometry lists) is read, written and migrated within a 64 MiB memory budget; see [the model runtime](model.md#measurements) for the times.
+
+## Geometry
+
+The geometry engine (see [geometry](geometry.md)) turns the body of every product into triangles. The table counts, for each schema, the geometry entities that can be instantiated, by group, and how many of them the engine handles: meshed into a shape (solids, surfaces, tessellations, mapped items) or used to build one (curves, profiles, placements, topology).
+
+<!-- geometry coverage: start -->
+| Group | IFC2x3 TC1 | IFC4 ADD2 TC1 | IFC4.3 ADD2 |
+|---|---|---|---|
+| Placements and transformations | 10 of 10 (100%) | 10 of 10 (100%) | 12 of 12 (100%) |
+| Points and directions | 5 of 5 (100%) | 7 of 7 (100%) | 8 of 8 (100%) |
+| Curves | 12 of 12 (100%) | 20 of 20 (100%) | 31 of 31 (100%) |
+| Profiles | 22 of 22 (100%) | 21 of 21 (100%) | 22 of 22 (100%) |
+| Swept solids | 5 of 5 (100%) | 9 of 9 (100%) | 11 of 11 (100%) |
+| CSG, Booleans and half spaces | 12 of 12 (100%) | 12 of 12 (100%) | 12 of 12 (100%) |
+| Breps and topology | 17 of 17 (100%) | 20 of 20 (100%) | 20 of 20 (100%) |
+| Surfaces | 5 of 5 (100%) | 11 of 11 (100%) | 12 of 12 (100%) |
+| Surface models and tessellations | 2 of 2 (100%) | 6 of 6 (100%) | 7 of 7 (100%) |
+| Mapped items, sets and styles | 3 of 3 (100%) | 3 of 3 (100%) | 3 of 3 (100%) |
+| **All geometry** | **93 of 93 (100%)** | **119 of 119 (100%)** | **138 of 138 (100%)** |
+
+Not counted: entities that describe no shape (5 in IFC2x3 TC1, 5 in IFC4 ADD2 TC1, 5 in IFC4.3 ADD2: a bare profile, vertex, loop or path, a set of curves only), and drawing and presentation entities (33 in IFC2x3 TC1, 12 in IFC4 ADD2 TC1, 12 in IFC4.3 ADD2: annotations, dimensions, text, hatches, lights).
+<!-- geometry coverage: end -->
+
+How it is verified:
+
+- `crates/ifcforge-geometry/coverage.tsv` lists every geometry entity of the three schemas and what the engine does with it. A test reads the three schemas and fails if an entity is missing from the list, and writes the table above from it.
+- Every entity counted as handled appears in a test file of `crates/ifcforge-geometry/tests/data`, where the tests check the volume, the area or the position of the shape it gives against the exact value (`entities.ifc` and `entities-2x3.ifc` hold one product for each entity no other test file has). The test fails if one is missing.
+- On real files: 371 public IFC files (54,975 products with a body, IFC2x3, IFC4 and IFC4.3) were meshed and compared product by product with IfcOpenShell 0.8.4. 99.4% have the same volume, area and bounds; each kind of difference in the other 0.6% was traced to the source data (see [geometry](geometry.md#comparison-with-ifcopenshell)).
+
+## From your code: C, Python, .NET, JavaScript
+
+Every operation is available in the C API and in the three bindings, which wrap it without dependencies (see [bindings](bindings.md)):
+
+| | C API | Python | .NET | JavaScript |
+|---|---|---|---|---|
+| Open STEP, ifcXML, ifcZIP (recognized from the content) | ✅ | ✅ | ✅ | ✅ |
+| Open from | path, bytes, host reader | path, bytes, file object | path, bytes, stream | path, bytes, `File`, `Blob` |
+| Read with a memory budget, spilling to disk | ✅ any store | ✅ file | ✅ stream | ✅ file in Node, OPFS in browsers |
+| Navigate: instances by type, attributes, inverse references, aggregates | ✅ | ✅ | ✅ | ✅ |
+| The schema as data | ✅ | ✅ | ✅ | ✅ |
+| Edit: set, unset, create, delete with references | ✅ | ✅ | ✅ | ✅ |
+| Transactions and read-only access | ✅ | ✅ | ✅ | ✅ |
+| Create a model from nothing | ✅ | ✅ | ✅ | ✅ |
+| Validate every rule of the schema | ✅ | ✅ | ✅ | ✅ |
+| Write STEP, ifcXML (both encodings), ifcZIP | ✅ | ✅ | ✅ | ✅ |
+| Write streamed, a piece at a time | ✅ | ✅ | ✅ | ✅ |
+| Migrate between versions, with the report | ✅ | ✅ | ✅ | ✅ |
+| Geometry: meshes per product, streamed, with colours; GLB and OBJ; textures | ✅ | ✅ | ✅ | ✅ |
+| Georeferencing: map conversion and CRS | ✅ | ✅ | ✅ | ✅ |
 
 ## Migration between versions
 

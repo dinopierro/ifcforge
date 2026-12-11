@@ -609,6 +609,16 @@ impl Engine<'_> {
         if r.is(inst, "IfcSurface") {
             return self.surface_mesh(inst);
         }
+        if r.is(inst, "IfcGeometricSet") && !r.is(inst, "IfcGeometricCurveSet") {
+            // The surfaces of the set; its points and curves have no area.
+            let mut m = Mesh::default();
+            for e in r.insts(inst, "Elements")? {
+                if r.is(&e, "IfcSurface") {
+                    m.append(&self.surface_mesh(&e)?);
+                }
+            }
+            return Ok(m);
+        }
         if r.is(inst, "IfcCurve")
             || r.is(inst, "IfcGeometricSet")
             || r.is(inst, "IfcPoint")
@@ -685,8 +695,15 @@ impl Engine<'_> {
             let mut m = self.loft_profiles(inst, &profile, &end, &frames)?;
             if full {
                 // No caps on a full turn: rebuild without them.
-                let sections: Vec<Vec<Ring3>> =
+                let mut sections: Vec<Vec<Ring3>> =
                     frames.iter().map(|f| place_profile(&profile, f)).collect();
+                // The last section is the first: a turn rounded off would
+                // leave it a little apart, and the shell open there.
+                if let Some(first) = sections.first().cloned()
+                    && let Some(last) = sections.last_mut()
+                {
+                    *last = first;
+                }
                 m = loft(&sections, false);
             }
             if closed {
@@ -1439,10 +1456,14 @@ impl Engine<'_> {
             let rad = len("Radius")?;
             let n = tol.arc_segments(rad, TAU).max(8);
             let rings = (n / 2).max(4);
+            // The poles and the seam each one point, so the shell closes.
             let at = |i: usize, j: usize| {
+                if i == 0 || i == rings {
+                    return v3(0.0, 0.0, if i == 0 { -rad } else { rad });
+                }
                 let phi =
                     std::f64::consts::PI * i as f64 / rings as f64 - std::f64::consts::FRAC_PI_2;
-                let th = TAU * j as f64 / n as f64;
+                let th = TAU * (j % n) as f64 / n as f64;
                 v3(
                     rad * phi.cos() * th.cos(),
                     rad * phi.cos() * th.sin(),

@@ -37,7 +37,7 @@ jobs:
             os: windows-2022
             targets: x86_64-pc-windows-msvc
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.targets }}
@@ -83,7 +83,7 @@ jobs:
           "$exe" check smoke.ifc --memory 16 --out smoke-report
           test -s smoke-report/smoke.ifc.report.json
           test -s smoke-report/smoke.ifc.report.html
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: console-${{ matrix.name }}
           path: dist/*.*z*
@@ -108,7 +108,7 @@ jobs:
             os: windows-2022
             targets: x86_64-pc-windows-msvc
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.targets }}
@@ -149,7 +149,7 @@ jobs:
           else
             tar czf "$dir.tar.gz" "$dir"
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: library-${{ matrix.name }}
           path: dist/*.*z*
@@ -158,7 +158,7 @@ jobs:
     name: JavaScript package
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
@@ -174,7 +174,7 @@ jobs:
           cp -R bindings/javascript/examples "$dir/"
           cp target/wasm32-unknown-unknown/release/ifcforge.wasm "$dir/"
           cd dist && zip -qr "ifcforge-javascript-$version.zip" "ifcforge-javascript-$version"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: javascript
           path: dist/*.zip
@@ -183,7 +183,7 @@ jobs:
     name: web application
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
@@ -197,11 +197,11 @@ jobs:
           cp -R dist/web dist/pages
           mv dist/web "dist/ifcforge-$version-web"
           cd dist && zip -qr "ifcforge-$version-web.zip" "ifcforge-$version-web"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: web
           path: dist/*.zip
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         if: vars.PAGES_ENABLED == 'true'
         with:
           path: dist/pages
@@ -214,24 +214,24 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       # Only the packages: the github-pages artifact (artifact.tar) is not
       # a release asset.
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: console-*
           path: dist
           merge-multiple: true
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: library-*
           path: dist
           merge-multiple: true
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: javascript
           path: dist
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: web
           path: dist
@@ -258,4 +258,4 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - id: deploy
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5

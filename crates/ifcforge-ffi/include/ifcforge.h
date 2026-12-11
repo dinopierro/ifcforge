@@ -124,7 +124,10 @@ IfcModel *ifc_model_open_buffer(IfcSchemas *s, uint8_t *data, size_t len,
                                 int32_t strict, uint64_t memory_budget,
                                 IfcProgress progress, void *user);
 /* Opens a file of the host, len bytes long, read a slice at a time through
- * read while the model lives (files of any size, nothing copied). */
+ * read while the model lives (files of any size, nothing copied). Small
+ * reads are served from blocks of 64 KiB kept in memory (a quarter of the
+ * memory budget, 1 to 32 MiB), so read is called a few thousand times
+ * rather than once per instance. */
 IfcModel *ifc_model_open_reader(IfcSchemas *s, uint64_t len, IfcRead read,
                                 void *read_user, int32_t strict,
                                 uint64_t memory_budget, IfcProgress progress,

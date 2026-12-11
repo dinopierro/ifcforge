@@ -594,10 +594,19 @@ pub extern "C" fn ifc_model_open_reader(
     user: *mut c_void,
 ) -> *mut c_void {
     guard(std::ptr::null_mut(), || {
-        let source = HostFile {
+        let file = HostFile {
             len,
             read: host(read, read_user, "read")?,
         };
+        // Instances are read back one at a time, each read a call to the
+        // host (a slice of a browser File costs about 0.2 ms): from blocks
+        // kept in memory, a quarter of the budget, 1 to 32 MiB.
+        let cache = if memory_budget == 0 {
+            32 << 20
+        } else {
+            (memory_budget / 4).clamp(1 << 20, 32 << 20) as usize
+        };
+        let source = ifcforge_step::CachedSource::new(file, cache);
         let lib = schemas(s)?;
         let h = crate::open(
             lib,

@@ -321,8 +321,13 @@ struct Bsp {
     nodes: Vec<Node>,
 }
 
-/// Bounds the work of one operation (polygons created by splits).
+/// Bounds the polygons splits may create in one tree.
 const MAX_POLYS: usize = 2_000_000;
+
+/// Bounds the work of building one tree (polygons sorted at its nodes:
+/// a convex solid's tree is a chain, sorting each polygon at every node
+/// above it).
+const MAX_WORK: usize = 400_000_000;
 
 impl Bsp {
     fn new(polys: Vec<Poly>) -> Bsp {
@@ -335,13 +340,13 @@ impl Bsp {
 
     fn build(&mut self, polys: Vec<Poly>) {
         let mut stack = vec![(0usize, polys)];
-        let mut made = 0usize;
+        let (mut made, mut work) = (0usize, 0usize);
         while let Some((at, polys)) = stack.pop() {
             if polys.is_empty() {
                 continue;
             }
-            made += polys.len();
-            if made > MAX_POLYS {
+            work += polys.len();
+            if made > MAX_POLYS || work > MAX_WORK {
                 // Give up splitting further: keep the rest here.
                 self.nodes[at].polys.extend(polys);
                 continue;
@@ -356,9 +361,11 @@ impl Bsp {
             };
             let (mut f, mut b) = (Vec::new(), Vec::new());
             let (mut cf, mut cb) = (Vec::new(), Vec::new());
+            let n = polys.len();
             for p in polys {
                 split(&plane, p, &mut cf, &mut cb, &mut f, &mut b);
             }
+            made += (f.len() + b.len() + cf.len() + cb.len()).saturating_sub(n);
             self.nodes[at].polys.extend(cf);
             self.nodes[at].polys.extend(cb);
             if !f.is_empty() {
@@ -1447,6 +1454,59 @@ mod tests {
         // Within the volume the cutter loses where it is moved on to the face.
         assert!(
             (m.volume() - (wall.volume() - cutter.volume())).abs() < 2e-4,
+            "{}",
+            m.volume()
+        );
+    }
+
+    #[test]
+    fn cap_of_a_finely_tessellated_sphere() {
+        // A sphere of 5,000 triangles (its tree a chain 5,000 deep) and a
+        // box cutting a cap 0.5 high off it.
+        let (r, nu, nv) = (5.0, 100usize, 26usize);
+        let mut sphere = Mesh::default();
+        sphere.positions.push(v3(0.0, 0.0, -r));
+        for j in 1..nv {
+            let phi = std::f64::consts::PI * (j as f64 / nv as f64) - std::f64::consts::FRAC_PI_2;
+            for i in 0..nu {
+                let th = std::f64::consts::TAU * i as f64 / nu as f64;
+                sphere.positions.push(v3(
+                    r * phi.cos() * th.cos(),
+                    r * phi.cos() * th.sin(),
+                    r * phi.sin(),
+                ));
+            }
+        }
+        sphere.positions.push(v3(0.0, 0.0, r));
+        let ring = |j: usize, i: usize| (1 + (j - 1) * nu + i % nu) as u32;
+        let top = sphere.positions.len() as u32 - 1;
+        for i in 0..nu {
+            sphere.triangles.push([0, ring(1, i + 1), ring(1, i)]);
+            sphere
+                .triangles
+                .push([top, ring(nv - 1, i), ring(nv - 1, i + 1)]);
+            for j in 1..nv - 1 {
+                let (a, b, c, d) = (
+                    ring(j, i),
+                    ring(j, i + 1),
+                    ring(j + 1, i + 1),
+                    ring(j + 1, i),
+                );
+                sphere.triangles.push([a, b, c]);
+                sphere.triangles.push([a, c, d]);
+            }
+        }
+        assert!(sphere.triangles.len() >= 5000);
+        let block = cube(v3(-6.0, -6.0, 4.5), v3(6.0, 6.0, 6.0));
+        let mut m = boolean(&sphere, &block, BoolOp::Intersection);
+        m.split_t_junctions();
+        m.close_within(EPS);
+        assert_eq!(m.open_edge_count(), 0);
+        // The cap of the polyhedron, a little less than the sphere's.
+        let h = 0.5;
+        let exact = std::f64::consts::PI * h * h * (3.0 * r - h) / 3.0;
+        assert!(
+            m.volume() < exact && m.volume() > 0.9 * exact,
             "{}",
             m.volume()
         );

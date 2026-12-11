@@ -714,6 +714,11 @@ function setPanel(open) {
   redraw();
 }
 $("panel-toggle").addEventListener("click", () => setPanel($("panel").hidden));
+// iOS and iPadOS map `accept` to known file types: extensions they do not
+// know (.ifc, .ifcXML, .ifcZIP) would be greyed out and could not be
+// picked. There, accept any file: the format is detected from the content.
+const appleTouch = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+if (appleTouch) $("file").removeAttribute("accept");
 $("file").addEventListener("change", () => {
   if ($("file").files[0]) openFile($("file").files[0]);
 });

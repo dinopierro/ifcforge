@@ -126,7 +126,12 @@ async function open(file, options) {
   await release();
   const ifc = await start();
   step("identify", 0, 0, `${file.name}: detecting the schema`);
-  const declared = ifc.detectSchema(file);
+  let declared;
+  try {
+    declared = ifc.detectSchema(file);
+  } catch (e) {
+    throw new Error(`${file.name} is not an IFC file this viewer can read (STEP, ifcXML or ifcZIP): ${e && e.message ? e.message : e}`);
+  }
   step("identify", 1, 1, `schema ${declared}`);
   const schemas = await schemasFor([declared]);
   step("storage", 0, 0, "opening a private file (OPFS) for data beyond the memory budget");

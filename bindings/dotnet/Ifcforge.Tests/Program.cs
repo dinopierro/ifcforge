@@ -235,6 +235,27 @@ using (var fresh = Model.New(schemas, "IFC4X3_ADD2"))
     Throws(3, () => m.Migrate("IFC9"), "unknown migration target");
 }
 
+// Geometry from primitives.
+foreach (var schema in new[] { "IFC2X3", "IFC4", "IFC4X3" })
+{
+    using var m = Model.New(schemas, schema);
+    var a = m.Author;
+    a.Project(new { Unit = "mm" });
+    var block = (ulong)a.Box(new { Size = new[] { 2.0, 2.0, 2.0 } })["item"]!;
+    var drill = (ulong)a.Cylinder(new { Radius = 0.5, Height = 3.0, Position = new { Location = new[] { 1.0, 1.0, -0.5 } } })["item"]!;
+    var drilled = (ulong)a.Boolean(new { Op = "difference", First = block, Second = drill })["item"]!;
+    Check(Math.Abs((double)a.Measure(drilled)["volume"]! - (8 - Math.PI / 2)) < 0.05, $"{schema}: drilled block");
+    var clipped = (ulong)a.Clip(new { Item = block, Location = new[] { 0.0, 0.0, 1.0 }, Normal = new[] { 0.0, 0.0, 1.0 } })["item"]!;
+    Check(Math.Abs((double)a.Measure(clipped)["volume"]! - 4) < 1e-6, $"{schema}: clipped block");
+    var moved = (ulong)a.Transform(new { Item = block, Scale = 0.5, Rotate = new { Angle = 45.0 }, Translate = new[] { 10.0, 0.0, 0.0 } })["item"]!;
+    var mm = a.Measure(moved);
+    Check(Math.Abs((double)mm["volume"]! - 1) < 1e-6 && Math.Abs((double)mm["centroid"]![0]! - 10) < 1e-6, $"{schema}: moved block");
+    foreach (var item in new[] { drilled, clipped, moved })
+        a.Element(new { Entity = "IfcBuildingElementProxy", Items = new[] { item } });
+    Check((bool)m.Validate()["valid"]!, $"{schema}: geometry valid");
+    Throws(8, () => a.Boolean(new { Op = "xor", First = block, Second = drill }), "unknown Boolean");
+}
+
 // Authoring, mesh Booleans and coordinate reference systems.
 {
     var cube = new JsonObject

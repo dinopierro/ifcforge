@@ -371,6 +371,32 @@ test("migrating between schema versions", () => {
   }
 });
 
+test("geometry from primitives", () => {
+  for (const schema of ["IFC2X3", "IFC4", "IFC4X3"]) {
+    const m = ifc.create(schemas, schema);
+    try {
+      const a = m.author;
+      a.project({ unit: "mm" });
+      const block = a.box({ size: [2, 2, 2] }).item;
+      const drill = a.cylinder({ radius: 0.5, height: 3, position: { location: [1, 1, -0.5] } }).item;
+      const drilled = a.boolean({ op: "difference", first: block, second: drill }).item;
+      assert.ok(Math.abs(a.measure({ item: drilled }).volume - (8 - Math.PI / 2)) < 0.05);
+      const clipped = a.clip({ item: block, location: [0, 0, 1], normal: [0, 0, 1] }).item;
+      assert.ok(Math.abs(a.measure({ item: clipped }).volume - 4) < 1e-6);
+      const moved = a.transform({ item: block, scale: 0.5, rotate: { angle: 45 }, translate: [10, 0, 0] }).item;
+      const mm = a.measure({ item: moved });
+      assert.ok(Math.abs(mm.volume - 1) < 1e-6 && Math.abs(mm.centroid[0] - 10) < 1e-6);
+      const mesh = a.itemMesh({ item: drilled });
+      assert.ok(mesh.positions.length > 0 && mesh.closed);
+      for (const item of [drilled, clipped, moved]) a.element({ entity: "IfcBuildingElementProxy", items: [item] });
+      assert.ok(m.validate().valid);
+      assert.throws(() => a.boolean({ op: "xor", first: block, second: drill }), (e) => e instanceof IfcError && e.kind === "argument");
+    } finally {
+      m.free();
+    }
+  }
+});
+
 test("authoring, mesh Booleans and coordinate reference systems", () => {
   const cube = {
     positions: new Float64Array([-1, -1, -1, 1, -1, -1, 1, 1, -1, -1, 1, -1, -1, -1, 1, 1, -1, 1, 1, 1, 1, -1, 1, 1]),

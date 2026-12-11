@@ -1088,7 +1088,7 @@ Module functions and constants:
 | `validate(rules=True, max_items=1000, progress=None)`, `validate_instance(id, max_items=1000)` | Validation. |
 | `save(path, progress=None)`, `to_bytes(format=STEP)`, `write_to(out, format=STEP, progress=None)` | Writing. |
 | `migrate(target, tables=True, memory_budget=0, validate=False, progress=None)` | Migration. |
-| `author`: `project`, `spatial`, `extrusion`, `mesh`, `element`, `opening`, `fill`, `color`, `properties`, `georeference`, `run(op, **args)` | High-level authoring ([authoring](authoring.md)). |
+| `author`: `project`, `spatial`, `extrusion`, `mesh`, `element`, `opening`, `fill`, `color`, `properties`, `georeference`; geometry: `box`, `cylinder`, `cone`, `sphere`, `pyramid`, `revolution`, `sweep`, `pipe`, `polyline`, `circle`, `nurbs_curve`, `composite_curve`, `nurbs_surface`, `brep`, `advanced_brep`, `transform`, `boolean`, `half_space`, `clip`, `instance`, `tessellate`, `measure`, `item_mesh`; `run(op, **args)` | High-level authoring ([authoring](authoring.md)). |
 | `mesh(product, **options)` | A product's shape as one triangle mesh. |
 | `location(**options)`, `geometry(ids=None, **options)`, `geometry_bytes(format=GEOMETRY_GLB, progress=None, **options)`, `write_geometry_to(out, format=GEOMETRY_GLB, progress=None, **options)`, `stream_geometry(on_shape, progress=None, **options)`, `texture(id, **options)` | Geometry: georeferencing, shapes, GLB and OBJ, texture images. |
 | `close()`, `with` | Freeing. |

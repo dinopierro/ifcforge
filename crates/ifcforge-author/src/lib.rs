@@ -20,6 +20,13 @@
 use std::collections::HashMap;
 use std::fmt;
 
+mod shapes;
+pub use shapes::{
+    AdvancedBrepSpec, Axis2Spec, BooleanSpec, BrepSpec, CircleSpec, ClipSpec, CompositeSpec,
+    FaceSpec, InstanceSpec, Motion, NurbsCurveSpec, NurbsSurfaceSpec, PipeSpec, PlaneSpec,
+    PolylineSpec, PrimitiveSpec, RevolutionSpec, RotateSpec, SweepSpec, TransformSpec,
+};
+
 use ifcforge_model::{AttributeKind, Model, ModelError, TypeKind, Value};
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
@@ -256,6 +263,11 @@ pub struct ProfileSpec {
     pub polygon: Option<Vec<[f64; 2]>>,
     /// Holes of a polygon.
     pub holes: Vec<Vec<[f64; 2]>>,
+    /// A closed curve in the plane (from `polyline`, `circle`, `nurbsCurve`
+    /// or `compositeCurve`).
+    pub curve: Option<u64>,
+    /// The centre of a rectangle or a circle; the origin when not given.
+    pub center: Option<[f64; 2]>,
     pub name: Option<String>,
 }
 
@@ -283,6 +295,9 @@ pub struct MeshSpec {
     pub indices: Vec<u32>,
     /// Whether it encloses a volume; found from the edges when not given.
     pub closed: Option<bool>,
+    /// An `IfcFacetedBrep` even where the schema has
+    /// `IfcTriangulatedFaceSet` (for Boolean operands).
+    pub brep: bool,
 }
 
 /// A product to create: a building element, an opening, a furnishing...
@@ -959,9 +974,44 @@ impl<'a> Ctx<'a> {
             p.rectangle.is_some(),
             p.circle.is_some(),
             p.polygon.is_some(),
+            p.curve.is_some(),
         ];
         if given.iter().filter(|g| **g).count() != 1 {
-            return arg("a profile is exactly one of rectangle, circle and polygon");
+            return arg("a profile is exactly one of rectangle, circle, polygon and curve");
+        }
+        if p.center.is_some() && p.rectangle.is_none() && p.circle.is_none() {
+            return arg("a profile's center is for a rectangle or a circle");
+        }
+        let center = p.center.unwrap_or([0.0, 0.0]);
+        if let Some(c) = p.curve {
+            if !self.m.contains(c) || !self.m.is_kind_of(c, "IfcCurve")? {
+                return arg(format!("profile: #{c} is not a curve"));
+            }
+            let name = p.name.as_deref().map_or(Value::Null, text);
+            let mut inner = Vec::new();
+            for h in &p.holes {
+                inner.push(self.polyline(h)?);
+            }
+            return if inner.is_empty() {
+                self.make(
+                    "IfcArbitraryClosedProfileDef",
+                    vec![
+                        ("ProfileType", item("AREA")),
+                        ("ProfileName", name),
+                        ("OuterCurve", r(c)),
+                    ],
+                )
+            } else {
+                self.make(
+                    "IfcArbitraryProfileDefWithVoids",
+                    vec![
+                        ("ProfileType", item("AREA")),
+                        ("ProfileName", name),
+                        ("OuterCurve", r(c)),
+                        ("InnerCurves", refs(&inner)),
+                    ],
+                )
+            };
         }
         let name = p.name.as_deref().map_or(Value::Null, text);
         let u = self.unit;
@@ -970,7 +1020,7 @@ impl<'a> Ctx<'a> {
             if x <= 0.0 || y <= 0.0 {
                 return arg("a rectangle's sides must be positive");
             }
-            let origin = self.point2([0.0, 0.0])?;
+            let origin = self.point2(center)?;
             let pos = self.make("IfcAxis2Placement2D", vec![("Location", r(origin))])?;
             return self.make(
                 "IfcRectangleProfileDef",
@@ -988,7 +1038,7 @@ impl<'a> Ctx<'a> {
             if radius <= 0.0 {
                 return arg("a circle's radius must be positive");
             }
-            let origin = self.point2([0.0, 0.0])?;
+            let origin = self.point2(center)?;
             let pos = self.make("IfcAxis2Placement2D", vec![("Location", r(origin))])?;
             return self.make(
                 "IfcCircleProfileDef",
@@ -1074,7 +1124,7 @@ impl<'a> Ctx<'a> {
         }
         let closed = spec.closed.unwrap_or_else(|| is_closed(&triangles));
         let u = self.unit;
-        if self.exists("IfcTriangulatedFaceSet") {
+        if self.exists("IfcTriangulatedFaceSet") && !spec.brep {
             let coords = Value::List(
                 p.chunks_exact(3)
                     .map(|c| Value::List(c.iter().map(|v| real(v / u)).collect()))
@@ -1129,6 +1179,46 @@ impl<'a> Ctx<'a> {
         if items.is_empty() {
             return Ok(None);
         }
+        let rep = self.representation(items)?;
+        Ok(Some(self.make(
+            "IfcProductDefinitionShape",
+            vec![("Representations", refs(&[rep]))],
+        )?))
+    }
+
+    /// An `IfcShapeRepresentation` of `items` in the body context, of a
+    /// representation type the schema's rules accept for them (tried in
+    /// turn). CSG primitives, which some schemas take only inside an
+    /// `IfcCsgSolid`, are wrapped in one when no type takes them.
+    fn representation(&mut self, items: &[u64]) -> Result<u64> {
+        // The schema's function of representation types gives UNKNOWN,
+        // which a rule takes as holding, for a type it does not know: only
+        // the types of the schema's generation are tried. IFC4 (with
+        // tessellations) added Tessellation, AdvancedBrep, AdvancedSurface,
+        // Curve3D and Surface3D to those of IFC2x3.
+        let ifc4 = self.exists("IfcTessellatedFaceSet");
+        let types: Vec<&str> = [
+            ("SweptSolid", false),
+            ("AdvancedSweptSolid", false),
+            ("Tessellation", true),
+            ("Brep", false),
+            ("AdvancedBrep", true),
+            ("CSG", false),
+            ("Clipping", false),
+            ("SurfaceModel", false),
+            ("AdvancedSurface", true),
+            ("Surface3D", true),
+            ("SolidModel", false),
+            ("MappedRepresentation", false),
+            ("Curve3D", true),
+            ("GeometricCurveSet", false),
+            ("GeometricSet", false),
+            ("Curve2D", false),
+        ]
+        .iter()
+        .filter(|(_, new)| ifc4 || !new)
+        .map(|(t, _)| *t)
+        .collect();
         let mut kinds = Vec::new();
         for &id in items {
             if !self.m.contains(id) {
@@ -1140,22 +1230,29 @@ impl<'a> Ctx<'a> {
             let kind = [
                 ("IfcBooleanClippingResult", "Clipping"),
                 ("IfcBooleanResult", "CSG"),
-                ("IfcSweptAreaSolid", "SweptSolid"),
-                ("IfcSweptDiskSolid", "SweptSolid"),
+                ("IfcCsgPrimitive3D", "CSG"),
+                ("IfcExtrudedAreaSolid", "SweptSolid"),
+                ("IfcRevolvedAreaSolid", "SweptSolid"),
+                ("IfcSweptAreaSolid", "AdvancedSweptSolid"),
+                ("IfcSweptDiskSolid", "AdvancedSweptSolid"),
                 ("IfcTessellatedFaceSet", "Tessellation"),
                 ("IfcFacetedBrep", "Brep"),
-                ("IfcManifoldSolidBrep", "AdvancedBrep"),
+                ("IfcAdvancedBrep", "AdvancedBrep"),
+                ("IfcManifoldSolidBrep", "Brep"),
                 ("IfcShellBasedSurfaceModel", "SurfaceModel"),
                 ("IfcFaceBasedSurfaceModel", "SurfaceModel"),
+                ("IfcBSplineSurface", "AdvancedSurface"),
+                ("IfcSurface", "Surface3D"),
                 ("IfcMappedItem", "MappedRepresentation"),
                 ("IfcCsgSolid", "CSG"),
+                ("IfcCurve", "Curve3D"),
             ]
             .iter()
             .find(|(e, _)| self.exists(e) && self.m.is_kind_of(id, e).unwrap_or(false))
             .map_or("SolidModel", |(_, k)| k);
             kinds.push(kind);
         }
-        let kind = if kinds.iter().all(|k| *k == kinds[0]) {
+        let guess = if kinds.iter().all(|k| *k == kinds[0]) {
             kinds[0]
         } else {
             "SolidModel"
@@ -1166,14 +1263,117 @@ impl<'a> Ctx<'a> {
             vec![
                 ("ContextOfItems", r(context)),
                 ("RepresentationIdentifier", text("Body")),
-                ("RepresentationType", text(kind)),
+                ("RepresentationType", text(guess)),
                 ("Items", refs(items)),
             ],
         )?;
-        Ok(Some(self.make(
-            "IfcProductDefinitionShape",
-            vec![("Representations", refs(&[rep]))],
-        )?))
+        let guess = if types.contains(&guess) {
+            guess
+        } else {
+            "SolidModel"
+        };
+        if self.first_valid_type(rep, guess, &types)? {
+            return Ok(rep);
+        }
+        if self.exists("IfcCsgSolid") {
+            let mut wrapped = Vec::with_capacity(items.len());
+            let mut any = false;
+            for &id in items {
+                if self.m.is_kind_of(id, "IfcCsgPrimitive3D")?
+                    || (self.m.is_kind_of(id, "IfcBooleanResult")?
+                        && !self.m.is_kind_of(id, "IfcBooleanClippingResult")?)
+                {
+                    any = true;
+                    wrapped.push(self.make("IfcCsgSolid", vec![("TreeRootExpression", r(id))])?);
+                } else {
+                    wrapped.push(id);
+                }
+            }
+            if any {
+                self.m.set(rep, "Items", refs(&wrapped))?;
+                if self.first_valid_type(rep, "SolidModel", &types)? {
+                    return Ok(rep);
+                }
+                self.m.set(rep, "Items", refs(items))?;
+            }
+        }
+        // Items of kinds no one type accepts together (a clipping and a
+        // mapped item): each becomes a mapped item of its own, which
+        // MappedRepresentation accepts.
+        if items.len() > 1 {
+            let mut mapped = Vec::with_capacity(items.len());
+            for &id in items {
+                if self.m.is_kind_of(id, "IfcMappedItem")? {
+                    mapped.push(id);
+                } else {
+                    let one = shapes::InstanceSpec {
+                        items: vec![id],
+                        ..Default::default()
+                    };
+                    mapped.push(self.instance(&one)?.0);
+                }
+            }
+            self.m.set(rep, "Items", refs(&mapped))?;
+            if self.first_valid_type(rep, "MappedRepresentation", &types)? {
+                return Ok(rep);
+            }
+            self.m.set(rep, "Items", refs(items))?;
+        }
+        self.m.set(rep, "RepresentationType", text(guess))?;
+        Ok(rep)
+    }
+
+    /// The rules of a representation that fail with representation type
+    /// `kind`.
+    fn failing(&mut self, rep: u64, kind: &str) -> Result<Vec<String>> {
+        self.m.set(rep, "RepresentationType", text(kind))?;
+        let v = self.m.validate_instance(rep)?;
+        let mut out: Vec<String> = v
+            .rules
+            .map(|r| {
+                r.failures
+                    .into_iter()
+                    .filter(|f| f.id == Some(rep))
+                    .map(|f| format!("{}.{}", f.declared_in, f.rule))
+                    .collect()
+            })
+            .unwrap_or_default();
+        out.sort();
+        out.dedup();
+        Ok(out)
+    }
+
+    /// Sets the representation type, `first` then `others`, that the
+    /// schema's rules accept for the items; false when none does. A
+    /// representation not yet used by a product breaks rules whatever its
+    /// type: the type that breaks only those is the one.
+    fn first_valid_type(&mut self, rep: u64, first: &str, others: &[&str]) -> Result<bool> {
+        if self.failing(rep, first)?.is_empty() {
+            return Ok(true);
+        }
+        let kinds: Vec<&str> = std::iter::once(first)
+            .chain(others.iter().copied().filter(|k| *k != first))
+            .collect();
+        let mut fails = Vec::with_capacity(kinds.len());
+        for k in &kinds {
+            fails.push(self.failing(rep, k)?);
+        }
+        let all_same = fails.iter().all(|f| *f == fails[0]);
+        if all_same {
+            return Ok(false);
+        }
+        let common: Vec<String> = fails[0]
+            .iter()
+            .filter(|r| fails.iter().all(|f| f.contains(r)))
+            .cloned()
+            .collect();
+        for (k, f) in kinds.iter().zip(&fails) {
+            if *f == common {
+                self.m.set(rep, "RepresentationType", text(k))?;
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// The `Body` subcontext, else the 3D model context.
@@ -1748,6 +1948,44 @@ fn element_json(ids: &ElementIds) -> Json {
 /// the ids it created as JSON. The operations: `setup`, `project`,
 /// `spatial`, `extrusion`, `mesh`, `element`, `opening`, `fill`, `color`,
 /// `properties`, `georeference` (see `docs/authoring.md`).
+/// Every operation of [`run`].
+pub const OPERATIONS: [&str; 34] = [
+    "setup",
+    "project",
+    "spatial",
+    "element",
+    "opening",
+    "fill",
+    "color",
+    "properties",
+    "georeference",
+    "extrusion",
+    "revolution",
+    "sweep",
+    "pipe",
+    "box",
+    "cylinder",
+    "cone",
+    "sphere",
+    "pyramid",
+    "mesh",
+    "brep",
+    "polyline",
+    "circle",
+    "nurbsCurve",
+    "compositeCurve",
+    "nurbsSurface",
+    "advancedBrep",
+    "transform",
+    "boolean",
+    "halfSpace",
+    "clip",
+    "instance",
+    "tessellate",
+    "measure",
+    "itemMesh",
+];
+
 pub fn run(model: &mut Model, author: &mut Author, op: &str, json: &str) -> Result<Json> {
     if op == "setup" {
         #[derive(Deserialize)]
@@ -1809,6 +2047,66 @@ pub fn run(model: &mut Model, author: &mut Author, op: &str, json: &str) -> Resu
             let (set, relation) = c.properties(&parse(op, json)?)?;
             json!({ "set": set, "relation": relation })
         }
+        "box" | "cylinder" | "cone" | "sphere" | "pyramid" => {
+            json!({ "item": c.primitive(op, &parse(op, json)?)? })
+        }
+        "revolution" => json!({ "item": c.revolution(&parse(op, json)?)? }),
+        "sweep" => json!({ "item": c.sweep(&parse(op, json)?)? }),
+        "pipe" => json!({ "item": c.pipe(&parse(op, json)?)? }),
+        "polyline" => json!({ "item": c.polyline_curve(&parse(op, json)?)? }),
+        "circle" => json!({ "item": c.circle(&parse(op, json)?)? }),
+        "compositeCurve" => json!({ "item": c.composite(&parse(op, json)?)? }),
+        "nurbsCurve" => {
+            let mut notes = Vec::new();
+            let id = c.nurbs_curve(&parse(op, json)?, &mut notes)?;
+            json!({ "item": id, "notes": notes })
+        }
+        "nurbsSurface" => {
+            let mut notes = Vec::new();
+            let id = c.nurbs_surface(&parse(op, json)?, &mut notes)?;
+            json!({ "item": id, "notes": notes })
+        }
+        "brep" => json!({ "item": c.brep(&parse(op, json)?)? }),
+        "advancedBrep" => {
+            let mut notes = Vec::new();
+            let id = c.advanced_brep(&parse(op, json)?, &mut notes)?;
+            json!({ "item": id, "notes": notes })
+        }
+        "transform" => json!({ "item": c.transform(&parse(op, json)?)? }),
+        "boolean" => json!({ "item": c.boolean(&parse(op, json)?)? }),
+        "halfSpace" => json!({ "item": c.half_space(&parse(op, json)?)? }),
+        "clip" => {
+            let (item, half) = c.clip(&parse(op, json)?)?;
+            json!({ "item": item, "halfSpace": half })
+        }
+        "instance" => {
+            let (item, map) = c.instance(&parse(op, json)?)?;
+            json!({ "item": item, "map": map })
+        }
+        "tessellate" => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Tessellate {
+                item: u64,
+                #[serde(default)]
+                brep: bool,
+            }
+            let t: Tessellate = parse(op, json)?;
+            json!({ "item": c.tessellate(t.item, t.brep)? })
+        }
+        "measure" | "itemMesh" => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct One {
+                item: u64,
+            }
+            let t: One = parse(op, json)?;
+            if op == "measure" {
+                c.measure(t.item)?
+            } else {
+                shapes::mesh_json(&c.evaluate(t.item)?)
+            }
+        }
         "georeference" => {
             let g = c.georeference(&parse(op, json)?)?;
             json!({
@@ -1823,7 +2121,8 @@ pub fn run(model: &mut Model, author: &mut Author, op: &str, json: &str) -> Resu
         }
         _ => {
             return arg(format!(
-                "unknown operation {op:?}: setup, project, spatial, extrusion, mesh, element, opening, fill, color, properties or georeference"
+                "unknown operation {op:?}: {}",
+                OPERATIONS.join(", ")
             ));
         }
     })

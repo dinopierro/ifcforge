@@ -1000,7 +1000,7 @@ Using a disposed model or library throws `ObjectDisposedException`. The library 
 | `Validate(rules = true, maxItems = 1000, progress = null)`, `ValidateInstance(id, maxItems = 1000)` | Validation. |
 | `Save(path, progress = null)`, `ToBytes(format = Step)`, `WriteTo(stream, format = Step, progress = null)` | Writing. |
 | `Migrate(target, tables = true, memoryBudget = 0, validate = false, progress = null)` | Migration, returning `Migration(Model, Report, Html)`. |
-| `Author`: `Project`, `Spatial`, `Extrusion`, `Mesh`, `Element`, `Opening`, `Fill`, `Color`, `Properties`, `Georeference`, `Run(op, args)` | High-level authoring ([authoring](authoring.md)). |
+| `Author`: `Project`, `Spatial`, `Extrusion`, `Mesh`, `Element`, `Opening`, `Fill`, `Color`, `Properties`, `Georeference`; geometry: `Box`, `Cylinder`, `Cone`, `Sphere`, `Pyramid`, `Revolution`, `Sweep`, `Pipe`, `Polyline`, `Circle`, `NurbsCurve`, `CompositeCurve`, `NurbsSurface`, `Brep`, `AdvancedBrep`, `Transform`, `Boolean`, `HalfSpace`, `Clip`, `Instance`, `Tessellate`, `Measure`, `ItemMesh`; `Run(op, args)` | High-level authoring ([authoring](authoring.md)). |
 | `Mesh(product, options = null)` | A product's shape as one triangle mesh. |
 | `Location(options = null)`, `Geometry(ids = null, options = null)`, `GeometryBytes(format = Glb, options = null, progress = null)`, `WriteGeometryTo(stream, format = Glb, options = null, progress = null)`, `StreamGeometry(onShape, options = null, progress = null)`, `Texture(id, options = null)` | Geometry: georeferencing, shapes, GLB and OBJ, texture images. |
 | `Dispose()` | Freeing. |

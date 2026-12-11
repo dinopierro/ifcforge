@@ -834,7 +834,12 @@ export async function load(source) {
           return withStrings([op, JSON.stringify(plain(args))], (o, a) => json(x.ifc_model_author_json(this.handle, o, a)));
         };
         const author = { run, fill: (opening, element) => run("fill", { opening, element }) };
-        for (const op of ["project", "spatial", "extrusion", "mesh", "element", "opening", "color", "properties", "georeference"]) {
+        for (const op of [
+          "project", "spatial", "extrusion", "mesh", "element", "opening", "color", "properties", "georeference",
+          "box", "cylinder", "cone", "sphere", "pyramid", "revolution", "sweep", "pipe",
+          "polyline", "circle", "nurbsCurve", "compositeCurve", "nurbsSurface", "brep", "advancedBrep",
+          "transform", "boolean", "halfSpace", "clip", "instance", "tessellate", "measure", "itemMesh",
+        ]) {
           author[op] = (args) => run(op, args);
         }
         this._author = author;

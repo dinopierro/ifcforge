@@ -118,7 +118,7 @@ An `IfcExtrudedAreaSolid`.
 
 | Argument | |
 |---|---|
-| `profile` | exactly one of `{"rectangle": [x, y]}` (centred on the origin), `{"circle": r}`, `{"polygon": [[x, y], ...], "holes": [[[x, y], ...]]}`; `name` optional |
+| `profile` | exactly one of `{"rectangle": [x, y]}`, `{"circle": r}` (both centred on the origin, or on `center`), `{"polygon": [[x, y], ...], "holes": [[[x, y], ...]]}`, `{"curve": id}` (a closed curve of the plane from [`polyline`, `circle`, `nurbsCurve` or `compositeCurve`](#curves), with polygon `holes` too); `name` optional |
 | `depth` | metres, positive |
 | `position` | the profile's plane in the element's coordinates (a placement), default the origin |
 | `direction` | the extrusion direction in the profile's coordinates, default `[0, 0, 1]` |
@@ -138,6 +138,7 @@ Arguments:
 - `positions`: `[x, y, z, ...]` in metres.
 - `indices`: three per triangle, from 0, facing outward.
 - `closed`: whether the mesh encloses a volume. When it is not given, it is found from the edges.
+- `brep`: `true` writes an `IfcFacetedBrep` (or a shell based surface model when open) even where the schema has tessellations; Booleans of solids need it.
 
 Triangles that repeat a vertex are dropped. Returns `item`.
 
@@ -245,6 +246,90 @@ Each rooted instance gets an `IfcOwnerHistory`:
 
 The first owner history of the model is reused.
 
+## Geometry from primitives
+
+Shape items can also be built one by one, from primitives, curves, surfaces and breps, and then moved, copied, cut and combined. Each operation writes the exact IFC item (a primitive stays an `IfcBlock`, a NURBS stays an `IfcBSplineSurfaceWithKnots`), returns its id as `item`, and the item goes into an element through `element`'s `items`. The representation type of the shape is the one the schema's rules accept for those items; items that no one type accepts together (a clipping and a mapped copy) each become a mapped item, in a `MappedRepresentation`.
+
+An example (Python): a block drilled by a cylinder, cut by a sloping plane, copied a metre up.
+
+```python
+a = model.author
+block = a.box(size=[2, 2, 2])["item"]
+drill = a.cylinder(radius=0.5, height=3, position={"location": [1, 1, -0.5]})["item"]
+drilled = a.boolean(op="difference", first=block, second=drill)["item"]
+cut = a.clip(item=drilled, location=[0, 0, 1.5], normal=[0.3, 0, 1])["item"]
+print(a.measure(item=cut))   # volume, area, bounds, centroid, closed, triangles
+copy = a.instance(items=[cut], translate=[0, 0, 1])["item"]
+a.element(entity="IfcBuildingElementProxy", items=[cut, copy])
+```
+
+### Primitives
+
+| Operation | Arguments | IFC |
+|---|---|---|
+| `box` | `size` [x, y, z], from the origin to `size` | `IfcBlock` |
+| `cylinder` | `radius`, `height`; the base centred on the origin, up along Z | `IfcRightCircularCylinder` |
+| `cone` | `radius`, `height`; the base centred on the origin | `IfcRightCircularCone` |
+| `sphere` | `radius`, centred on the origin | `IfcSphere` |
+| `pyramid` | `size` [x, y] of the base from the origin, `height` | `IfcRectangularPyramid` |
+
+Each takes a `position` ([placement](#placements)) in the item's coordinates. Sizes must be positive.
+
+### Swept solids
+
+| Operation | Arguments | IFC |
+|---|---|---|
+| `extrusion` | see [above](#extrusion) | `IfcExtrudedAreaSolid` |
+| `revolution` | `profile`, `axis` `{"location": [x, y], "direction": [x, y]}` in the profile's plane, `angle` in degrees (default 360), `position` | `IfcRevolvedAreaSolid` |
+| `sweep` | `profile` swept along the curve `path`, keeping its X axis towards `fixedReference` (chosen when not given), `position` | `IfcFixedReferenceSweptAreaSolid` (IFC4 and later) |
+| `pipe` | a disk of `radius`, hollow with `innerRadius`, along the curve `path` | `IfcSweptDiskSolid` |
+
+### Curves
+
+Curves are used as paths, as profile outlines (`{"curve": id}`) and as items of their own.
+
+| Operation | Arguments | IFC |
+|---|---|---|
+| `polyline` | `points` ([x, y] or [x, y, z]), `closed` | `IfcPolyline` |
+| `circle` | `radius`, `center` ([x, y] in a plane, [x, y, z] in space, with `normal`); an arc with `start` and `end` in degrees, counter-clockwise | `IfcCircle`, `IfcTrimmedCurve` |
+| `nurbsCurve` | `degree`, control `points`, `knots` (the full vector; clamped and uniform when not given), `weights` (rational when given) | `IfcBSplineCurveWithKnots`, `IfcRationalBSplineCurveWithKnots` |
+| `compositeCurve` | `segments`: curves joined end to start | `IfcCompositeCurve` |
+
+### Surfaces and breps
+
+| Operation | Arguments | IFC |
+|---|---|---|
+| `nurbsSurface` | `degree` [u, v], `points` as rows of [x, y, z] (one row per u), `knotsU`, `knotsV`, `weights` (rows) | `IfcBSplineSurfaceWithKnots`, rational with weights |
+| `advancedBrep` | `faces`: NURBS surfaces with clamped knots whose boundaries meet edge to edge and enclose a volume | `IfcAdvancedBrep` of `IfcAdvancedFace`s with shared `IfcEdgeCurve`s |
+| `brep` | `faces`: `[{"outer": [[x, y, z], ...], "holes": [...]}]`, planar polygons; `closed` (found from the edges when not given) | `IfcFacetedBrep`, `IfcShellBasedSurfaceModel` when open |
+| `mesh` | triangles, see [above](#mesh) | tessellation or faceted brep |
+
+`advancedBrep` orients the faces consistently and outward on its own, and shares the edges and vertices of faces that meet. Faces that do not close the solid are refused.
+
+### Moving, copying, cutting
+
+| Operation | Arguments | Result |
+|---|---|---|
+| `transform` | `item`; `scale` about `center`, then `rotate` `{"axis", "angle", "center"}` (degrees, axis Z by default), then `translate` | a moved copy of the item and of what it is made of; the original stays |
+| `instance` | `items` (or the `map` of an earlier `instance`), moved like `transform` | `IfcMappedItem` of an `IfcRepresentationMap`: copies sharing one definition; returns `item` and `map` |
+| `boolean` | `op` (`difference`, `union`, `intersection`), `first`, `second` | `IfcBooleanResult`; nest them for more operands |
+| `halfSpace` | `location`, `normal` | the half space on the side the normal points to (`IfcHalfSpaceSolid` of an `IfcPlane`) |
+| `clip` | `item`, `location`, `normal` | removes what is on the normal's side of the plane (`IfcBooleanClippingResult` where the schema allows it); returns `item` and `halfSpace` |
+| `tessellate` | `item`, `brep` | the item's mesh as a new item; with `brep: true` a faceted brep, which Booleans accept |
+
+Boolean operands are solids: primitives, swept solids, faceted and advanced breps, other Boolean results, and half spaces as second operand. A tessellation is not an operand in IFC: turn it into a faceted brep with `tessellate` (`brep: true`) or write it with `mesh` and `brep: true`.
+
+### Measuring
+
+- `measure` (`item`) gives `closed`, `volume` (null when open), `area`, `bounds` `{"min", "max"}`, `centroid` and `triangles` of the item as the geometry engine meshes it, in metres, in the item's coordinates.
+- `itemMesh` (`item`) adds the mesh: `positions` and `indices`.
+
+### Schema versions
+
+- IFC2X3 has no B-spline entities: `nurbsCurve` writes a sampled polyline, `nurbsSurface` a grid mesh and `advancedBrep` a faceted brep, and each says so in `notes`.
+- `sweep` needs `IfcFixedReferenceSweptAreaSolid` (IFC4 and later); in IFC2X3 it is refused.
+- In IFC2X3 a primitive alone is not a valid `CSG` shape: it is wrapped in an `IfcCsgSolid`.
+
 ## Meshes and Booleans
 
 `mesh(product, options)` gives the shape of a product as one triangle mesh: `{"positions", "indices", "closed", "volume", "area"}`, in metres, in the coordinates the [geometry options](geometry.md) ask for. Use `"coordinates": "project"` to write the result back into the same model.
@@ -284,5 +369,7 @@ The function names above are Python's. JavaScript has them under `ifc.crs`, .NET
 - the geometry engine: the volumes of the wall with its opening, of a mesh and of a slab with a hole;
 - the georeferencing found;
 - unique `GlobalId`s.
+
+`crates/ifcforge-author/tests/shapes.rs` builds every geometry operation in the three versions, measures each item against its exact volume (a torus, a rational quarter circle, a NURBS solid with a lifted top, a drilled block, a clipped gable wall, rotated and scaled copies), and checks the model against the schema and the buildingSMART rules.
 
 The bindings' tests repeat it from Python, .NET, JavaScript and C, including a Boolean written back as an element. In IFC4.3, the buildingSMART rules only warn that extruded solids are outside the scope of the Reference View; they are part of the Design Transfer View.

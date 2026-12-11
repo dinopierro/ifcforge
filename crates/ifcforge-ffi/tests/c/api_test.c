@@ -511,6 +511,25 @@ int main(int argc, char **argv) {
   ifc_string_free(cut);
   ifc_string_free(mesh);
   CHECK(ifc_mesh_boolean_json(cutter, cutter, "xor") == NULL);
+  /* Geometry from primitives: a block less a cylinder, measured. */
+  unsigned long long block = 0, drill = 0, drilled = 0;
+  r = ifc_model_author_json(built, "box", "{\"size\": [2, 2, 2]}");
+  CHECK(r && sscanf(r, "{\"item\":%llu}", &block) == 1);
+  ifc_string_free(r);
+  r = ifc_model_author_json(built, "cylinder",
+                            "{\"radius\": 0.5, \"height\": 3, \"position\": {\"location\": [1, 1, -0.5]}}");
+  CHECK(r && sscanf(r, "{\"item\":%llu}", &drill) == 1);
+  ifc_string_free(r);
+  snprintf(args, sizeof args, "{\"op\": \"difference\", \"first\": %llu, \"second\": %llu}", block, drill);
+  r = ifc_model_author_json(built, "boolean", args);
+  CHECK(r && sscanf(r, "{\"item\":%llu}", &drilled) == 1);
+  ifc_string_free(r);
+  snprintf(args, sizeof args, "{\"item\": %llu}", drilled);
+  r = ifc_model_author_json(built, "measure", args);
+  double volume = 0;
+  const char *v = r ? strstr(r, "\"volume\":") : NULL;
+  CHECK(v && sscanf(v, "\"volume\":%lf", &volume) == 1 && volume > 6.4 && volume < 6.45);
+  ifc_string_free(r);
   ifc_model_free(built);
   char *crs = ifc_crs_json("toMap", "{\"crs\": \"EPSG:32632\", \"latitude\": 45, \"longitude\": 9}");
   CHECK(crs && strstr(crs, "\"easting\":500000"));

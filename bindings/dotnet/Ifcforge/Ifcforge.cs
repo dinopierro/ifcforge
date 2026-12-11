@@ -613,6 +613,55 @@ public sealed class Author
     public JsonObject Properties(object args) => Run("properties", args);
     /// <summary>Georeferences the project: crs, latitude, longitude, height, trueNorth.</summary>
     public JsonObject Georeference(object args) => Run("georeference", args);
+
+    // Geometry from primitives (docs/authoring.md#geometry-from-primitives).
+
+    /// <summary>A block: size [x, y, z] from the origin, position.</summary>
+    public JsonObject Box(object args) => Run("box", args);
+    /// <summary>A cylinder: radius, height, base centred on the origin.</summary>
+    public JsonObject Cylinder(object args) => Run("cylinder", args);
+    /// <summary>A cone: radius, height, base centred on the origin.</summary>
+    public JsonObject Cone(object args) => Run("cone", args);
+    /// <summary>A sphere: radius, centred on the origin.</summary>
+    public JsonObject Sphere(object args) => Run("sphere", args);
+    /// <summary>A rectangular pyramid: size [x, y], height.</summary>
+    public JsonObject Pyramid(object args) => Run("pyramid", args);
+    /// <summary>A profile revolved about an axis {location, direction} of its plane by angle degrees.</summary>
+    public JsonObject Revolution(object args) => Run("revolution", args);
+    /// <summary>A profile swept along the curve path (IFC4 and later).</summary>
+    public JsonObject Sweep(object args) => Run("sweep", args);
+    /// <summary>A disk of radius (hollow with innerRadius) swept along the curve path.</summary>
+    public JsonObject Pipe(object args) => Run("pipe", args);
+    /// <summary>A polyline through points ([x, y] or [x, y, z]), closed.</summary>
+    public JsonObject Polyline(object args) => Run("polyline", args);
+    /// <summary>A circle of radius at center; an arc with start and end degrees.</summary>
+    public JsonObject Circle(object args) => Run("circle", args);
+    /// <summary>A NURBS curve: degree, points, knots, weights.</summary>
+    public JsonObject NurbsCurve(object args) => Run("nurbsCurve", args);
+    /// <summary>Curves joined end to start: segments.</summary>
+    public JsonObject CompositeCurve(object args) => Run("compositeCurve", args);
+    /// <summary>A NURBS surface: degree [u, v], rows of points, knotsU, knotsV, weights.</summary>
+    public JsonObject NurbsSurface(object args) => Run("nurbsSurface", args);
+    /// <summary>A faceted brep: faces [{outer, holes}], closed.</summary>
+    public JsonObject Brep(object args) => Run("brep", args);
+    /// <summary>A closed solid bounded by NURBS surfaces: faces.</summary>
+    public JsonObject AdvancedBrep(object args) => Run("advancedBrep", args);
+    /// <summary>A moved copy of item: scale, rotate {axis, angle, center}, translate.</summary>
+    public JsonObject Transform(object args) => Run("transform", args);
+    /// <summary>first op (difference, union, intersection) second.</summary>
+    public JsonObject Boolean(object args) => Run("boolean", args);
+    /// <summary>The half space on the side normal points to, from location.</summary>
+    public JsonObject HalfSpace(object args) => Run("halfSpace", args);
+    /// <summary>Cuts away what is on the normal's side of a plane through location.</summary>
+    public JsonObject Clip(object args) => Run("clip", args);
+    /// <summary>A mapped copy of items (or of map), moved like Transform.</summary>
+    public JsonObject Instance(object args) => Run("instance", args);
+    /// <summary>An item's mesh as a new item; a faceted brep with brep = true.</summary>
+    public JsonObject Tessellate(ulong item, bool brep = false) => Run("tessellate", new JsonObject { ["item"] = item, ["brep"] = brep });
+    /// <summary>An item's volume, area, bounds, centroid, closed, triangles.</summary>
+    public JsonObject Measure(ulong item) => Run("measure", new JsonObject { ["item"] = item });
+    /// <summary>An item's triangle mesh: positions, indices and the measures.</summary>
+    public JsonObject ItemMesh(ulong item) => Run("itemMesh", new JsonObject { ["item"] = item });
 }
 
 /// <summary>A migrated model and the migration report (JSON and HTML).</summary>

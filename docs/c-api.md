@@ -87,7 +87,7 @@ The schemas of the source, the target and the generations in between must be ava
 
 ## Authoring, meshes and coordinate reference systems
 
-- `ifc_model_author_json(m, op, args)` runs a high-level authoring operation (`project`, `spatial`, `extrusion`, `mesh`, `element`, `opening`, `fill`, `color`, `properties`, `georeference`, `setup`) with its arguments as JSON, and returns the ids it created. Lengths are in metres. See [authoring](authoring.md).
+- `ifc_model_author_json(m, op, args)` runs a high-level authoring operation (`project`, `spatial`, `extrusion`, `mesh`, `element`, `opening`, `fill`, `color`, `properties`, `georeference`, `setup`, and the [geometry operations](authoring.md#geometry-from-primitives): primitives, sweeps, curves, NURBS, breps, transforms, instances, Booleans, clipping, measures) with its arguments as JSON, and returns the ids it created. Lengths are in metres. See [authoring](authoring.md).
 - `ifc_model_mesh_json(m, product, options)` gives a product's shape as one triangle mesh: `{"positions", "indices", "closed", "volume", "area"}`.
 - `ifc_mesh_boolean_json(a, b, op)` gives `a op b` of two such meshes (`difference`, `union`, `intersection`).
 - `ifc_crs_json(op, args)` gives the coordinate reference systems of the EPSG Dataset: `info`, `find`, `toLatLon`, `toMap`, `mapConversion` (see [crs](crs.md)).

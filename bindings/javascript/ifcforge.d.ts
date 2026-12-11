@@ -366,6 +366,10 @@ export interface PlacementArgs {
 export interface ProfileArgs {
   rectangle?: [number, number];
   circle?: number;
+  /** The centre of a rectangle or a circle. */
+  center?: [number, number];
+  /** A closed curve of the plane (polyline, circle, nurbsCurve, compositeCurve). */
+  curve?: number;
   polygon?: [number, number][];
   holes?: [number, number][][];
   name?: string;
@@ -380,6 +384,30 @@ export interface ElementIds {
 }
 
 /** Authoring operations (docs/authoring.md). Each returns the ids it created. */
+/** What a geometry operation created; `notes` when the schema lacked an entity and a near one was written. */
+export interface ItemResult {
+  item: number;
+  notes?: string[];
+}
+
+/** A uniform scale about `center`, then a rotation (degrees), then a translation, metres. */
+export interface MotionArgs {
+  scale?: number;
+  center?: [number, number, number];
+  rotate?: { axis?: [number, number, number]; angle: number; center?: [number, number, number] };
+  translate?: [number, number, number];
+}
+
+/** Measures of an item, metres, in its own coordinates. */
+export interface Measures {
+  closed: boolean;
+  volume: number | null;
+  area: number;
+  bounds: { min: [number, number, number]; max: [number, number, number] } | null;
+  centroid: [number, number, number] | null;
+  triangles: number;
+}
+
 export interface Author {
   run(op: string, args?: object): Record<string, unknown>;
   project(args?: { name?: string; unit?: "m" | "mm" | "cm" | "ft" | "in"; site?: string; building?: string; storeys?: { name: string; elevation?: number }[] }): {
@@ -396,6 +424,30 @@ export interface Author {
   georeference(args: { crs: string | number; latitude: number; longitude: number; height?: number; trueNorth?: number }): {
     crs: number; conversion: number; eastings: number; northings: number; xAxisAbscissa: number; xAxisOrdinate: number; scale: number;
   };
+  // Geometry from primitives (docs/authoring.md#geometry-from-primitives). Each returns {item}.
+  box(args: { size: [number, number, number]; position?: PlacementArgs }): ItemResult;
+  cylinder(args: { radius: number; height: number; position?: PlacementArgs }): ItemResult;
+  cone(args: { radius: number; height: number; position?: PlacementArgs }): ItemResult;
+  sphere(args: { radius: number; position?: PlacementArgs }): ItemResult;
+  pyramid(args: { size: [number, number]; height: number; position?: PlacementArgs }): ItemResult;
+  revolution(args: { profile: ProfileArgs; axis: { location?: [number, number]; direction: [number, number] }; angle?: number; position?: PlacementArgs }): ItemResult;
+  sweep(args: { profile: ProfileArgs; path: number; fixedReference?: [number, number, number]; position?: PlacementArgs }): ItemResult;
+  pipe(args: { path: number; radius: number; innerRadius?: number }): ItemResult;
+  polyline(args: { points: number[][]; closed?: boolean }): ItemResult;
+  circle(args: { radius: number; center?: number[]; normal?: [number, number, number]; start?: number; end?: number }): ItemResult;
+  nurbsCurve(args: { degree: number; points: number[][]; knots?: number[]; weights?: number[] }): ItemResult;
+  compositeCurve(args: { segments: number[] }): ItemResult;
+  nurbsSurface(args: { degree: [number, number]; points: [number, number, number][][]; knotsU?: number[]; knotsV?: number[]; weights?: number[][] }): ItemResult;
+  brep(args: { faces: { outer: [number, number, number][]; holes?: [number, number, number][][] }[]; closed?: boolean }): ItemResult;
+  advancedBrep(args: { faces: number[] }): ItemResult;
+  transform(args: { item: number } & MotionArgs): ItemResult;
+  boolean(args: { op: "difference" | "union" | "intersection"; first: number; second: number }): ItemResult;
+  halfSpace(args: { location: [number, number, number]; normal: [number, number, number] }): ItemResult;
+  clip(args: { item: number; location: [number, number, number]; normal: [number, number, number] }): ItemResult & { halfSpace: number };
+  instance(args: { items?: number[]; map?: number } & MotionArgs): ItemResult & { map: number };
+  tessellate(args: { item: number; brep?: boolean }): ItemResult;
+  measure(args: { item: number }): Measures;
+  itemMesh(args: { item: number }): Measures & { positions: number[]; indices: number[] };
 }
 
 /** Coordinate reference systems of the EPSG Dataset (docs/crs.md). */

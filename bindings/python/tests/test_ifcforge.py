@@ -335,6 +335,40 @@ class BindingTest(unittest.TestCase):
             with self.assertRaises(ifcforge.Error):
                 m.migrate("IFC9")
 
+    def test_geometry_from_primitives(self):
+        import math
+
+        for schema in ("IFC2X3", "IFC4", "IFC4X3"):
+            with ifcforge.Model.new(self.schemas, schema) as m:
+                a = m.author
+                a.project(unit="mm")
+                block = a.box(size=[2, 2, 2])["item"]
+                drill = a.cylinder(radius=0.5, height=3, position={"location": [1, 1, -0.5]})["item"]
+                drilled = a.boolean(op="difference", first=block, second=drill)["item"]
+                self.assertAlmostEqual(a.measure(item=drilled)["volume"], 8 - math.pi * 0.5, delta=0.05)
+                clipped = a.clip(item=block, location=[0, 0, 1], normal=[0, 0, 1])["item"]
+                self.assertAlmostEqual(a.measure(item=clipped)["volume"], 4, places=6)
+                moved = a.transform(item=block, scale=0.5, rotate={"angle": 45}, translate=[10, 0, 0])["item"]
+                box = a.measure(item=moved)
+                self.assertAlmostEqual(box["volume"], 1, places=6)
+                self.assertAlmostEqual(box["centroid"][0], 10, places=6)
+                torus = a.revolution(profile={"circle": 0.25, "center": [1, 0]}, axis={"direction": [0, 1]})["item"]
+                self.assertAlmostEqual(a.measure(item=torus)["volume"], 2 * math.pi ** 2 * 0.0625, delta=0.03)
+                arc = a.nurbs_curve(degree=2, points=[[1, 0], [1, 1], [0, 1]], weights=[1, math.sqrt(0.5), 1])
+                self.assertEqual(bool(arc["notes"]), schema == "IFC2X3")
+                back = a.polyline(points=[[0, 1], [0, 0], [1, 0]])["item"]
+                outline = a.composite_curve(segments=[arc["item"], back])["item"]
+                quarter = a.extrusion(profile={"curve": outline}, depth=1)["item"]
+                self.assertAlmostEqual(a.measure(item=quarter)["volume"], math.pi / 4, delta=0.01)
+                copy = a.instance(items=[drilled], translate=[0, 5, 0])
+                for item in (drilled, clipped, moved, torus, quarter, copy["item"]):
+                    a.element(entity="IfcBuildingElementProxy", items=[item])
+                # Items no one representation type accepts together.
+                a.element(entity="IfcBuildingElementProxy", items=[clipped, torus, copy["item"]])
+                self.assertTrue(m.validate()["valid"])
+                with self.assertRaises(ifcforge.Error):
+                    a.boolean(op="xor", first=block, second=drill)
+
     def test_authoring_booleans_and_crs(self):
         cube = {
             "positions": [-1, -1, -1, 1, -1, -1, 1, 1, -1, -1, 1, -1, -1, -1, 1, 1, -1, 1, 1, 1, 1, -1, 1, 1],

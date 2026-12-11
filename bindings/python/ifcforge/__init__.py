@@ -377,8 +377,10 @@ class Author:
         self._model = model
         self._ready = False
 
-    def run(self, op, args=None, **kwargs):
-        """Runs any authoring operation."""
+    def run(self, operation, args=None, /, **kwargs):
+        """Runs any authoring operation (positional, so that an argument
+        may be called ``op``)."""
+        op = operation
         if not self._ready:
             self._ready = True
             seed = {"seed": os.urandom(16).hex(), "time": int(__import__("time").time())}
@@ -439,6 +441,43 @@ class Author:
         """Georeferences the project: ``crs``, ``latitude``, ``longitude``,
         ``height``, ``true_north``."""
         return self.run("georeference", **kwargs)
+
+
+def _geometry_op(op, doc):
+    def method(self, args=None, /, **kwargs):
+        return self.run(op, args, **kwargs)
+
+    method.__doc__ = doc
+    return method
+
+
+# Geometry from primitives (docs/authoring.md#geometry-from-primitives).
+for _name, _op, _doc in [
+    ("box", "box", "A block: ``size`` [x, y, z] from the origin, ``position``."),
+    ("cylinder", "cylinder", "A cylinder: ``radius``, ``height``, base centred on the origin."),
+    ("cone", "cone", "A cone: ``radius``, ``height``, base centred on the origin."),
+    ("sphere", "sphere", "A sphere: ``radius``, centred on the origin."),
+    ("pyramid", "pyramid", "A rectangular pyramid: ``size`` [x, y], ``height``."),
+    ("revolution", "revolution", "A ``profile`` revolved about ``axis`` {location, direction} of its plane by ``angle`` degrees."),
+    ("sweep", "sweep", "A ``profile`` swept along the curve ``path`` (IFC4 and later)."),
+    ("pipe", "pipe", "A disk of ``radius`` (hollow with ``inner_radius``) swept along the curve ``path``."),
+    ("polyline", "polyline", "A polyline through ``points`` ([x, y] or [x, y, z]), ``closed``."),
+    ("circle", "circle", "A circle of ``radius`` at ``center``, an arc with ``start`` and ``end`` degrees."),
+    ("nurbs_curve", "nurbsCurve", "A NURBS curve: ``degree``, ``points``, ``knots``, ``weights``."),
+    ("composite_curve", "compositeCurve", "Curves joined end to start: ``segments``."),
+    ("nurbs_surface", "nurbsSurface", "A NURBS surface: ``degree`` [u, v], rows of ``points``, ``knots_u``, ``knots_v``, ``weights``."),
+    ("brep", "brep", "A faceted brep: ``faces`` [{outer, holes}], ``closed``."),
+    ("advanced_brep", "advancedBrep", "A closed solid bounded by NURBS surfaces: ``faces``."),
+    ("transform", "transform", "A moved copy of ``item``: ``scale``, ``rotate`` {axis, angle, center}, ``translate``."),
+    ("boolean", "boolean", "``first`` ``op`` (difference, union, intersection) ``second``."),
+    ("half_space", "halfSpace", "The half space on the side ``normal`` points to, from ``location``."),
+    ("clip", "clip", "Cuts away what is on the ``normal``'s side of a plane through ``location``."),
+    ("instance", "instance", "A mapped copy of ``items`` (or of ``map``), moved like ``transform``."),
+    ("tessellate", "tessellate", "``item``'s mesh as a new item; a faceted brep with ``brep=True``."),
+    ("measure", "measure", "``item``'s volume, area, bounds, centroid, closed, triangles."),
+    ("item_mesh", "itemMesh", "``item``'s triangle mesh: positions, indices and the measures."),
+]:
+    setattr(Author, _name, _geometry_op(_op, _doc))
 
 
 def ref(instance_id):

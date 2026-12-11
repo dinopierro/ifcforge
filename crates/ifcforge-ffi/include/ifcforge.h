@@ -335,11 +335,15 @@ int32_t ifc_model_texture(const IfcModel *m, uint64_t texture,
  * "factors", "toMap", "notes"} or null, "site", "trueNorth"}. */
 char *ifc_model_location_json(const IfcModel *m, const char *options);
 
-/* Authoring (docs/authoring.md). Runs operation op ("setup", "project",
- * "spatial", "extrusion", "mesh", "element", "opening", "fill", "color",
- * "properties", "georeference") with its arguments as a JSON object (NULL
- * for none); returns the ids it created as JSON, NULL on failure. Lengths
- * in metres. */
+/* Authoring (docs/authoring.md). Runs operation op with its arguments as
+ * a JSON object (NULL for none); returns the ids it created as JSON, NULL
+ * on failure. Lengths in metres. Operations: "setup", "project",
+ * "spatial", "element", "opening", "fill", "color", "properties",
+ * "georeference"; geometry: "extrusion", "revolution", "sweep", "pipe",
+ * "box", "cylinder", "cone", "sphere", "pyramid", "mesh", "brep",
+ * "polyline", "circle", "nurbsCurve", "compositeCurve", "nurbsSurface",
+ * "advancedBrep", "transform", "boolean", "halfSpace", "clip", "instance",
+ * "tessellate", "measure", "itemMesh". */
 char *ifc_model_author_json(IfcModel *m, const char *op, const char *args);
 /* The shape of a product as one triangle mesh: {"positions": [x, y, z,
  * ...], "indices": [...], "closed", "volume", "area"}, in metres, in the

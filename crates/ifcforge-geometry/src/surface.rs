@@ -423,6 +423,256 @@ fn clip_rect(ring: &[Corner], lo: Vec2, hi: Vec2) -> Vec<Corner> {
     out
 }
 
+/// An outer ring with its holes.
+type Region = (Vec<Corner>, Vec<Vec<Corner>>);
+
+/// The part of a region (an outer ring and holes) inside a rectangle, as
+/// regions of their own: rings crossing the rectangle are cut where they
+/// leave and joined again along its sides (Weiler-Atherton), so that a
+/// hole crossing the rectangle splits it instead of touching its sides.
+/// `None` when the rings cannot be joined (then each is clipped alone).
+fn clip_region(outer: &[Corner], holes: &[Vec<Corner>], lo: Vec2, hi: Vec2) -> Option<Vec<Region>> {
+    let ring_area = |r: &[Corner]| {
+        let p: Vec<Vec2> = r.iter().map(|c| c.uv).collect();
+        area(&p)
+    };
+    // The region on the left of every ring: outer anticlockwise, holes
+    // clockwise.
+    let mut rings: Vec<Vec<Corner>> = Vec::with_capacity(holes.len() + 1);
+    for (k, r) in std::iter::once(outer)
+        .chain(holes.iter().map(|h| h.as_slice()))
+        .enumerate()
+    {
+        if r.len() < 3 {
+            continue;
+        }
+        let a = ring_area(r);
+        let mut r = r.to_vec();
+        if (k == 0) != (a > 0.0) {
+            // Reversed: each corner's side flag belongs to the side after
+            // it, which now runs from the next corner.
+            let flags: Vec<bool> = r.iter().map(|c| c.cell_line).collect();
+            r.reverse();
+            let n = r.len();
+            for (i, c) in r.iter_mut().enumerate() {
+                c.cell_line = flags[(2 * n - 2 - i) % n];
+            }
+        }
+        rings.push(r);
+    }
+    let (w, h) = (hi.x - lo.x, hi.y - lo.y);
+    if !(w > 0.0 && h > 0.0) {
+        return None;
+    }
+    let inside = |p: Vec2| p.x >= lo.x && p.x <= hi.x && p.y >= lo.y && p.y <= hi.y;
+    // Liang-Barsky: the part of a side inside the rectangle.
+    let span = |a: Vec2, b: Vec2| -> Option<(f64, f64)> {
+        let (mut t0, mut t1) = (0.0f64, 1.0f64);
+        let d = b - a;
+        for (p, q) in [
+            (-d.x, a.x - lo.x),
+            (d.x, hi.x - a.x),
+            (-d.y, a.y - lo.y),
+            (d.y, hi.y - a.y),
+        ] {
+            if p == 0.0 {
+                if q < 0.0 {
+                    return None;
+                }
+            } else {
+                let r = q / p;
+                if p < 0.0 {
+                    t0 = t0.max(r);
+                } else {
+                    t1 = t1.min(r);
+                }
+            }
+        }
+        (t0 < t1).then_some((t0, t1))
+    };
+    let cut = |a: &Corner, b: &Corner, t: f64, cell_line: bool| {
+        let at = match (a.cell_line, a.at, b.at) {
+            (false, Some(p), Some(q)) => Some(p.lerp(q, t)),
+            _ => None,
+        };
+        let mut uv = a.uv.lerp(b.uv, t);
+        uv = v2(uv.x.clamp(lo.x, hi.x), uv.y.clamp(lo.y, hi.y));
+        Corner { uv, at, cell_line }
+    };
+    // Position along the rectangle's sides, anticlockwise from `lo`.
+    let perimeter = 2.0 * (w + h);
+    let along = |p: Vec2| {
+        let e = 1e-12 * (w + h);
+        if (p.y - lo.y).abs() <= e && p.x < hi.x {
+            p.x - lo.x
+        } else if (p.x - hi.x).abs() <= e && p.y < hi.y {
+            w + (p.y - lo.y)
+        } else if (p.y - hi.y).abs() <= e && p.x > lo.x {
+            w + h + (hi.x - p.x)
+        } else {
+            2.0 * w + h + (hi.y - p.y).clamp(0.0, h)
+        }
+    };
+    let mut chains: Vec<Vec<Corner>> = Vec::new();
+    let mut whole: Vec<Vec<Corner>> = Vec::new();
+    let mut crossing = Vec::new();
+    for r in &rings {
+        let n = r.len();
+        let Some(start) = (0..n).find(|&i| !inside(r[i].uv)) else {
+            whole.push(r.clone());
+            continue;
+        };
+        crossing.push(r);
+        let mut open: Option<Vec<Corner>> = None;
+        for k in 0..n {
+            let (a, b) = (&r[(start + k) % n], &r[(start + k + 1) % n]);
+            let Some((t0, t1)) = span(a.uv, b.uv) else {
+                // Leaves at a corner on the sides (the side after it
+                // only touches the rectangle).
+                if let Some(mut c) = open.take() {
+                    if let Some(last) = c.last_mut() {
+                        last.cell_line = true;
+                    }
+                    chains.push(c);
+                }
+                continue;
+            };
+            let mut c = match open.take() {
+                Some(c) => c,
+                None => vec![cut(a, b, t0, a.cell_line)],
+            };
+            if t1 < 1.0 {
+                c.push(cut(a, b, t1, true));
+                chains.push(c);
+            } else {
+                c.push(*b);
+                open = Some(c);
+            }
+        }
+        if open.is_some() {
+            return None;
+        }
+    }
+    let mut pieces: Vec<Region> = Vec::new();
+    let corner = |s: f64| {
+        let uv = if s < w {
+            v2(hi.x, lo.y)
+        } else if s < w + h {
+            v2(hi.x, hi.y)
+        } else if s < 2.0 * w + h {
+            v2(lo.x, hi.y)
+        } else {
+            v2(lo.x, lo.y)
+        };
+        Corner {
+            uv,
+            at: None,
+            cell_line: true,
+        }
+    };
+    if chains.is_empty() {
+        // No ring crosses: the rectangle is inside the region or not, by
+        // the rings round it (rings inside it are handled below).
+        let c = (lo + hi) * 0.5;
+        let mut fill = false;
+        for r in &crossing {
+            let mut x = false;
+            for i in 0..r.len() {
+                let (a, b) = (r[i].uv, r[(i + 1) % r.len()].uv);
+                if (a.y > c.y) != (b.y > c.y) && c.x < (b.x - a.x) * (c.y - a.y) / (b.y - a.y) + a.x
+                {
+                    x = !x;
+                }
+            }
+            fill ^= x;
+        }
+        if fill {
+            pieces.push((
+                [lo, v2(hi.x, lo.y), hi, v2(lo.x, hi.y)]
+                    .map(|uv| Corner {
+                        uv,
+                        at: None,
+                        cell_line: true,
+                    })
+                    .to_vec(),
+                Vec::new(),
+            ));
+        }
+    } else {
+        // Chains joined along the sides, anticlockwise.
+        let entries: Vec<f64> = chains.iter().map(|c| along(c[0].uv)).collect();
+        let mut used = vec![false; chains.len()];
+        for first in 0..chains.len() {
+            if used[first] {
+                continue;
+            }
+            let mut ring: Vec<Corner> = Vec::new();
+            let mut k = first;
+            let mut steps = 0;
+            loop {
+                steps += 1;
+                if steps > chains.len() + 1 {
+                    return None;
+                }
+                used[k] = true;
+                ring.extend_from_slice(&chains[k]);
+                let exit = along(chains[k][chains[k].len() - 1].uv);
+                let next = (0..chains.len())
+                    .filter(|&j| !used[j] || j == first)
+                    .min_by(|&a, &b| {
+                        let da = (entries[a] - exit).rem_euclid(perimeter);
+                        let db = (entries[b] - exit).rem_euclid(perimeter);
+                        da.total_cmp(&db)
+                    })?;
+                // Corners of the rectangle passed on the way, in order.
+                let gap = (entries[next] - exit).rem_euclid(perimeter);
+                let mut passed: Vec<(f64, f64)> = [w, w + h, 2.0 * w + h, perimeter]
+                    .iter()
+                    .map(|&s| ((s - exit).rem_euclid(perimeter), s))
+                    .filter(|&(d, _)| d > 0.0 && d < gap)
+                    .collect();
+                passed.sort_by(|a, b| a.0.total_cmp(&b.0));
+                for (_, s) in passed {
+                    ring.push(corner(s - 1e-9 * perimeter));
+                }
+                if next == first {
+                    break;
+                }
+                k = next;
+            }
+            pieces.push((ring, Vec::new()));
+        }
+    }
+    // Rings wholly inside: outer ones are pieces, holes go in the piece
+    // around them.
+    let mut inner_holes = Vec::new();
+    for r in whole {
+        if ring_area(&r) > 0.0 {
+            pieces.push((r, Vec::new()));
+        } else {
+            inner_holes.push(r);
+        }
+    }
+    for hole in inner_holes {
+        let p = hole[0].uv;
+        let host = pieces.iter().position(|(o, _)| {
+            let mut x = false;
+            for i in 0..o.len() {
+                let (a, b) = (o[i].uv, o[(i + 1) % o.len()].uv);
+                if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x
+                {
+                    x = !x;
+                }
+            }
+            x
+        });
+        if let Some(k) = host {
+            pieces[k].1.push(hole);
+        }
+    }
+    Some(pieces)
+}
+
 /// Meshes a region of a surface given by loops in parameter space.
 fn mesh_uv(
     surface: &Surface,
@@ -482,29 +732,41 @@ fn mesh_uv_at(
                 lo.x + (hi.x - lo.x) * (i + 1) as f64 / nu as f64,
                 lo.y + (hi.y - lo.y) * (j + 1) as f64 / nv as f64,
             );
-            let o = clip_rect(&outer_c, c0, c1);
-            if o.len() < 3 {
-                continue;
+            // Holes crossing the cell split it: the region is cut out of
+            // the cell as a whole when a hole reaches its sides.
+            let pieces = if holes_c.is_empty() {
+                None
+            } else {
+                clip_region(&outer_c, &holes_c, c0, c1)
+            };
+            let pieces = pieces.unwrap_or_else(|| {
+                let o = clip_rect(&outer_c, c0, c1);
+                let hs: Vec<Vec<Corner>> = holes_c
+                    .iter()
+                    .map(|h| clip_rect(h, c0, c1))
+                    .filter(|h| h.len() >= 3)
+                    .collect();
+                vec![(o, hs)]
+            });
+            for (o, hs) in pieces {
+                if o.len() < 3 {
+                    continue;
+                }
+                let o2: Vec<Vec2> = o.iter().map(|c| c.uv).collect();
+                let h2: Vec<Vec<Vec2>> = hs
+                    .iter()
+                    .map(|h| h.iter().map(|c| c.uv).collect())
+                    .collect();
+                let hr: Vec<&[Vec2]> = h2.iter().map(|h| h.as_slice()).collect();
+                let tris = crate::triangulate::triangulate_with(&o2, &hr, true);
+                let base = m.positions.len() as u32;
+                m.positions.extend(o.iter().map(point));
+                for h in &hs {
+                    m.positions.extend(h.iter().map(point));
+                }
+                m.triangles
+                    .extend(tris.iter().map(|t| [t[0] + base, t[1] + base, t[2] + base]));
             }
-            let hs: Vec<Vec<Corner>> = holes_c
-                .iter()
-                .map(|h| clip_rect(h, c0, c1))
-                .filter(|h| h.len() >= 3)
-                .collect();
-            let o2: Vec<Vec2> = o.iter().map(|c| c.uv).collect();
-            let h2: Vec<Vec<Vec2>> = hs
-                .iter()
-                .map(|h| h.iter().map(|c| c.uv).collect())
-                .collect();
-            let hr: Vec<&[Vec2]> = h2.iter().map(|h| h.as_slice()).collect();
-            let tris = crate::triangulate::triangulate_with(&o2, &hr, true);
-            let base = m.positions.len() as u32;
-            m.positions.extend(o.iter().map(point));
-            for h in &hs {
-                m.positions.extend(h.iter().map(point));
-            }
-            m.triangles
-                .extend(tris.iter().map(|t| [t[0] + base, t[1] + base, t[2] + base]));
         }
     }
 }
@@ -1133,13 +1395,73 @@ impl Engine<'_> {
                 .unwrap_or(0)
         });
         let (_, outer, outer3) = closed.remove(k);
-        let (holes, holes3): (Vec<Vec<Vec2>>, Vec<Vec<Option<Vec3>>>) =
+        let (mut holes, mut holes3): (Vec<Vec<Vec2>>, Vec<Vec<Option<Vec3>>>) =
             closed.into_iter().map(|c| (c.1, c.2)).unzip();
         let mut lo = v2(f64::INFINITY, f64::INFINITY);
         let mut hi = v2(f64::NEG_INFINITY, f64::NEG_INFINITY);
         for p in &outer {
             lo = v2(lo.x.min(p.x), lo.y.min(p.y));
             hi = v2(hi.x.max(p.x), hi.y.max(p.y));
+        }
+        // A hole across the seam of a periodic surface (where the outer
+        // bound's parameters start again) is cut there: its copy a period
+        // away gives the part on the other side. Holes are clipped cell by
+        // cell, so each copy only adds what falls inside the outer bound.
+        let mut copies = Vec::new();
+        for (h, h3) in holes.iter_mut().zip(&holes3) {
+            for (axis, t) in [(0, periods.0), (1, periods.1)] {
+                let Some(t) = t else { continue };
+                let get = |p: &Vec2| if axis == 0 { p.x } else { p.y };
+                let (a, b) = if axis == 0 {
+                    (lo.x, hi.x)
+                } else {
+                    (lo.y, hi.y)
+                };
+                let (hl, hh) = h
+                    .iter()
+                    .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, u), p| {
+                        (l.min(get(p)), u.max(get(p)))
+                    });
+                if !(hl.is_finite() && hh.is_finite()) || hh - hl >= t {
+                    continue;
+                }
+                // Its middle into the outer bound's range first.
+                let mid = (hl + hh) / 2.0;
+                let k = if mid < a {
+                    ((a - mid) / t).ceil()
+                } else if mid > b {
+                    -((mid - b) / t).ceil()
+                } else {
+                    0.0
+                };
+                let shift = |h: &mut Vec<Vec2>, d: f64| {
+                    for p in h.iter_mut() {
+                        if axis == 0 {
+                            p.x += d;
+                        } else {
+                            p.y += d;
+                        }
+                    }
+                };
+                if k != 0.0 && (mid + k * t >= a && mid + k * t <= b) {
+                    shift(h, k * t);
+                }
+                let (hl, hh) = (hl + k * t, hh + k * t);
+                let d = if hh > b + 1e-12 {
+                    -t
+                } else if hl < a - 1e-12 {
+                    t
+                } else {
+                    continue;
+                };
+                let mut c = h.clone();
+                shift(&mut c, d);
+                copies.push((c, h3.clone()));
+            }
+        }
+        for (c, c3) in copies {
+            holes.push(c);
+            holes3.push(c3);
         }
         let mut fm = Mesh::default();
         mesh_uv_at(
@@ -1219,6 +1541,58 @@ fn area(p: &[Vec2]) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hole_across_a_cell_splits_it() {
+        // A square with a square hole; the cell, a strip through the
+        // hole, falls in two parts: below and above the hole.
+        let ring = |p: &[(f64, f64)]| -> Vec<Corner> {
+            p.iter()
+                .map(|&(x, y)| Corner {
+                    uv: v2(x, y),
+                    at: None,
+                    cell_line: false,
+                })
+                .collect()
+        };
+        // Corners on the cell lines too: the outer bound passes through
+        // the cells' corners.
+        let outer = ring(&[
+            (0.0, 0.0),
+            (0.5, 0.0),
+            (1.5, 0.0),
+            (2.5, 0.0),
+            (4.0, 0.0),
+            (4.0, 4.0),
+            (2.5, 4.0),
+            (1.5, 4.0),
+            (0.5, 4.0),
+            (0.0, 4.0),
+        ]);
+        let hole = ring(&[(1.0, 1.0), (1.0, 3.0), (3.0, 3.0), (3.0, 1.0)]);
+        for (lo, hi, want) in [
+            (v2(1.5, 0.0), v2(2.5, 4.0), 2.0),
+            (v2(0.5, 0.0), v2(1.5, 4.0), 3.0),
+            (v2(0.0, 0.0), v2(4.0, 4.0), 12.0),
+            (v2(1.2, 1.2), v2(2.8, 2.8), 0.0),
+        ] {
+            let pieces = clip_region(&outer, std::slice::from_ref(&hole), lo, hi).unwrap();
+            let mut total = 0.0;
+            for (o, hs) in &pieces {
+                let o2: Vec<Vec2> = o.iter().map(|c| c.uv).collect();
+                total += area(&o2);
+                for h in hs {
+                    let h2: Vec<Vec2> = h.iter().map(|c| c.uv).collect();
+                    total -= area(&h2).abs();
+                }
+            }
+            assert!(
+                (total - want).abs() < 1e-9,
+                "{lo:?} {hi:?}: {total} in {} pieces",
+                pieces.len()
+            );
+        }
+    }
 
     #[test]
     fn inversion_steps_across_a_seam() {

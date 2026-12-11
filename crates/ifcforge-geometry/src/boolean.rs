@@ -22,7 +22,7 @@ use crate::{Engine, GeomError};
 /// Distance under which points are on a plane, in metres: faces of two
 /// operands within it count as the same face, so that cuts drawn flush
 /// with a face (to rounding, or a slight tilt) leave no thin slivers.
-const EPS: f64 = 5e-5;
+pub(crate) const EPS: f64 = 5e-5;
 
 /// Most open edges for which a result is computed again closing each
 /// step: gaps between cuts a rounding apart are few edges, while data

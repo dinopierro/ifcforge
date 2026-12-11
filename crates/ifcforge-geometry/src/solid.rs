@@ -384,7 +384,18 @@ impl Engine<'_> {
             // Faces written against their neighbours are turned to agree.
             // Faces written twice are kept once.
             let mut m = self.shell(&*r.need_inst(inst, "Outer")?)?;
+            // Within the model precision, or, where that leaves gaps,
+            // within the tolerance of Boolean operations if that closes
+            // more.
+            let mut wide = m.clone();
             m.close_within(self.precision);
+            let open = m.open_edge_count();
+            if open > 0 && self.precision < crate::boolean::EPS {
+                wide.close_within(crate::boolean::EPS);
+                if wide.open_edge_count() < open {
+                    m = wide;
+                }
+            }
             m.drop_duplicates();
             m.orient_consistently();
             // A face missing from a closed shell, where the hole is flat.

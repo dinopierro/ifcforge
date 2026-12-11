@@ -681,6 +681,28 @@ impl Mesh {
                 (b - a).cross(c - a).length() / 2.0
             })
             .sum();
+        // Two loops facing each other a little apart are the two sides of
+        // a crack, not two missing faces: a face on each would leave a
+        // wall inside.
+        let boxes: Vec<Aabb> = loops
+            .iter()
+            .map(|lp| {
+                let mut b = Aabb::EMPTY;
+                lp.iter()
+                    .for_each(|&c| b.add(self.positions[rep[c as usize] as usize]));
+                b
+            })
+            .collect();
+        for i in 0..boxes.len() {
+            for j in i + 1..boxes.len() {
+                let size = (boxes[i].max - boxes[i].min)
+                    .length()
+                    .max((boxes[j].max - boxes[j].min).length());
+                if boxes[i].overlaps(&boxes[j], size * 0.01) {
+                    return 0;
+                }
+            }
+        }
         let mut caps: Vec<(Vec<u32>, Vec<[u32; 3]>)> = Vec::new();
         let mut patched = 0.0;
         for lp in &loops {

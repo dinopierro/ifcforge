@@ -477,6 +477,14 @@ fn regressions_found_by_comparison() {
         0.193726903019,
         1e-9,
     );
+    // A faceted brep whose top face is written 60 um off the others,
+    // beyond what the model precision (10 um) closes: closed within the
+    // tolerance of Boolean operations.
+    let apart = mesh(4299);
+    assert_eq!(apart.open_edge_count(), 0);
+    // The faces joined, with no face added between them.
+    near("faces apart area", apart.area(), 6.0, 1e-4);
+    near("faces apart volume", apart.volume(), 1.0, 1e-4);
 }
 
 /// The shape of a product in a test file: its pieces, without errors.

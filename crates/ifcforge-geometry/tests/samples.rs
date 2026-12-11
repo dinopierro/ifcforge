@@ -462,6 +462,21 @@ fn regressions_found_by_comparison() {
     assert_eq!(flat_cut.open_edge_count(), 0);
     near("cube cut flat volume", flat_cut.volume(), 1.0, 1e-9);
     near("cube cut flat area", flat_cut.area(), 6.0, 1e-9);
+    // A slab with a hole of 64 sides and a round opening through it:
+    // left as it is, without the slivers between the two.
+    let slab = mesh(4180);
+    assert_eq!(slab.open_edge_count(), 0);
+    assert!(
+        slab.triangles.len() < 400,
+        "{} triangles",
+        slab.triangles.len()
+    );
+    near(
+        "slab with a matching opening volume",
+        slab.volume(),
+        0.193726903019,
+        1e-9,
+    );
 }
 
 /// The shape of a product in a test file: its pieces, without errors.

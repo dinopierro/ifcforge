@@ -1175,13 +1175,26 @@ impl Engine<'_> {
             // leaves it open, after each cut, whichever leaves fewer open
             // edges.
             let tol = self.precision.max(EPS);
+            let chord = self.options.chord_tolerance;
             let cut = |each: bool| {
                 let mut m = piece.mesh.clone();
                 for c in &cutters {
                     if !m.bounds().overlaps(&c.bounds(), EPS * 10.0) {
                         continue;
                     }
-                    m = boolean_with(&m, c, BoolOp::Difference, closed, true);
+                    let next = boolean_with(&m, c, BoolOp::Difference, closed, true);
+                    // An opening matching a hole the element already has
+                    // (both tessellated, differently) removes only slivers
+                    // thinner than the chords stray from the curve: the
+                    // element is left as it is.
+                    if closed {
+                        let (v0, v1) = (m.volume(), next.volume());
+                        let removed = (v0 - v1).abs();
+                        if removed <= 0.5 * c.area() * chord && removed <= 1e-4 * v0.abs() {
+                            continue;
+                        }
+                    }
+                    m = next;
                     if each {
                         m.split_t_junctions();
                         m.close_within(tol);

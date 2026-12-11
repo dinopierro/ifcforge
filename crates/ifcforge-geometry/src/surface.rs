@@ -244,7 +244,13 @@ impl Surface {
                 // The angle about the axis, then the nearest profile point.
                 let inv = axis.inverse().unwrap_or(Transform::IDENTITY);
                 let q = inv.point(p);
-                let c0 = inv.point(curve.eval(curve.range().0));
+                // The profile's angle, from its point farthest from the
+                // axis (its start may lie on the axis, at no angle).
+                let (a, b) = curve.range();
+                let c0 = (0..=8)
+                    .map(|i| inv.point(curve.eval(a + (b - a) * i as f64 / 8.0)))
+                    .max_by(|x, y| x.x.hypot(x.y).total_cmp(&y.x.hypot(y.y)))
+                    .unwrap_or(Vec3::ZERO);
                 let v = q.y.atan2(q.x) - c0.y.atan2(c0.x);
                 let back = Transform::translation(axis.t)
                     .then_after(&Transform::rotation(axis.z, -v))
@@ -1318,8 +1324,59 @@ impl Engine<'_> {
         let mut open = Vec::new();
         for (is_outer, pts) in loops3 {
             let mut uv: Vec<Vec2> = pts.iter().map(|p| surface.invert(*p)).collect();
-            unwrap(&mut uv, periods);
             let mut at: Vec<Option<Vec3>> = pts.iter().copied().map(Some).collect();
+            // A corner at a pole (a point of the axis a surface turns
+            // about, where every value of the periodic parameter gives it)
+            // is reached along the edge before and left along the edge
+            // after: two corners, each with the other parameter's value.
+            for axis in 0..2 {
+                let Some(t) = (if axis == 0 { periods.0 } else { periods.1 }) else {
+                    continue;
+                };
+                let n = uv.len();
+                if n < 3 {
+                    break;
+                }
+                let turn = |q: Vec2, d: f64| {
+                    if axis == 0 {
+                        v2(q.x + d, q.y)
+                    } else {
+                        v2(q.x, q.y + d)
+                    }
+                };
+                let pole = |q: Vec2| {
+                    let p = surface.eval(q.x, q.y);
+                    let r = (surface.eval(turn(q, t / 4.0).x, turn(q, t / 4.0).y) - p).length()
+                        + (surface.eval(turn(q, t / 2.0).x, turn(q, t / 2.0).y) - p).length();
+                    r <= 1e-9 * (1.0 + p.length())
+                };
+                if !(0..n).any(|i| pole(uv[i])) {
+                    continue;
+                }
+                let (mut uv2, mut at2) = (Vec::with_capacity(n + 4), Vec::with_capacity(n + 4));
+                for i in 0..n {
+                    let (a, b) = (uv[(i + n - 1) % n], uv[(i + 1) % n]);
+                    if pole(uv[i]) && !pole(a) && !pole(b) {
+                        let with = |o: Vec2| {
+                            if axis == 0 {
+                                v2(o.x, uv[i].y)
+                            } else {
+                                v2(uv[i].x, o.y)
+                            }
+                        };
+                        uv2.push(with(a));
+                        at2.push(at[i]);
+                        uv2.push(with(b));
+                        at2.push(at[i]);
+                    } else {
+                        uv2.push(uv[i]);
+                        at2.push(at[i]);
+                    }
+                }
+                uv = uv2;
+                at = at2;
+            }
+            unwrap(&mut uv, periods);
             let (a, b) = (uv[0], uv[uv.len() - 1]);
             // Close the loop through the last edge back to the first point.
             let mut back = a;
@@ -1591,6 +1648,27 @@ mod tests {
                 "{lo:?} {hi:?}: {total} in {} pieces",
                 pieces.len()
             );
+        }
+    }
+
+    #[test]
+    fn revolution_of_a_profile_starting_on_its_axis() {
+        // A cone turned from a profile that starts on the axis (where it
+        // has no angle; written a rounding off it, on the other side):
+        // points round it come back to their parameters.
+        let surface = Surface::Revolution {
+            curve: Box::new(Curve::Polyline(vec![
+                v3(-3e-17, 0.0, -1.0),
+                v3(0.5, 0.0, -0.5),
+                v3(1.0, 0.0, 0.0),
+            ])),
+            axis: Transform::IDENTITY,
+        };
+        for (u, v) in [(0.5, 0.3), (1.5, 2.0), (1.0, -2.5), (1.9, 3.0)] {
+            let q = surface.invert(surface.eval(u, v));
+            let dv = (q.y - v).rem_euclid(std::f64::consts::TAU);
+            assert!((q.x - u).abs() < 1e-6, "u {u}: {q:?}");
+            assert!(dv.min(std::f64::consts::TAU - dv) < 1e-6, "v {v}: {q:?}");
         }
     }
 

@@ -800,6 +800,12 @@ impl Engine<'_> {
                 let m = self.solid_depth(&second, depth + 1)?;
                 (m, !self.is_surface_item(&second))
             };
+            // A closed operand with no thickness (its faces folded on to
+            // each other) encloses nothing: cutting with it, or adding it,
+            // changes nothing.
+            if b_closed && op != BoolOp::Intersection && b.volume().abs() <= EPS * b.area() {
+                continue;
+            }
             a = boolean_with(&a, &b, op, a_closed, b_closed);
             // A union with an open operand, or a cut of an open one, stays
             // open.

@@ -457,6 +457,11 @@ fn regressions_found_by_comparison() {
     let cut = mesh(3000);
     assert_eq!(cut.open_edge_count(), 0);
     near("wall with openings volume", cut.volume(), 62.19202, 1e-4);
+    // A cube cut by a closed shell folded flat: nothing is removed.
+    let flat_cut = mesh(4000);
+    assert_eq!(flat_cut.open_edge_count(), 0);
+    near("cube cut flat volume", flat_cut.volume(), 1.0, 1e-9);
+    near("cube cut flat area", flat_cut.area(), 6.0, 1e-9);
 }
 
 /// The shape of a product in a test file: its pieces, without errors.

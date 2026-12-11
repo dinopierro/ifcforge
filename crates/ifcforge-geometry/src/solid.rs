@@ -381,13 +381,16 @@ impl Engine<'_> {
             if r.is(inst, "IfcAdvancedBrep") {
                 return self.advanced_brep(inst);
             }
+            // Faces written against their neighbours are turned to agree.
             let mut m = self.shell(&*r.need_inst(inst, "Outer")?)?;
             m.close_within(self.precision);
+            m.orient_consistently();
             m.orient_outward();
             if r.has_attr(inst, "Voids") {
                 for v in r.insts(inst, "Voids")? {
                     let mut h = self.shell(&v)?;
                     h.close_within(self.precision);
+                    h.orient_consistently();
                     h.orient_outward();
                     h.flip();
                     m.append(&h);

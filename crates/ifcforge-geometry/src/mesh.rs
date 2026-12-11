@@ -605,6 +605,90 @@ impl Mesh {
         open_edges(&self.triangles, &canon).len()
     }
 
+    /// Turns triangles over so that every edge shared by exactly two
+    /// triangles runs opposite ways in them, as in a closed surface: a
+    /// face written with its sense against the faces around it then agrees
+    /// with them. Each connected part keeps the orientation most of its
+    /// triangles have. Meshes already consistent are left as they are, at
+    /// the cost of one sort; edges shared by more than two triangles pass
+    /// no orientation on. Gives the number of triangles turned.
+    pub fn orient_consistently(&mut self) -> usize {
+        let bits = |p: Vec3| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()];
+        let (canon, _) = canonical(&self.positions, bits);
+        // Undirected edges with the triangle and the way it runs them.
+        let mut e: Vec<(u64, u32, bool)> = Vec::with_capacity(self.triangles.len() * 3);
+        for (i, t) in self.triangles.iter().enumerate() {
+            for k in 0..3 {
+                let (a, b) = (canon[t[k] as usize], canon[t[(k + 1) % 3] as usize]);
+                if a != b {
+                    let key = (a.min(b) as u64) << 32 | a.max(b) as u64;
+                    e.push((key, i as u32, a < b));
+                }
+            }
+        }
+        e.sort_unstable();
+        let pairs: Vec<(u32, u32, bool)> = e
+            .chunk_by(|x, y| x.0 == y.0)
+            .filter(|g| g.len() == 2 && g[0].1 != g[1].1)
+            .map(|g| (g[0].1, g[1].1, g[0].2 == g[1].2))
+            .collect();
+        if !pairs.iter().any(|p| p.2) {
+            return 0;
+        }
+        // Neighbours of each triangle, with whether they disagree.
+        let n = self.triangles.len();
+        let mut start = vec![0u32; n + 1];
+        for &(a, b, _) in &pairs {
+            start[a as usize + 1] += 1;
+            start[b as usize + 1] += 1;
+        }
+        for i in 0..n {
+            start[i + 1] += start[i];
+        }
+        let mut fill = start.clone();
+        let mut adj = vec![(0u32, false); pairs.len() * 2];
+        for &(a, b, d) in &pairs {
+            adj[fill[a as usize] as usize] = (b, d);
+            fill[a as usize] += 1;
+            adj[fill[b as usize] as usize] = (a, d);
+            fill[b as usize] += 1;
+        }
+        // Each part walked from its first triangle: `flip` relative to it.
+        let mut seen = vec![false; n];
+        let mut flip = vec![false; n];
+        let mut turned = 0;
+        let mut part = Vec::new();
+        let mut stack = Vec::new();
+        for s in 0..n {
+            if seen[s] {
+                continue;
+            }
+            seen[s] = true;
+            part.clear();
+            stack.push(s as u32);
+            while let Some(t) = stack.pop() {
+                part.push(t);
+                for &(u, d) in &adj[start[t as usize] as usize..start[t as usize + 1] as usize] {
+                    if !seen[u as usize] {
+                        seen[u as usize] = true;
+                        flip[u as usize] = flip[t as usize] ^ d;
+                        stack.push(u);
+                    }
+                }
+            }
+            // The orientation most of the part has is kept.
+            let flipped = part.iter().filter(|&&t| flip[t as usize]).count();
+            let turn_flipped = flipped * 2 <= part.len();
+            for &t in &part {
+                if flip[t as usize] == turn_flipped {
+                    self.triangles[t as usize].swap(1, 2);
+                    turned += 1;
+                }
+            }
+        }
+        turned
+    }
+
     /// Flat normals: every triangle gets its own corners.
     pub fn unshared(&self) -> (Vec<Vec3>, Vec<Vec3>) {
         let mut p = Vec::with_capacity(self.triangles.len() * 3);

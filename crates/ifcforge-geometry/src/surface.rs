@@ -259,16 +259,20 @@ impl Surface {
                 let v = (p - curve.eval(u)).dot(*dir) / l2;
                 v2(u, v)
             }
-            Surface::BSpline(b) => newton(|u, v| b.eval(u, v), b.range(), p),
+            Surface::BSpline(b) => newton(|u, v| b.eval(u, v), b.range(), b.closed, p),
         }
     }
 }
 
 /// The parameters of the point of `f` nearest to `p`: a grid search,
-/// then Gauss-Newton steps within the domain.
+/// then Gauss-Newton steps within the domain. A periodic parameter
+/// (`closed`, which `f` must wrap) steps across the seam freely and is
+/// brought back into the domain at the end: clamped, a point just across
+/// the seam from the nearest grid point would land on the seam.
 fn newton(
     f: impl Fn(f64, f64) -> Vec3,
     ((u0, u1), (v0, v1)): ((f64, f64), (f64, f64)),
+    closed: (bool, bool),
     p: Vec3,
 ) -> Vec2 {
     let n = 16;
@@ -298,11 +302,31 @@ fn newton(
         let (gu, gv) = (su.dot(r), sv.dot(r));
         let du = (c * gu - b * gv) / det;
         let dv = (a * gv - b * gu) / det;
-        u = (u + du).clamp(u0.min(u1), u0.max(u1));
-        v = (v + dv).clamp(v0.min(v1), v0.max(v1));
+        u += du;
+        v += dv;
+        if !closed.0 {
+            u = u.clamp(u0.min(u1), u0.max(u1));
+        }
+        if !closed.1 {
+            v = v.clamp(v0.min(v1), v0.max(v1));
+        }
         if du.abs() < 1e-12 * (1.0 + u.abs()) && dv.abs() < 1e-12 * (1.0 + v.abs()) {
             break;
         }
+    }
+    let back = |t: f64, (a, b): (f64, f64)| {
+        let w = b - a;
+        if w > 0.0 && t.is_finite() {
+            a + (t - a).rem_euclid(w)
+        } else {
+            t
+        }
+    };
+    if closed.0 {
+        u = back(u, (u0.min(u1), u0.max(u1)));
+    }
+    if closed.1 {
+        v = back(v, (v0.min(v1), v0.max(v1)));
     }
     v2(u, v)
 }
@@ -960,10 +984,13 @@ impl Engine<'_> {
                 m = wide;
             }
         }
+        m.orient_consistently();
         m.orient_outward();
         if r.is(inst, "IfcAdvancedBrepWithVoids") {
             for v in r.insts(inst, "Voids")? {
                 let mut h = self.shell(&v)?;
+                h.close_within(1e-7);
+                h.orient_consistently();
                 h.orient_outward();
                 h.flip();
                 m.append(&h);
@@ -1194,6 +1221,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn inversion_steps_across_a_seam() {
+        // A cylinder closed along v: a point just before the seam is found
+        // there, not on the seam (the grid's nearest point is across it).
+        let f = |u: f64, v: f64| {
+            let a = v.rem_euclid(1.0) * TAU;
+            v3(a.cos(), a.sin(), u)
+        };
+        let p = f(0.5, 0.995);
+        let uv = newton(f, ((0.0, 1.0), (0.0, 1.0)), (false, true), p);
+        assert!(
+            (uv.x - 0.5).abs() < 1e-9 && (uv.y - 0.995).abs() < 1e-9,
+            "{uv:?}"
+        );
+    }
+
+    #[test]
     fn bilinear_bspline_surface() {
         let s = BSplineSurface {
             u_degree: 1,
@@ -1208,7 +1251,12 @@ mod tests {
             closed: (false, false),
         };
         assert!((s.eval(0.5, 0.5) - v3(1.0, 0.5, 0.25)).length() < 1e-12);
-        let uv = newton(|u, v| s.eval(u, v), s.range(), v3(1.0, 0.5, 0.25));
+        let uv = newton(
+            |u, v| s.eval(u, v),
+            s.range(),
+            (false, false),
+            v3(1.0, 0.5, 0.25),
+        );
         assert!((uv - v2(0.5, 0.5)).length() < 1e-9);
     }
 

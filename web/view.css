@@ -35,3 +35,22 @@ body.embed .bar{padding:4px 8px;gap:6px}
 body.embed .bar button{padding:4px 8px;font-size:13px}
 body.embed .side{top:40px}
 body.embed .bar #status{font-size:12px}
+/* The loading card, in the middle of the scene until the model is drawn. */
+.loader{position:fixed;top:0;left:0;right:0;bottom:0;display:flex;align-items:center;justify-content:center;padding:16px;pointer-events:none;z-index:3}
+.loader[hidden]{display:none}
+body.panel-open .loader{right:340px}
+.loader-card{width:min(320px,100%);padding:16px;background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:0 4px 16px rgba(0,0,0,.08);transition:opacity .2s ease-out}
+.loader.out .loader-card{opacity:0}
+.loader-name{font-weight:600;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:12px}
+.loader-track{height:6px;border-radius:3px;background:var(--line);overflow:hidden}
+.loader-fill{height:100%;width:0;border-radius:3px;background:var(--accent);transition:width .15s ease-out}
+.loader.waiting .loader-fill{width:30%;animation:loader-slide 1.2s ease-in-out infinite}
+@keyframes loader-slide{from{transform:translateX(-100%)}to{transform:translateX(340%)}}
+.loader-row{display:flex;justify-content:space-between;gap:12px;margin-top:8px;font-size:13px}
+#loader-pct{color:var(--mute);font-variant-numeric:tabular-nums}
+.loader-detail{min-height:1.4em;margin-top:2px;font-size:12.5px;font-variant-numeric:tabular-nums}
+.loader.error .loader-track,.loader.error #loader-pct{display:none}
+.loader.error #loader-stage{color:var(--bad)}
+.loader.error .loader-card{pointer-events:auto}
+@media (max-width:700px){body.panel-open .loader{right:0;bottom:40vh}}
+@media (prefers-reduced-motion:reduce){.loader-fill,.loader-card{transition:none}.loader.waiting .loader-fill{animation:none;width:100%;opacity:.35}}

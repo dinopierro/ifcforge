@@ -84,6 +84,14 @@
 </aside>
 
 <div id="point" class="point" hidden></div>
+<div id="loader" class="loader" hidden>
+  <div class="loader-card">
+    <div id="loader-name" class="loader-name"></div>
+    <div class="loader-track" id="loader-bar" role="progressbar" aria-labelledby="loader-stage" aria-valuemin="0" aria-valuemax="100"><div id="loader-fill" class="loader-fill"></div></div>
+    <div class="loader-row"><span id="loader-stage" role="status" aria-live="polite"></span><span id="loader-pct"></span></div>
+    <div id="loader-detail" class="loader-detail muted"></div>
+  </div>
+</div>
 <script type="module" src="view.js"></script>
 </body>
 </html>

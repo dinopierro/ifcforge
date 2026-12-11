@@ -22,6 +22,8 @@
 //   details      present: the details panel open at the start
 //   renderer     "webgpu" or "webgl2" (default: WebGPU where available)
 //   viewer       the viewer's address (default: view.html next to this script)
+// While the file downloads and is read, a card in the middle of the viewer
+// shows the progress, and what went wrong if it could not be shown.
 // Methods: open(fileOrBlob, name) shows a file the page already has.
 // Events: "ifc-loaded" ({detail: {name, schema, instances}}), "ifc-error"
 // ({detail: {message}}).
@@ -99,6 +101,7 @@ iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
         if (value) url.searchParams.set(name, value);
       }
       if (this.hasAttribute("details")) url.searchParams.set("details", "1");
+      if (this.getAttribute("src")) url.searchParams.set("wait", "1");
       this.viewerOrigin = url.origin;
       this.style.background = this.background();
       this.ready = false;
@@ -121,6 +124,17 @@ iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
 
     post(m) {
       this.frame.contentWindow.postMessage(m, this.viewerOrigin);
+    }
+
+    /** Download progress: in the viewer's loading card once it is ready. */
+    progress(name, done, total) {
+      if (this.ready) {
+        this.show("");
+        this.post({ type: "ifcforge-progress", name, done, total });
+      } else {
+        const mib = (n) => (n / 1048576).toFixed(1);
+        this.show(total > 0 ? `Downloading ${name}: ${Math.floor((100 * done) / total)}% of ${mib(total)} MiB` : `Downloading ${name}: ${mib(done)} MiB`);
+      }
     }
 
     show(text, error = false) {
@@ -152,7 +166,7 @@ iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
         return this.fail(`${this.getAttribute("src")} is not an address`);
       }
       const name = this.getAttribute("name") || decodeURIComponent(url.pathname.split("/").pop() || "") || "model.ifc";
-      this.show(`Downloading ${name}`);
+      this.progress(name, 0, 0);
       try {
         const response = await fetch(url, { signal: controller.signal, credentials: "same-origin" });
         if (!response.ok) throw new Error(`the server answered ${response.status} ${response.statusText}`.trim());
@@ -166,8 +180,7 @@ iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
             if (end) break;
             parts.push(value);
             done += value.length;
-            const mib = (done / 1048576).toFixed(1);
-            this.show(total > 0 ? `Downloading ${name}: ${Math.floor((100 * done) / total)}% of ${(total / 1048576).toFixed(1)} MiB` : `Downloading ${name}: ${mib} MiB`);
+            this.progress(name, done, total);
           }
         } else {
           parts.push(await response.arrayBuffer());
@@ -184,7 +197,8 @@ iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
     }
 
     fail(message) {
-      this.show(message, true);
+      if (this.ready) this.post({ type: "ifcforge-failed", message });
+      else this.show(message, true);
       this.dispatchEvent(new CustomEvent("ifc-error", { detail: { message } }));
     }
   }

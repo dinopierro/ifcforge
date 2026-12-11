@@ -528,6 +528,83 @@ function status(text) {
   $("status").textContent = text;
 }
 
+// --- Loading card ---------------------------------------------------------
+//
+// One bar for the whole load: the download (when the file comes from an
+// address), the engine and the schema, then the meshing, which takes the
+// largest part. It never goes back.
+
+const SETUP = ["load", "start", "identify", "schema-download", "schema-load", "storage"];
+const loading = { downloaded: false, value: 0, timer: 0 };
+
+function showLoader(name) {
+  clearTimeout(loading.timer);
+  const box = $("loader");
+  box.hidden = false;
+  box.classList.remove("out", "error", "waiting");
+  $("loader-name").textContent = name;
+}
+
+function setLoader(stage, fraction, detail = "") {
+  const box = $("loader");
+  if (box.hidden) return;
+  box.classList.toggle("waiting", fraction == null);
+  if (fraction != null) {
+    loading.value = Math.max(loading.value, Math.min(1, fraction));
+    const pct = Math.floor(loading.value * 100);
+    $("loader-fill").style.width = `${pct}%`;
+    $("loader-pct").textContent = `${pct}%`;
+    $("loader-bar").setAttribute("aria-valuenow", String(pct));
+  } else {
+    $("loader-pct").textContent = "";
+    $("loader-bar").removeAttribute("aria-valuenow");
+  }
+  $("loader-stage").textContent = stage;
+  $("loader-detail").textContent = detail;
+}
+
+/// The share of the bar a step of the worker reaches.
+function overall(key, done, total) {
+  const [setupStart, setupEnd] = loading.downloaded ? [0.3, 0.4] : [0, 0.1];
+  const inner = total > 0 ? Math.min(1, done / total) : 0;
+  if (key === "geometry") return setupEnd + (1 - setupEnd) * inner;
+  const i = Math.max(0, SETUP.indexOf(key));
+  return setupStart + ((setupEnd - setupStart) * (i + inner)) / SETUP.length;
+}
+
+function downloadProgress(name, done, total) {
+  if ($("loader").hidden || $("loader-name").textContent !== name) {
+    loading.value = 0;
+    showLoader(name);
+  }
+  loading.downloaded = true;
+  const mib = (n) => (n / 1048576).toFixed(1);
+  setLoader("Downloading", total > 0 ? (0.3 * done) / total : null, total > 0 ? `${mib(done)} of ${mib(total)} MiB` : `${mib(done)} MiB`);
+}
+
+function hideLoader() {
+  const box = $("loader");
+  setLoader("Done", 1);
+  box.classList.add("out");
+  loading.timer = setTimeout(() => {
+    box.hidden = true;
+    loading.value = 0;
+    loading.downloaded = false;
+  }, matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 250);
+}
+
+function loaderError(message) {
+  clearTimeout(loading.timer);
+  const box = $("loader");
+  box.hidden = false;
+  box.classList.remove("out", "waiting");
+  box.classList.add("error");
+  $("loader-stage").textContent = "The model could not be shown";
+  $("loader-detail").textContent = message;
+  loading.value = 0;
+  loading.downloaded = false;
+}
+
 /// Tells the page around an embedded viewer.
 function tellParent(message) {
   if (embedded) window.parent.postMessage(message, "*");
@@ -536,6 +613,7 @@ function tellParent(message) {
 async function openFile(file) {
   if (!(await ready)) {
     status("This browser has neither WebGPU nor WebGL2.");
+    loaderError("This browser has neither WebGPU nor WebGL2.");
     return;
   }
   worker?.terminate();
@@ -552,9 +630,15 @@ async function openFile(file) {
   fill("location", []);
   $("entities").textContent = "";
   opened = performance.now();
+  if (!loading.downloaded) loading.value = 0;
+  showLoader(file.name);
+  setLoader(LABELS.load, overall("load", 0, 0));
   worker = new Worker("view-worker.js?v=__BUILD__", { type: "module" });
   worker.onmessage = onMessage;
-  worker.onerror = (e) => status(`error: ${e.message}`);
+  worker.onerror = (e) => {
+    status(`error: ${e.message}`);
+    loaderError(e.message);
+  };
   const memory = Number($("memory").value) || 0;
   worker.postMessage({
     type: "open",
@@ -577,6 +661,8 @@ function onMessage(event) {
     const pct = m.total > 0 ? ` ${Math.floor((100 * m.done) / m.total)}%` : "";
     const amount = m.key === "geometry" && m.total > 0 ? ` (${m.done.toLocaleString("en-US")} of ${m.total.toLocaleString("en-US")} products)` : "";
     status(`${label}${pct}${amount}${m.detail && !amount ? ` - ${m.detail}` : ""}`);
+    const count = m.key === "geometry" && m.total > 0 ? `${m.done.toLocaleString("en-US")} of ${m.total.toLocaleString("en-US")} products` : "";
+    setLoader(label, overall(m.key, m.done, m.total), count || m.detail || "");
   } else if (m.type === "model") {
     fill("model-info", [
       ["File", m.name],
@@ -620,6 +706,7 @@ function onMessage(event) {
       }
     }
     if (!userMoved) fit();
+    hideLoader();
   } else if (m.type === "described") {
     const i = m.info;
     const a = i.attributes?.attributes ?? {};
@@ -637,6 +724,7 @@ function onMessage(event) {
     $("attributes").textContent = JSON.stringify(i.attributes, null, 2);
   } else if (m.type === "error") {
     status(`error: ${m.message}`);
+    loaderError(m.message);
     tellParent({ type: "ifcforge-error", message: m.message });
   }
 }
@@ -827,6 +915,7 @@ async function openAddress(src) {
     url = new URL(src, location.href);
   } catch (e) {
     status(`error: ${src} is not an address`);
+    loaderError(`${src} is not an address`);
     return;
   }
   const name = decodeURIComponent(url.pathname.split("/").pop() || "") || "model.ifc";
@@ -834,6 +923,7 @@ async function openAddress(src) {
   $("bar").hidden = false;
   $("title").textContent = name;
   status(`Downloading ${name}`);
+  downloadProgress(name, 0, 0);
   try {
     const response = await fetch(url);
     if (!response.ok) throw new Error(`the server answered ${response.status} ${response.statusText}`.trim());
@@ -847,12 +937,14 @@ async function openAddress(src) {
       parts.push(value);
       done += value.length;
       status(total > 0 ? `Downloading ${name}: ${Math.floor((100 * done) / total)}%` : `Downloading ${name}: ${(done / 1048576).toFixed(1)} MiB`);
+      downloadProgress(name, done, total);
     }
     openFile(new File(parts, name));
   } catch (e) {
     const crossSite = url.origin !== location.origin;
     const message = `${name} could not be downloaded: ${e && e.message ? e.message : e}${crossSite ? ". A file of another site is shown only when that site allows it (CORS)." : ""}`;
     status(`error: ${message}`);
+    loaderError(message);
     tellParent({ type: "ifcforge-error", message });
   }
 }
@@ -863,10 +955,20 @@ if (embedded) {
   $("bar").hidden = false;
   $("open").hidden = true;
   status("Waiting for the model");
+  // The page is downloading a file for it (embed.js with src).
+  if (params.has("wait")) {
+    showLoader("");
+    setLoader("Waiting for the model", null);
+  }
   window.addEventListener("message", (e) => {
     if (e.source !== window.parent) return;
     const m = e.data || {};
-    if (m.type === "ifcforge-open" && m.file instanceof Blob) {
+    if (m.type === "ifcforge-progress") {
+      downloadProgress(String(m.name || ""), Number(m.done) || 0, Number(m.total) || 0);
+    } else if (m.type === "ifcforge-failed") {
+      status(`error: ${m.message}`);
+      loaderError(String(m.message || ""));
+    } else if (m.type === "ifcforge-open" && m.file instanceof Blob) {
       openFile(m.file instanceof File ? m.file : new File([m.file], m.name || "model.ifc"));
     } else if (m.type === "ifcforge-background") {
       setBackground(m.color || "#ffffff");

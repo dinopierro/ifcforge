@@ -74,6 +74,9 @@ pub struct Author {
     owner: Option<u64>,
     aggregates: HashMap<u64, u64>,
     contained: HashMap<u64, u64>,
+    /// The representation type found for items of these entities (sorted),
+    /// so that the schema's rules run once per combination.
+    rep_types: HashMap<Vec<String>, String>,
 }
 
 impl Default for Author {
@@ -87,6 +90,7 @@ impl Default for Author {
             owner: None,
             aggregates: HashMap::new(),
             contained: HashMap::new(),
+            rep_types: HashMap::new(),
         }
     }
 }
@@ -1272,7 +1276,16 @@ impl<'a> Ctx<'a> {
         } else {
             "SolidModel"
         };
+        let key = self.rep_key(items)?;
+        if let Some(kind) = key.as_ref().and_then(|k| self.a.rep_types.get(k)).cloned() {
+            self.m.set(rep, "RepresentationType", text(&kind))?;
+            return Ok(rep);
+        }
         if self.first_valid_type(rep, guess, &types)? {
+            if let (Some(key), Value::String(kind)) = (key, self.m.get(rep, "RepresentationType")?)
+            {
+                self.a.rep_types.insert(key, kind);
+            }
             return Ok(rep);
         }
         if self.exists("IfcCsgSolid") {
@@ -1321,6 +1334,41 @@ impl<'a> Ctx<'a> {
         }
         self.m.set(rep, "RepresentationType", text(guess))?;
         Ok(rep)
+    }
+
+    /// The entities of the items, sorted, when the representation types
+    /// accept them by entity alone: three-dimensional items. Curves and
+    /// points are also told apart by their dimension (`Curve2D`), so their
+    /// type is always checked.
+    fn rep_key(&self, items: &[u64]) -> Result<Option<Vec<String>>> {
+        const SOLIDS: [&str; 9] = [
+            "IfcSolidModel",
+            "IfcBooleanResult",
+            "IfcCsgPrimitive3D",
+            "IfcHalfSpaceSolid",
+            "IfcMappedItem",
+            "IfcTessellatedItem",
+            "IfcShellBasedSurfaceModel",
+            "IfcFaceBasedSurfaceModel",
+            "IfcSurface",
+        ];
+        let mut key = Vec::with_capacity(items.len());
+        for &id in items {
+            let mut solid = false;
+            for e in SOLIDS {
+                if self.exists(e) && self.m.is_kind_of(id, e)? {
+                    solid = true;
+                    break;
+                }
+            }
+            if !solid {
+                return Ok(None);
+            }
+            key.push(self.m.entity_name(id)?.to_string());
+        }
+        key.sort();
+        key.dedup();
+        Ok(Some(key))
     }
 
     /// The rules of a representation that fail with representation type

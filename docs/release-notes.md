@@ -1,6 +1,16 @@
-ifcforge 0.4.0 lets programs write IFC models and their geometry, from any language, and puts the 3D viewer on any web page.
+ifcforge 0.4.1 shows any IFC file from its address in the viewer of the home page. Version 0.4.0 lets programs write IFC models and their geometry, from any language, and puts the 3D viewer on any web page.
 
-## New in 0.4.0
+## New in 0.4.1
+
+- **Any model on the home page**: under the viewer of the [home page](https://dinopierro.github.io/ifcforge/), *Address of an IFC file* shows the model at that address. The address goes in the page's link (`?model=`), so the link opens straight on that model and can be shared. A link opens a larger model, the Acerno viaduct (IFC4X3, 33 MB, from the public test files of [web-ifc](https://github.com/ThatOpen/engine_web-ifc)). A file of another site is shown when that site allows it (CORS), as GitHub's raw files do.
+
+### Fixed in 0.4.1
+
+- `<ifc-viewer>`: a download that failed before the viewer was ready left the loading card waiting for ever; the reason is now shown in the card. A download that failed later left a "Downloading" note under the card.
+
+## In 0.4.0
+
+### New in 0.4.0
 
 - **Authoring** (`ifcforge-author`): one call each for the project structure, storeys and spaces, elements with their placement, shape and containment, openings and their fillings, colours, property sets and georeferencing. The same calls write valid IFC2x3, IFC4 and IFC4.3 models: what differs between versions is read from the schema. Lengths are in metres. See [authoring](https://github.com/dinopierro/ifcforge/blob/main/docs/authoring.md).
 - **Geometry from primitives**: blocks, cylinders, cones, spheres and pyramids; extrusions, revolutions, sweeps along a curve and pipes; polylines, circles and arcs, NURBS curves and composite curves as profiles and paths; NURBS surfaces, advanced breps with shared edges, faceted breps with holes; moved and scaled copies, mapped instances, Booleans, half spaces and clipping; the volume, area, bounds and mesh of any item. Each is written as the exact IFC entity, with sampled stand-ins and a note where IFC2x3 lacks it. See [geometry from primitives](https://github.com/dinopierro/ifcforge/blob/main/docs/authoring.md#geometry-from-primitives).

@@ -44,7 +44,7 @@ Check(Ifc.DetectSchema(File.ReadAllBytes(Sample)) == "IFC4_ADD2_TC1", "detect fr
 ```
 
 ```
-ifcforge 0.4.0
+ifcforge 0.4.1
 IFC2X3_TC1 ["IFC2X3","IFC2X3_TC1","IFC2X3_FINAL"] IFC2x3 TC1
 IFC4_ADD2_TC1 ["IFC4","IFC4_ADD2_TC1"] IFC4 Addendum 2 TC1 (ISO 16739-1:2018)
 IFC4X3_ADD2 ["IFC4X3_ADD2"] IFC4.3 ADD2 (ISO 16739-1:2024)

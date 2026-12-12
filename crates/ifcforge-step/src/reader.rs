@@ -411,7 +411,9 @@ impl<S: ByteSource> Opening<'_, S> {
         } else if trimmed.starts_with(b"<") {
             Some("an XML document (ifcXML), not a Part 21 file")
         } else if trimmed.starts_with(b"{") || trimmed.starts_with(b"[") {
-            Some("a JSON document (IFC5/IFCX or ifcJSON), not a Part 21 file")
+            Some(
+                "a JSON document (IFC5/IFCX or ifcJSON), not a Part 21 file: IFCX is read by `convert`, the viewer and the APIs",
+            )
         } else if n == 0 {
             Some("an empty file")
         } else {

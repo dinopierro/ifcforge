@@ -2,7 +2,8 @@
 // Copyright (C) 2026 Dino Pierro and ifcforge contributors
 
 //! `ifcforge convert`: reads a file in any format and writes it in another
-//! (STEP, ifcXML, ifcZIP), within a memory budget, showing the progress.
+//! (STEP, ifcXML, ifcZIP, IFCX), within a memory budget, showing the
+//! progress.
 
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -22,14 +23,21 @@ use crate::check::{cache_dir, provide};
 use crate::live::Live;
 
 pub(crate) const USAGE: &str = "\
-    ifcforge convert <IN> <OUT> [--format step|ifcxml|ifcxml-2x3|ifczip|ifczip-xml]
+    ifcforge convert <IN> <OUT> [--format step|ifcxml|ifcxml-2x3|ifczip|ifczip-xml|ifcx]
         [--schema VERSION] [--no-tables] [--report DIR] [--no-report]
         [--memory MiB] [--strict] [--validate] [--schemas DIR] [--offline] [--quiet]
-        Read IN in any format (STEP, ifcXML, ifcZIP) and write it to OUT in
+        [--layer FILE.ifcx]...
+        Read IN in any format (STEP, ifcXML, ifcZIP, IFCX) and write it to OUT in
         the format given by --format or by the extension of OUT (.ifc .stp
         .step: STEP; .ifcXML .xml: ifcXML; .ifcZIP .zip: ifcZIP holding
-        STEP), showing the progress. ifcXML uses the encoding of the schema
-        (IFC2x3 or IFC4); ifcxml-2x3 forces the IFC2x3 one. --validate also
+        STEP; .ifcx: IFC5, the JSON format of the IFC5 development), showing
+        the progress. ifcXML uses the encoding of the schema (IFC2x3 or
+        IFC4); ifcxml-2x3 forces the IFC2x3 one. IFCX follows IFC4.3: models
+        of earlier versions are migrated to IFC4.3 first (with the report);
+        geometry becomes meshes, openings cut. An IFCX input is read into
+        an IFC4.3 model: its objects, structure, placements, meshes,
+        colours, properties, materials and classifications; --layer adds
+        IFCX layers over it, in order, a later one winning. --validate also
         checks the instances and the rules before writing (written anyway).
         --schema migrates the model to another IFC version (IFC2X3, IFC4,
         IFC4X3, IFC2X2, IFC4X4 or any registry id, from IFC 1.5.1 to the
@@ -49,6 +57,8 @@ pub(crate) enum Format {
     Step,
     Xml(Option<XmlEncoding>),
     Zip(Inner),
+    /// IFC5 (IFCX).
+    Ifcx,
 }
 
 struct Args {
@@ -65,6 +75,7 @@ struct Args {
     tables: bool,
     report: Option<PathBuf>,
     no_report: bool,
+    layers: Vec<String>,
 }
 
 fn format_named(name: &str) -> Option<Format> {
@@ -75,6 +86,7 @@ fn format_named(name: &str) -> Option<Format> {
         "ifcxml-4" => Format::Xml(Some(XmlEncoding::Ifc4)),
         "ifczip" | "zip" => Format::Zip(Inner::Step),
         "ifczip-xml" => Format::Zip(Inner::Xml),
+        "ifcx" | "ifc5" => Format::Ifcx,
         _ => return None,
     })
 }
@@ -85,6 +97,7 @@ pub(crate) fn format_of(path: &Path) -> Option<Format> {
         "ifc" | "stp" | "step" | "p21" => Some(Format::Step),
         "ifcxml" | "xml" => Some(Format::Xml(None)),
         "ifczip" | "zip" => Some(Format::Zip(Inner::Step)),
+        "ifcx" => Some(Format::Ifcx),
         _ => None,
     }
 }
@@ -104,6 +117,7 @@ fn args(raw: &[&str]) -> Result<Args, Failure> {
         tables: true,
         report: None,
         no_report: false,
+        layers: Vec::new(),
     };
     let mut files = Vec::new();
     let mut it = raw.iter();
@@ -124,6 +138,7 @@ fn args(raw: &[&str]) -> Result<Args, Failure> {
             "--no-tables" => a.tables = false,
             "--report" => a.report = Some(PathBuf::from(value()?)),
             "--no-report" => a.no_report = true,
+            "--layer" => a.layers.push(value()?.to_string()),
             _ if x.starts_with('-') => return Err(Failure::Usage),
             _ => files.push(x),
         }
@@ -142,7 +157,7 @@ pub(crate) fn run(raw: &[&str]) -> Result<ExitCode, Failure> {
         Some(f) => f,
         None => {
             return Err(Failure::Message(format!(
-                "{}: give --format, or an extension (.ifc, .ifcXML, .ifcZIP)",
+                "{}: give --format, or an extension (.ifc, .ifcXML, .ifcZIP, .ifcx)",
                 a.output.display()
             )));
         }
@@ -194,15 +209,73 @@ pub(crate) fn run(raw: &[&str]) -> Result<ExitCode, Failure> {
         read_only: true,
         ..OpenOptions::default()
     };
-    let model = Model::open_with(Box::new(source), options.clone(), &mut resolve).map_err(|e| {
-        live.finish();
-        Failure::Message(format!("{}: {e}", a.input))
-    })?;
-    let source_format = model.format().to_string();
+    let mut head = vec![0u8; ifcforge_step::ByteSource::len(&source).min(4096) as usize];
+    let ifcx = ifcforge_step::ByteSource::read_exact_at(&source, 0, &mut head).is_ok()
+        && ifcforge_ifcx::is_ifcx(&head);
+    if !ifcx && !a.layers.is_empty() {
+        return Err(Failure::Message(
+            "--layer adds IFCX layers to an IFCX input".into(),
+        ));
+    }
+    let (model, source_format) = if ifcx {
+        live.set("reading", "", 0, 0, "IFCX", false);
+        let mut texts =
+            vec![ifcforge_ifcx::read_all(&source).map_err(|e| format!("{}: {e}", a.input))?];
+        drop(source);
+        for l in &a.layers {
+            texts.push(std::fs::read(l).map_err(|e| format!("{l}: {e}"))?);
+        }
+        let entry = ifcforge_schema::registry::by_id(ifcforge_ifcx::SCHEMA)
+            .ok_or_else(|| "the IFC4.3 schema is not registered".to_string())?;
+        let text = provide(&dir, a.offline, entry, &live)?;
+        live.set("compiling the schema", "", 0, 0, entry.id, false);
+        lib.add_text(entry.id, text.text)
+            .map_err(|e| e.to_string())?;
+        let ir = lib.by_id(entry.id).map_err(|e| e.to_string())?;
+        live.set("building the model", "", 0, 0, "", false);
+        let refs: Vec<&[u8]> = texts.iter().map(Vec::as_slice).collect();
+        let (model, s) = ifcforge_ifcx::read_ifcx(&refs, ir, options.clone()).map_err(|e| {
+            live.finish();
+            Failure::Message(format!("{}: {e}", a.input))
+        })?;
+        let mut info = format!(
+            "IFCX, {} layer{}, {} nodes: {} objects ({} as proxies), {} meshes, {} properties, {} materials, {} classifications",
+            s.layers,
+            if s.layers == 1 { "" } else { "s" },
+            s.nodes,
+            s.objects,
+            s.proxies,
+            s.meshes,
+            s.properties,
+            s.materials,
+            s.classifications
+        );
+        if s.skipped > 0 {
+            info.push_str(&format!(", {} values not carried over", s.skipped));
+        }
+        for w in s.warnings.iter().take(5) {
+            info.push_str(&format!("\n  {w}"));
+        }
+        (model, info)
+    } else {
+        let model =
+            Model::open_with(Box::new(source), options.clone(), &mut resolve).map_err(|e| {
+                live.finish();
+                Failure::Message(format!("{}: {e}", a.input))
+            })?;
+        let f = model.format().to_string();
+        (model, f)
+    };
     let source_count = model.len();
-    // Migration to another schema.
+    // Migration to another schema; IFCX follows IFC4.3.
     let mut migration = None;
-    let model = match &a.target {
+    let target = a.target.clone().or_else(|| {
+        use ifcforge_model::migrate::Generation;
+        (format == Format::Ifcx
+            && Generation::of(&model.schema().name).is_none_or(|g| g < Generation::Ifc4x3))
+        .then(|| "IFC4X3".to_string())
+    });
+    let model = match &target {
         None => model,
         Some(t) => {
             let entry = ifcforge_model::migrate::target_entry(t).ok_or_else(|| {
@@ -278,15 +351,27 @@ pub(crate) fn run(raw: &[&str]) -> Result<ExitCode, Failure> {
             live_w.set("writing", "instances", done, total, "", false);
         })));
     }
-    let written = write_model(&model, &a.output, format);
+    let live_x = Rc::clone(&live);
+    let mut ifcx_progress = |done: usize, total: usize| {
+        live_x.set("writing", "objects", done as u64, total as u64, "", false);
+    };
+    let written = write_model(
+        &model,
+        &a.output,
+        format,
+        (!a.quiet).then_some(&mut ifcx_progress as &mut dyn FnMut(usize, usize)),
+    );
     model.set_write_progress(None);
     live.finish();
-    if let Err(e) = written {
-        return Err(Failure::Message(format!(
-            "writing {}: {e}",
-            a.output.display()
-        )));
-    }
+    let ifcx = match written {
+        Ok(s) => s,
+        Err(e) => {
+            return Err(Failure::Message(format!(
+                "writing {}: {e}",
+                a.output.display()
+            )));
+        }
+    };
     let mut report_paths = None;
     if let Some(r) = migration.as_mut() {
         r.context = vec![
@@ -335,6 +420,9 @@ pub(crate) fn run(raw: &[&str]) -> Result<ExitCode, Failure> {
         for l in &summary {
             println!("{l}");
         }
+        if let Some(s) = &ifcx {
+            print_ifcx(s);
+        }
         let size = std::fs::metadata(&a.output).map_or(0, |m| m.len());
         println!(
             "written   {} ({})",
@@ -349,15 +437,39 @@ pub(crate) fn run(raw: &[&str]) -> Result<ExitCode, Failure> {
     Ok(ExitCode::from(if valid { 0 } else { 1 }))
 }
 
+/// What an IFCX file holds, for the console.
+pub(crate) fn print_ifcx(s: &ifcforge_ifcx::WriteSummary) {
+    println!(
+        "ifcx      {} objects, {} types, {} materials, {} meshes ({} triangles), {} property values",
+        s.objects, s.types, s.materials, s.meshes, s.triangles, s.properties
+    );
+    if s.geometry_errors > 0 {
+        println!(
+            "geometry  {} products could not be meshed in full",
+            s.geometry_errors
+        );
+        for w in s.warnings.iter().take(5) {
+            println!("  {w}");
+        }
+    }
+}
+
 /// Writes `model` to `output` in `format`, through a `.part` file renamed
-/// when complete.
-pub(crate) fn write_model(model: &Model, output: &Path, format: Format) -> std::io::Result<()> {
+/// when complete; for IFCX, what was written.
+pub(crate) fn write_model(
+    model: &Model,
+    output: &Path,
+    format: Format,
+    progress: Option<&mut dyn FnMut(usize, usize)>,
+) -> std::io::Result<Option<ifcforge_ifcx::WriteSummary>> {
+    let mut summary = None;
     let part = {
         let mut name = output.as_os_str().to_owned();
         name.push(".part");
         PathBuf::from(name)
     };
     let written = (|| -> std::io::Result<()> {
+        let progress = progress;
         let file = std::fs::File::create(&part)?;
         let out = std::io::BufWriter::with_capacity(1 << 16, file);
         let mut out = match format {
@@ -377,6 +489,20 @@ pub(crate) fn write_model(model: &Model, output: &Path, format: Format) -> std::
                 };
                 write_ifczip(model, out, &entry, inner)?
             }
+            Format::Ifcx => {
+                let id = output
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("model.ifcx")
+                    .to_string();
+                let options = ifcforge_ifcx::WriteOptions {
+                    id,
+                    ..ifcforge_ifcx::WriteOptions::default()
+                };
+                let (out, s) = ifcforge_ifcx::write_ifcx(model, out, &options, progress)?;
+                summary = Some(s);
+                out
+            }
         };
         out.flush()?;
         out.into_inner().map_err(|e| e.into_error())?.sync_all()?;
@@ -385,5 +511,5 @@ pub(crate) fn write_model(model: &Model, output: &Path, format: Format) -> std::
     if written.is_err() {
         let _ = std::fs::remove_file(&part);
     }
-    written
+    written.map(|()| summary)
 }

@@ -15,6 +15,7 @@
 | [C API](c-api.md) | The `ifcforge.h` library for any language, and as WebAssembly. |
 | [Bindings](bindings.md) | Python, .NET and JavaScript packages. |
 | [Python](python.md), [.NET](dotnet.md), [JavaScript](javascript.md) | Complete guides to reading, querying, editing and writing IFC with each binding. |
+| [IFC5 (IFCX)](ifcx.md) | The JSON format of IFC5 (alpha): how any IFC model is written as IFCX, and how IFCX files and layers are read into IFC models. |
 | [Formats](formats.md) | How STEP (ISO 10303-21), ifcXML (ISO 10303-28) and ifcZIP files are read and written, and which schema is used. |
 | [Versions and releases](releasing.md) | How versions are numbered (Semantic Versioning) and how a release is published. |
 | [Testing files](testing.md) | Checking files on every platform and with different memory budgets, comparing reports, automated tests. |

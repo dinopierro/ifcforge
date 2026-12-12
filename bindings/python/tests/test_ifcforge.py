@@ -8,6 +8,7 @@ The schemas (scripts/fetch-schemas.sh) and samples (scripts/fetch-samples.sh)
 are read from the repository.
 """
 
+import json
 import os
 import sys
 import tempfile
@@ -108,6 +109,14 @@ class BindingTest(unittest.TestCase):
             for fmt in (ifcforge.STEP, ifcforge.IFCXML, ifcforge.IFCZIP, ifcforge.IFCZIP_XML):
                 with ifcforge.Model.from_bytes(m.to_bytes(fmt), self.schemas, strict=True) as b:
                     self.assertEqual(len(b), n + 1)
+            ifcx = json.loads(m.to_bytes(ifcforge.IFCX))
+            self.assertEqual(ifcx["header"]["ifcxVersion"], "ifcx_alpha")
+            self.assertTrue(
+                any(
+                    d.get("attributes", {}).get("bsi::ifc::prop::Name") == "Wall from Python é"
+                    for d in ifcx["data"]
+                )
+            )
             with tempfile.TemporaryDirectory() as d:
                 path = os.path.join(d, "edited.ifcZIP")
                 stages = []

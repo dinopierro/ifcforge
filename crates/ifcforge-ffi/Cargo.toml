@@ -20,6 +20,7 @@ ifcforge-model.workspace = true
 ifcforge-geometry.workspace = true
 ifcforge-author.workspace = true
 ifcforge-crs.workspace = true
+ifcforge-ifcx.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 

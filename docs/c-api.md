@@ -62,7 +62,7 @@ Hosts that cannot give a path, or should not hold a file in memory, give callbac
 | `ifc_model_open_reader(s, size, read, user, ...)` | `IfcRead(user, offset, buf, len)` | read a file of any size a slice at a time: a browser `File`, a stream, a network range. Small reads come from blocks of 64 KiB kept in memory (a quarter of the memory budget, 1 to 32 MiB), so `read` is called a few thousand times, not once per instance |
 | `ifc_detect_schema_reader(size, read, user)` | `IfcRead(user, offset, buf, len)` | the schema a file declares, read where needed: its header, or the directory at the end of an ifcZIP of any size |
 | `ifc_schemas_set_spill(s, write, read, user)` | `IfcSpillWrite`, `IfcSpillRead` | where models opened or created from then on put what exceeds their budget (OPFS in a browser, a host file); NULL keeps temporary files |
-| `ifc_model_write_to(m, format, write, user, progress, progress_user)` | `IfcWrite(user, data, len)` | stream the model in any format, 64 KiB at a time |
+| `ifc_model_write_to(m, format, write, user, progress, progress_user)` | `IfcWrite(user, data, len)` | stream the model in any format, 64 KiB at a time (`IFC_FORMAT_IFCX`: IFC5, see [IFCX](ifcx.md); opening IFCX gives an IFC4.3 model) |
 
 Callbacks return 0 for success. In WebAssembly a NULL callback with a non-zero `user` calls the imports `ifcforge.read`, `ifcforge.spill_write`, `ifcforge.spill_read` and `ifcforge.write` with `user` as a token, as for progress.
 

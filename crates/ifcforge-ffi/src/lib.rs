@@ -96,6 +96,9 @@ pub const FORMAT_STEP: i32 = 0;
 pub const FORMAT_IFCXML: i32 = 1;
 pub const FORMAT_IFCZIP: i32 = 2;
 pub const FORMAT_IFCZIP_XML: i32 = 3;
+/// IFC5 (IFCX): the classes follow IFC4.3, so models of earlier versions
+/// are best migrated to IFC4.3 first.
+pub const FORMAT_IFCX: i32 = 4;
 
 /// The registered schemas as JSON.
 pub fn registry_json() -> String {
@@ -127,6 +130,9 @@ pub fn registry_json() -> String {
 /// looking inside ifcZIP archives; for hosts that load schema texts
 /// themselves.
 pub fn detect_schema(source: &dyn ifcforge_step::ByteSource) -> Result<String> {
+    if ifcx_source(source) {
+        return Ok(ifcforge_ifcx::SCHEMA.to_string());
+    }
     let id = ifcforge_check::identify(source)
         .map_err(|e| Error::from(ModelError::Read(format!("cannot read the file: {e}"))))?;
     let declared = id
@@ -151,11 +157,27 @@ pub fn open(
     if let Some(spill) = &schemas.spill {
         options.spill = Some(spill.clone());
     }
+    if ifcx_source(source.as_ref()) {
+        // IFC5 (IFCX): read into an IFC4.3 model.
+        let bytes = ifcforge_ifcx::read_all(source.as_ref())
+            .map_err(|e| Error::from(ModelError::Read(e.to_string())))?;
+        drop(source);
+        let ir = schemas.lib.by_id(ifcforge_ifcx::SCHEMA)?;
+        let (model, _) = ifcforge_ifcx::read_ifcx(&[&bytes], ir, options)
+            .map_err(|e| Error::from(ModelError::Read(format!("IFCX: {e}"))))?;
+        return Ok(Handle::new(model));
+    }
     Ok(Handle::new(Model::open_source(
         source,
         &mut schemas.lib,
         options,
     )?))
+}
+
+/// Whether a source holds IFCX (from its first bytes).
+fn ifcx_source(source: &dyn ifcforge_step::ByteSource) -> bool {
+    let mut head = vec![0u8; source.len().min(4096) as usize];
+    source.read_exact_at(0, &mut head).is_ok() && ifcforge_ifcx::is_ifcx(&head)
 }
 
 pub fn new_model(schemas: &mut Schemas, schema: &str, budget: u64) -> Result<Handle> {
@@ -665,6 +687,7 @@ pub fn write_to<W: std::io::Write>(h: &Handle, format: i32, out: W) -> Result<()
         FORMAT_IFCZIP_XML => write_ifczip(m, out, "model.ifcXML", Inner::Xml)
             .map(drop)
             .map_err(io),
+        FORMAT_IFCX => write_ifcx(m, out).map(drop).map_err(io),
         f => Err(argument(format!("unknown format {f}"))),
     }
 }
@@ -678,8 +701,52 @@ pub fn write(h: &Handle, format: i32) -> Result<Vec<u8>> {
         FORMAT_IFCXML => write_ifcxml(m, Vec::new()).map_err(io),
         FORMAT_IFCZIP => write_ifczip(m, Vec::new(), "model.ifc", Inner::Step).map_err(io),
         FORMAT_IFCZIP_XML => write_ifczip(m, Vec::new(), "model.ifcXML", Inner::Xml).map_err(io),
+        FORMAT_IFCX => write_ifcx(m, Vec::new()).map_err(io),
         f => Err(argument(format!("unknown format {f}"))),
     }
+}
+
+/// Saves the model to `path`, the extension giving the format (`.ifcx`:
+/// IFCX, through a `.part` file renamed when complete).
+pub fn save(h: &Handle, path: &str) -> Result<()> {
+    if !path.to_ascii_lowercase().ends_with(".ifcx") {
+        return Ok(h.model.save(path)?);
+    }
+    let io = |e: std::io::Error| Error::from(ModelError::Io(format!("{path}: {e}")));
+    let part = format!("{path}.part");
+    let written = (|| -> std::io::Result<()> {
+        let file = std::fs::File::create(&part)?;
+        let name = std::path::Path::new(path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("model.ifcx")
+            .to_string();
+        let options = ifcforge_ifcx::WriteOptions {
+            id: name,
+            ..ifcforge_ifcx::WriteOptions::default()
+        };
+        let (out, _) = ifcforge_ifcx::write_ifcx(
+            &h.model,
+            std::io::BufWriter::with_capacity(1 << 16, file),
+            &options,
+            None,
+        )?;
+        out.into_inner().map_err(|e| e.into_error())?.sync_all()?;
+        std::fs::rename(&part, path)
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    written.map_err(io)
+}
+
+/// IFCX with the default header (`model.ifcx`, now).
+fn write_ifcx<W: std::io::Write>(m: &Model, out: W) -> std::io::Result<W> {
+    let options = ifcforge_ifcx::WriteOptions {
+        id: "model.ifcx".into(),
+        ..ifcforge_ifcx::WriteOptions::default()
+    };
+    ifcforge_ifcx::write_ifcx(m, out, &options, None).map(|(w, _)| w)
 }
 
 // --- Geometry ----------------------------------------------------------

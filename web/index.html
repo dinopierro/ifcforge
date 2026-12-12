@@ -25,7 +25,7 @@
         <input id="example-address" type="url" inputmode="url" autocomplete="url" spellcheck="false" placeholder="https://example.com/model.ifc" required>
         <button type="submit" class="primary">Load</button>
       </div>
-      <small>STEP, ifcXML or ifcZIP. A file of another site loads only when that site allows it (CORS). The address goes in this page's link, so you can share it.</small>
+      <small>STEP, ifcXML, ifcZIP or IFCX. A file of another site loads only when that site allows it (CORS). The address goes in this page's link, so you can share it.</small>
       <small>Try a larger one: <a class="try" href="?model=https%3A%2F%2Fraw.githubusercontent.com%2FThatOpen%2Fengine_web-ifc%2Fmain%2Ftests%2Fifcfiles%2Fpublic%2FViadotto%2520Acerno.ifc">the Acerno viaduct</a> (IFC4X3, 33 MB, from the public test files of <a href="https://github.com/ThatOpen/engine_web-ifc">web-ifc</a>), or <a class="try" href="?model=demo.ifc">the office building</a> again.</small>
     </form>
   </section>
@@ -41,8 +41,8 @@
   <section class="panel" aria-labelledby="pick-title">
     <h2 id="pick-title">1. File</h2>
     <label id="drop" class="drop" for="file">
-      <input id="file" type="file" accept=".ifc,.ifcxml,.ifczip,.xml,.zip,.stp,.step,.p21">
-      <span id="drop-text">Drop a file here, or choose one (.ifc, .ifcXML, .ifcZIP, .stp)</span>
+      <input id="file" type="file" accept=".ifc,.ifcxml,.ifczip,.ifcx,.xml,.zip,.stp,.step,.p21">
+      <span id="drop-text">Drop a file here, or choose one (.ifc, .ifcXML, .ifcZIP, .stp; .ifcx to convert)</span>
     </label>
   </section>
 
@@ -56,7 +56,9 @@
           <option value="ifcxml">ifcXML (.ifcXML)</option>
           <option value="ifczip">ifcZIP holding STEP (.ifcZIP)</option>
           <option value="ifczip-xml">ifcZIP holding ifcXML (.ifcZIP)</option>
+          <option value="ifcx">IFC5 (IFCX, alpha, .ifcx)</option>
         </select>
+        <small>IFC5 (IFCX) is the JSON format of the IFC5 development of buildingSMART, still in alpha: the classes follow IFC4.3 (earlier versions are migrated to it first) and the geometry becomes meshes.</small>
       </label>
       <label class="field">
         <span>Schema version</span>

@@ -7,7 +7,7 @@
 // saves. Data beyond the memory budget spills to another OPFS file. Uses
 // the module of the JavaScript binding (ifcforge.mjs, ifcforge.wasm).
 
-import { openSpill, IFCXML, IFCZIP, IFCZIP_XML, STEP } from "./ifcforge.mjs?v=__BUILD__";
+import { openSpill, IFCX, IFCXML, IFCZIP, IFCZIP_XML, STEP } from "./ifcforge.mjs?v=__BUILD__";
 import { engine, reset, schemasFor, start, step } from "./engine.js?v=__BUILD__";
 
 const FORMATS = {
@@ -15,6 +15,7 @@ const FORMATS = {
   ifcxml: { code: IFCXML, ext: "ifcXML", type: "application/xml" },
   ifczip: { code: IFCZIP, ext: "ifcZIP", type: "application/zip" },
   "ifczip-xml": { code: IFCZIP_XML, ext: "ifcZIP", type: "application/zip" },
+  ifcx: { code: IFCX, ext: "ifcx", type: "application/json" },
 };
 const OUTPUT = "ifcforge-output";
 
@@ -59,7 +60,14 @@ onmessage = async (event) => {
     step("identify", 0, 0, `${file.name}: detecting the schema`);
     const declared = ifc.detectSchema(file);
     step("identify", 1, 1, `schema ${declared}`);
-    const schemas = await schemasFor(needed(ifc.registry(), declared, options.target));
+    const registry = ifc.registry();
+    // IFCX follows IFC4.3: earlier versions are migrated to it first.
+    let target = options.target;
+    if (options.format === "ifcx") {
+      const gen = (id) => registry.find((e) => e.id === id)?.generation_index ?? -1;
+      if (gen(target || declared) < gen("IFC4X3_ADD2")) target = "IFC4X3_ADD2";
+    }
+    const schemas = await schemasFor(needed(registry, declared, target));
     step("storage", 0, 0, "opening a private file (OPFS) for data beyond the memory budget");
     try {
       spill = await openSpill();
@@ -75,8 +83,8 @@ onmessage = async (event) => {
     let html = null;
     let result = model;
     const source = model.schema;
-    if (options.target && options.target !== declared) {
-      const m = model.migrate(options.target, {
+    if (target && target !== declared) {
+      const m = model.migrate(target, {
         memoryBudget,
         validate: options.validate,
         progress: engine,
@@ -96,7 +104,7 @@ onmessage = async (event) => {
       };
     }
     const format = FORMATS[options.format] || FORMATS.step;
-    const base = file.name.replace(/\.(ifc|ifcxml|ifczip|xml|zip|stp|step|p21)$/i, "");
+    const base = file.name.replace(/\.(ifc|ifcxml|ifczip|ifcx|xml|zip|stp|step|p21)$/i, "");
     const name = `${base}${report ? "." + result.schema : ""}.${format.ext}`;
     step("output", 0, 0, "opening a private file (OPFS) for the result");
     const out = await outputFile(`${OUTPUT}-${name}`);

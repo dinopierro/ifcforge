@@ -1291,7 +1291,7 @@ pub extern "C" fn ifc_model_save(
     status(|| {
         let path = text(path, "path")?;
         let h = model(m)?;
-        crate::with_write_progress(h, progress_of(progress, user), || Ok(h.model.save(path)?))
+        crate::with_write_progress(h, progress_of(progress, user), || crate::save(h, path))
     })
 }
 

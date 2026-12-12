@@ -1,0 +1,24 @@
+[package]
+name = "ifcforge-ifcx"
+description = "IFC5 (IFCX): writing models as IFCX and reading IFCX files, with layers"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+ifcforge-model.workspace = true
+ifcforge-step.workspace = true
+ifcforge-geometry.workspace = true
+ifcforge-author.workspace = true
+serde.workspace = true
+# raw_value: attribute values kept as text until they are needed.
+serde_json = { workspace = true, features = ["raw_value"] }
+
+[dev-dependencies]
+ifcforge-step.workspace = true
+
+[lints]
+workspace = true

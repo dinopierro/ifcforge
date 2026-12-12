@@ -36,6 +36,7 @@ dependencies = [
  "ifcforge-eval",
  "ifcforge-express",
  "ifcforge-geometry",
+ "ifcforge-ifcx",
  "ifcforge-model",
  "ifcforge-rules",
  "ifcforge-schema",
@@ -71,6 +72,7 @@ dependencies = [
  "ifcforge-check",
  "ifcforge-crs",
  "ifcforge-geometry",
+ "ifcforge-ifcx",
  "ifcforge-model",
  "ifcforge-schema",
  "ifcforge-step",
@@ -86,6 +88,18 @@ dependencies = [
  "ifcforge-model",
  "ifcforge-schema",
  "ifcforge-step",
+ "serde_json",
+]
+
+[[package]]
+name = "ifcforge-ifcx"
+version = "0.5.1"
+dependencies = [
+ "ifcforge-author",
+ "ifcforge-geometry",
+ "ifcforge-model",
+ "ifcforge-step",
+ "serde",
  "serde_json",
 ]
 

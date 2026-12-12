@@ -152,10 +152,11 @@ A product: `IfcWall`, `IfcSlab`, `IfcBeam`, `IfcColumn`, `IfcDoor`, `IfcWindow`,
 | `name`, `description`, `objectType` | without a name, the entity's name without `Ifc` (IFC2X3 requires one on some entities) |
 | `predefinedType` | written where the entity has the attribute; otherwise reported in `notes` |
 | `container` | the spatial element that contains it; when not given, the only storey (or building, or site) of the model |
+| `partOf` | the element it is a part of (a slab of a roof, a member of an assembly), aggregated with `IfcRelAggregates` instead of contained; its placement is relative to that element |
 | `placement` | relative to the container's placement |
 | `items` | shape items (from `extrusion`, `mesh` or created by hand) in the element's coordinates, which become its `Body` representation |
 
-The element is contained in the container (`IfcRelContainedInSpatialStructure`, one per container, extended by each new element). A spatial element, such as a space, is aggregated instead. Returns `element`, `placement`, `shape`, `relation` and `notes`.
+The element is contained in the container (`IfcRelContainedInSpatialStructure`, one per container, extended by each new element). A spatial element, such as a space, is aggregated instead, and so is an element given `partOf`. Returns `element`, `placement`, `shape`, `relation` and `notes`.
 
 ### `opening`, `fill`
 

@@ -96,7 +96,7 @@ pub(crate) fn run(raw: &[&str]) -> Result<ExitCode, Failure> {
     }
     let format = format_of(&output).ok_or_else(|| {
         Failure::Message(format!(
-            "{}: give an extension (.ifc, .ifcXML, .ifcZIP)",
+            "{}: give an extension (.ifc, .ifcXML, .ifcZIP, .ifcx)",
             output.display()
         ))
     })?;
@@ -207,10 +207,23 @@ pub(crate) fn run(raw: &[&str]) -> Result<ExitCode, Failure> {
             live_w.set("writing", "instances", done, total, "", false);
         })));
     }
-    let written = write_model(&model, &output, format);
+    let live_x = Rc::clone(&live);
+    let mut ifcx_progress = |done: usize, total: usize| {
+        live_x.set("writing", "objects", done as u64, total as u64, "", false);
+    };
+    let written = write_model(
+        &model,
+        &output,
+        format,
+        (!quiet).then_some(&mut ifcx_progress as &mut dyn FnMut(usize, usize)),
+    );
     model.set_write_progress(None);
     live.finish();
-    written.map_err(|e| Failure::Message(format!("writing {}: {e}", output.display())))?;
+    let ifcx =
+        written.map_err(|e| Failure::Message(format!("writing {}: {e}", output.display())))?;
+    if let (Some(s), false) = (&ifcx, quiet) {
+        crate::convert::print_ifcx(s);
+    }
     if let Some(path) = &report {
         std::fs::write(path, rep.to_json()).map_err(|e| format!("{}: {e}", path.display()))?;
     }

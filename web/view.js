@@ -1508,7 +1508,7 @@ $("add-file").addEventListener("change", () => {
 $("add").addEventListener("click", () => $("add-file").click());
 $("save").addEventListener("click", () => {
   if (!worker) return;
-  const base = (sceneFiles[0]?.name ?? "model").replace(/\.(ifc|ifcxml|ifczip|xml|zip|stp|step|p21)$/i, "");
+  const base = (sceneFiles[0]?.name ?? "model").replace(/\.(ifc|ifcxml|ifczip|ifcx|xml|zip|stp|step|p21)$/i, "");
   $("save").disabled = true;
   status("writing the IFC file");
   worker.postMessage({ type: "save", name: sceneFiles.length > 1 ? `${base}.federated.ifc` : `${base}.ifc`, format: "step" });

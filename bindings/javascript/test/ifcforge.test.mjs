@@ -19,6 +19,7 @@ import {
   IFCXML,
   IFCZIP,
   IFCZIP_XML,
+  IFCX,
   IfcError,
   STEP,
   load,
@@ -131,6 +132,9 @@ test("editing and writing", () => {
       assert.equal(b.get(format === STEP || format === IFCZIP ? wall : b.instancesOf("IfcWall")[0], "Name"), "Wall from JavaScript é");
       b.free();
     }
+    const ifcx = JSON.parse(new TextDecoder().decode(m.toBytes(IFCX)));
+    assert.equal(ifcx.header.ifcxVersion, "ifcx_alpha");
+    assert.ok(ifcx.data.some((d) => d.attributes?.["bsi::ifc::prop::Name"] === "Wall from JavaScript é"));
   } finally {
     m.free();
   }

@@ -58,6 +58,7 @@ typedef struct IfcModel IfcModel;
 #define IFC_FORMAT_IFCXML 1
 #define IFC_FORMAT_IFCZIP 2     /* ifcZIP holding STEP */
 #define IFC_FORMAT_IFCZIP_XML 3 /* ifcZIP holding ifcXML */
+#define IFC_FORMAT_IFCX 4       /* IFC5 (IFCX, alpha); migrate to IFC4.3 first */
 
 /* Progress: stage ("reading", "checking instances", ...), work done, total
  * (0 when unknown), a detail, and the user data given. */
@@ -268,7 +269,8 @@ char *ifc_model_entity_info_json(const IfcModel *m, const char *entity);
 char *ifc_model_type_info_json(const IfcModel *m, const char *name);
 
 /* Writing: to memory (free with ifc_bytes_free), or to a file whose
- * extension gives the format (.ifc .ifcXML .ifcZIP). */
+ * extension gives the format (.ifc .ifcXML .ifcZIP .ifcx). Opening IFCX
+ * (IFC5) gives an IFC4.3 model. */
 int32_t ifc_model_write(const IfcModel *m, int32_t format, uint8_t **data,
                         size_t *len);
 int32_t ifc_model_save(const IfcModel *m, const char *path,

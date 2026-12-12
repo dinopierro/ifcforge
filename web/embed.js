@@ -14,7 +14,7 @@
 // no server.
 //
 // Attributes:
-//   src          the IFC file (STEP, ifcXML or ifcZIP), relative to the page
+//   src          the IFC file (STEP, ifcXML, ifcZIP or IFCX), relative to the page
 //   name         the name to show (default: the last part of src)
 //   background   any CSS colour: the snippet always decides it, whatever
 //                the theme of the visitor's system (default: white)

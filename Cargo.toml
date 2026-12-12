@@ -11,6 +11,7 @@ members = [
     "crates/ifcforge-geometry",
     "crates/ifcforge-rules",
     "crates/ifcforge-author",
+    "crates/ifcforge-ifcx",
     "crates/ifcforge-ffi",
     "tools/ifcforge-cli",
     "tools/ifcforge-web",
@@ -35,6 +36,7 @@ ifcforge-crs = { path = "crates/ifcforge-crs", version = "0.5.1" }
 ifcforge-geometry = { path = "crates/ifcforge-geometry", version = "0.5.1" }
 ifcforge-rules = { path = "crates/ifcforge-rules", version = "0.5.1" }
 ifcforge-author = { path = "crates/ifcforge-author", version = "0.5.1" }
+ifcforge-ifcx = { path = "crates/ifcforge-ifcx", version = "0.5.1" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

@@ -35,6 +35,8 @@ enum IfcChangeActionEnum.NOTDEFINED NOCHANGE
 # Mandatory in IFC2x3, optional in IFC4.
 default IfcRoot.OwnerHistory first:IfcOwnerHistory
 default IfcOwnerHistory.ChangeAction .NOCHANGE.
+default IfcClassification.Source ''
+default IfcClassification.Edition ''
 default IfcSpatialStructureElement.CompositionType .ELEMENT.
 default IfcRoof.ShapeType .NOTDEFINED.
 default IfcStair.ShapeType .NOTDEFINED.

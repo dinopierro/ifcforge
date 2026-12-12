@@ -16,9 +16,9 @@
 <div id="empty" class="empty">
   <div class="empty-card">
     <h1>ifcforge viewer</h1>
-    <p class="muted">Open an IFC file (STEP, ifcXML or ifcZIP) to see it in 3D, in its real-world position when it is georeferenced. Open several models of one project (architecture, structure, services) to federate them into one, which you can then save as a single IFC file. Files never leave your device: a WebAssembly module reads them here, a slice at a time.</p>
+    <p class="muted">Open an IFC file (STEP, ifcXML, ifcZIP or IFC5 IFCX) to see it in 3D, in its real-world position when it is georeferenced. Open several models of one project (architecture, structure, services) to federate them into one, which you can then save as a single IFC file. Files never leave your device: a WebAssembly module reads them here, a slice at a time.</p>
     <label class="drop" id="drop">
-      <input id="file" type="file" multiple accept=".ifc,.ifcxml,.ifczip,.xml,.zip,.stp,.step,.p21">
+      <input id="file" type="file" multiple accept=".ifc,.ifcxml,.ifczip,.ifcx,.xml,.zip,.stp,.step,.p21">
       <span>Drop files here, or choose them</span>
     </label>
     <details class="options">
@@ -48,7 +48,7 @@
 <header class="bar" id="bar" hidden>
   <button id="open" title="Open other files (O)">Open</button>
   <button id="add" title="Add models of the same project to the scene, federated with it">Add</button>
-  <input id="add-file" type="file" multiple hidden accept=".ifc,.ifcxml,.ifczip,.xml,.zip,.stp,.step,.p21">
+  <input id="add-file" type="file" multiple hidden accept=".ifc,.ifcxml,.ifczip,.ifcx,.xml,.zip,.stp,.step,.p21">
   <button id="save" title="Save the model shown as one IFC file" hidden>Save IFC</button>
   <span id="title" class="title"></span>
   <span id="status" class="muted" role="status" aria-live="polite"></span>

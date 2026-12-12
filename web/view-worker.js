@@ -158,7 +158,7 @@ async function open(files, options) {
     try {
       declared.push(ifc.detectSchema(file));
     } catch (e) {
-      throw new Error(`${file.name} is not an IFC file this viewer can read (STEP, ifcXML or ifcZIP): ${e && e.message ? e.message : e}`);
+      throw new Error(`${file.name} is not an IFC file this viewer can read (STEP, ifcXML, ifcZIP or IFCX): ${e && e.message ? e.message : e}`);
     }
   }
   step("identify", 1, 1, `schema ${[...new Set(declared)].join(", ")}`);

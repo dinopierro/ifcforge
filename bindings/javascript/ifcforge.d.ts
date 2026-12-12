@@ -23,6 +23,8 @@ export const STEP: 0;
 export const IFCXML: 1;
 export const IFCZIP: 2;
 export const IFCZIP_XML: 3;
+/** IFC5 (IFCX, alpha); migrate to IFC4.3 first. */
+export const IFCX: 4;
 export type IfcFormat = 0 | 1 | 2 | 3;
 export const GEOMETRY_GLB: 0;
 export const GEOMETRY_OBJ: 1;

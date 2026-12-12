@@ -63,7 +63,7 @@ IFC4_ADD2_TC1
 | value | A `JsonNode?` in the JSON form of the C API: `null`, numbers, strings, arrays, and small objects for references (`{"ref":12}`), enumeration items (`{"enum":"ELEMENT"}`) and typed values (`{"type":"IFCLABEL","value":"a"}`). See [Values](#values). |
 | `IfcException` | Every failure: `Code` (an `IFC_ERR_*` number) and `Kind` (`io`, `read`, `schema`, `not found`, `decode`, `value`, `evaluation`, `argument`, `internal`). |
 | `IfcProgress` | `delegate void IfcProgress(string stage, ulong done, ulong total, string detail)`. |
-| `IfcFormat` | `Step`, `IfcXml`, `IfcZip`, `IfcZipXml`. |
+| `IfcFormat` | `Step`, `IfcXml`, `IfcZip`, `IfcZipXml`, `Ifcx`. |
 
 Rules that hold everywhere:
 
@@ -846,6 +846,7 @@ using (var file = File.Create(Path.Combine(Out, "tour-streamed.ifcZIP")))
 | ifcXML (ISO 10303-28) | `IfcXml` | `.ifcXML` | The encoding of the schema, the official namespace. |
 | ifcZIP holding STEP | `IfcZip` | `.ifcZIP` | One DEFLATE-compressed entry. |
 | ifcZIP holding ifcXML | `IfcZipXml` | | |
+| IFC5 (IFCX, alpha) | `Ifcx` | `.ifcx` | The objects, their data and meshes as [IFCX](ifcx.md); migrate the model to IFC4.3 first. Opening IFCX gives an IFC4.3 model. |
 
 `WriteTo(stream, format, progress)` streams to any `Stream` (a file, a `MemoryStream`, an HTTP response body, a cloud upload stream): nothing is held whole in memory, whatever the size of the model; an exception thrown by the stream is rethrown as `IOException`. `ToBytes` holds the whole output in memory.
 

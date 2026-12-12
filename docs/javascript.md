@@ -850,6 +850,7 @@ model.writeTo(STEP, (chunk) => pieces.push(chunk)); // each chunk is a Uint8Arra
 | ifcXML (ISO 10303-28) | `IFCXML` | The encoding of the schema, the official namespace. |
 | ifcZIP holding STEP | `IFCZIP` | One DEFLATE-compressed entry. |
 | ifcZIP holding ifcXML | `IFCZIP_XML` | |
+| IFC5 (IFCX, alpha) | `IFCX` | The objects, their data and meshes as [IFCX](ifcx.md); migrate the model to IFC4.3 first. Opening IFCX gives an IFC4.3 model. |
 
 - `save(path, format = STEP, {progress})` writes a file in Node, streamed. **The format is not taken from the extension**: pass it.
 - `writeTo(format, sink, {progress})` calls `sink(chunk)` with each piece, synchronously: a file descriptor, an array, a `FileSystemSyncAccessHandle`. Nothing is held whole in memory.
@@ -1009,7 +1010,7 @@ Module exports:
 | `load(source?)` | Loads the WebAssembly module; returns `ifc`. |
 | `openSpill(name?)` | A spill device (temporary file in Node, OPFS in a worker). |
 | `ref(id)`, `enumItem(item)`, `typed(type, value)` | Value builders. |
-| `STEP`, `IFCXML`, `IFCZIP`, `IFCZIP_XML` | Output formats. |
+| `STEP`, `IFCXML`, `IFCZIP`, `IFCZIP_XML`, `IFCX` | Output formats. |
 | `IfcError` | The error (`code`, `kind`). |
 
 `ifc`: `version`, `registry()`, `detectSchema(source)`, `schemas()`, `open(source, schemas, {strict, memoryBudget, progress})`, `create(schemas, schema, {memoryBudget})`, `migrationPreview(schemas, source, target, {tables})`, `meshBoolean(a, b, op = "difference")`, `crs` (`info(crs)`, `find(latitude, longitude, {allUnits, limit})`, `toLatLon(crs, easting, northing)`, `toMap(crs, latitude, longitude)`, `mapConversion(crs, latitude, longitude, {height, trueNorth, unit})`).

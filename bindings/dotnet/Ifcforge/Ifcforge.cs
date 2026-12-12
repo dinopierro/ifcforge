@@ -25,6 +25,8 @@ public enum IfcFormat
     IfcZip = 2,
     /// <summary>ifcZIP holding ifcXML.</summary>
     IfcZipXml = 3,
+    /// <summary>IFC5 (IFCX, alpha); migrate to IFC4.3 first.</summary>
+    Ifcx = 4,
 }
 
 /// <summary>Geometry formats of <see cref="Model.GeometryBytes"/>.</summary>

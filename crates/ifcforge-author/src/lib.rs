@@ -321,6 +321,11 @@ pub struct ElementSpec {
     /// The spatial element containing it; the only storey when not given.
     #[serde(default)]
     pub container: Option<u64>,
+    /// The element it is a part of (an `IfcRelAggregates`: a slab of a
+    /// roof, a member of an assembly), instead of a container; its
+    /// placement is relative to that element's.
+    #[serde(default)]
+    pub part_of: Option<u64>,
     #[serde(default)]
     pub placement: Option<Placement>,
     /// Shape items (extrusions, meshes, any geometric representation
@@ -497,6 +502,27 @@ impl<'a> Ctx<'a> {
     /// Metres per project length unit.
     pub fn unit(&self) -> f64 {
         self.unit
+    }
+
+    /// The model authored.
+    pub fn model(&self) -> &Model {
+        self.m
+    }
+
+    /// The model authored, to change it directly.
+    pub fn model_mut(&mut self) -> &mut Model {
+        self.m
+    }
+
+    /// Creates an `IfcRoot` with a new `GlobalId` (and the owner history
+    /// where the schema requires one); returns its id.
+    pub fn create_rooted(
+        &mut self,
+        entity: &str,
+        name: Option<&str>,
+        values: Vec<(&str, Value)>,
+    ) -> Result<u64> {
+        self.rooted(entity, name, values)
     }
 
     fn exists(&self, entity: &str) -> bool {
@@ -1505,10 +1531,12 @@ impl<'a> Ctx<'a> {
     /// Creates a product contained in a spatial element (or part of it,
     /// for a spatial element such as a space).
     pub fn element(&mut self, spec: &ElementSpec) -> Result<ElementIds> {
-        let container = match spec.container {
-            Some(c) if self.m.contains(c) => c,
-            Some(c) => return arg(format!("container #{c} does not exist")),
-            None => self.default_container()?,
+        let container = match (spec.part_of, spec.container) {
+            (Some(p), _) if self.m.contains(p) && self.m.is_kind_of(p, "IfcObject")? => p,
+            (Some(p), _) => return arg(format!("#{p} is not an object to be a part of")),
+            (None, Some(c)) if self.m.contains(c) => c,
+            (None, Some(c)) => return arg(format!("container #{c} does not exist")),
+            (None, None) => self.default_container()?,
         };
         let container_placement = self.placement_of(container)?;
         let mut values = vec![
@@ -1551,7 +1579,8 @@ impl<'a> Ctx<'a> {
         let spatial = ["IfcSpatialElement", "IfcSpatialStructureElement"]
             .iter()
             .any(|e| self.exists(e) && self.m.is_kind_of(ids.element, e).unwrap_or(false));
-        ids.relation = Some(self.join(spatial, container, ids.element)?);
+        let aggregate = spatial || spec.part_of.is_some();
+        ids.relation = Some(self.join(aggregate, container, ids.element)?);
         Ok(ids)
     }
 
@@ -1746,8 +1775,8 @@ impl<'a> Ctx<'a> {
             return arg("give the objects the properties are for");
         }
         for &o in &spec.objects {
-            if !self.m.contains(o) || !self.m.is_kind_of(o, "IfcObject")? {
-                return arg(format!("#{o} is not an object"));
+            if !self.m.contains(o) || !self.m.is_kind_of(o, "IfcObjectDefinition")? {
+                return arg(format!("#{o} is not an object definition"));
             }
         }
         let mut props = Vec::new();

@@ -165,9 +165,12 @@ These come from the formats, not from ifcforge, and none of them concerns valid 
 
 ## Other releases
 
-The 27 other releases that a file can name in `FILE_SCHEMA` (`IFC151`, `IFC20`, `IFC2X_FINAL`, `IFC2X2_FINAL`, `IFC2X2_PLATFORM`, `IFC2X3G_ALPHA`, `IFC2X3GE_ALPHA`, the `IFC2X4` alphas, betas and release candidates, `IFC4RC4`, `IFC4_ADD1`, `IFC4_ADD2`, `IFC4X1`, `IFC_ALIGNMENTEXTENSION`, `IFC4X2`, the `IFC4X3` release candidates, `IFC4X3_ADD2_DEV_20260526`, `IFC4X4_PREVIEW_20261126` and `IFC4X4`) pass the same test: every entity, attribute, enumeration item and SELECT member, written and read back with no difference in STEP, ifcXML and ifcZIP. They are read and validated like the official versions; migration with tables is between the three official versions, and within a generation the schemas suffice.
+The 27 other releases that a file can name in `FILE_SCHEMA` (`IFC151`, `IFC20`, `IFC2X_FINAL`, `IFC2X2_FINAL`, `IFC2X2_PLATFORM`, `IFC2X3G_ALPHA`, `IFC2X3GE_ALPHA`, the `IFC2X4` alphas, betas and release candidates, `IFC4RC4`, `IFC4_ADD1`, `IFC4_ADD2`, `IFC4X1`, `IFC_ALIGNMENTEXTENSION`, `IFC4X2`, the `IFC4X3` release candidates, `IFC4X3_ADD2_DEV_20260526`, `IFC4X4_PREVIEW_20261126` and `IFC4X4`) pass the same test: every entity, attribute, enumeration item and SELECT member, written and read back with no difference in STEP, ifcXML and ifcZIP. They are read and validated like the official versions; migration with tables is between the five generations (IFC2x2, IFC2x3, IFC4, IFC4.3, IFC4.4), and within a generation the schemas suffice.
+
+## IFC5 (IFCX)
+
+IFCX, the JSON format of the IFC5 development (alpha), is written from any IFC model and read into IFC4.3 models, layers included: every sample written and checked against its own schemas, written files read back into valid models with every product in place, and the buildingSMART examples read into models that pass every check. See [IFC5 (IFCX)](ifcx.md).
 
 ## Not covered
 
-- **IFC5 / IFCX**: a new format, not based on EXPRESS; planned separately.
 - **ifcJSON, ifcOWL (RDF) and HDF5**: not official buildingSMART formats for exchange; not read or written.

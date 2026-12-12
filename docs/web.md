@@ -40,7 +40,7 @@ Supported browsers: current Chrome, Edge, Firefox and Safari (WebAssembly, Web W
 
 The *Convert* tab (or the page address ending in `#convert`) converts the file instead of checking it:
 
-- *Output format*: IFC (STEP), ifcXML, ifcZIP holding STEP or ifcXML.
+- *Output format*: IFC (STEP), ifcXML, ifcZIP holding STEP or ifcXML, or IFC5 (IFCX, alpha), for which models of earlier versions are migrated to IFC4.3 first (see [IFC5 (IFCX)](ifcx.md)). An `.ifcx` file can be converted to any of them, and to any version.
 - *Schema version*: keep the file's, or migrate it to any registered version: the current ones (IFC2x3, IFC4, IFC4.3), the earlier releases back to IFC 1.5.1, and the candidates, previews (IFC4.4) and extensions. The schema is downloaded from buildingSMART the first time. Every instance is converted, and a report lists every change: what was renamed, what changed type, and what could not be carried over (see [the model runtime](model.md#migrating-between-schema-versions)).
 - *Validate the result*: the schema and its rules, on the converted model.
 - *Memory budget*: as for checking; data beyond it is spilled to the browser's private storage.
@@ -53,7 +53,7 @@ The first time a schema is needed, the page downloads it from its pinned buildin
 
 ## View a file in 3D
 
-*View in 3D* (`view.html`) shows the model with the [geometry engine](geometry.md). Open a file with *Open*, or drop it on the page. Several files chosen or dropped together are [federated](#federate-several-models) into one model.
+*View in 3D* (`view.html`) shows the model with the [geometry engine](geometry.md). Open a file with *Open*, or drop it on the page: STEP, ifcXML, ifcZIP or IFC5 (IFCX, read into an IFC4.3 model as described in [IFCX](ifcx.md)). Several files chosen or dropped together are [federated](#federate-several-models) into one model.
 
 The view uses map coordinates when the file is georeferenced: the conversion to its CRS (offsets, rotation, scale) is applied to every product. *Options* on the first screen offer:
 

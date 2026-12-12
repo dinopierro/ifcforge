@@ -38,6 +38,7 @@ __all__ = [
     "IFCXML",
     "IFCZIP",
     "IFCZIP_XML",
+    "IFCX",
     "GEOMETRY_GLB",
     "GEOMETRY_OBJ",
     "GeometryParser",
@@ -55,7 +56,7 @@ __all__ = [
     "version",
 ]
 
-STEP, IFCXML, IFCZIP, IFCZIP_XML = 0, 1, 2, 3
+STEP, IFCXML, IFCZIP, IFCZIP_XML, IFCX = 0, 1, 2, 3, 4
 GEOMETRY_GLB, GEOMETRY_OBJ = 0, 1
 
 _ERRORS = {

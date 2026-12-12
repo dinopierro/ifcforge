@@ -901,6 +901,7 @@ assert b"".join(pieces) == step
 | ifcXML (ISO 10303-28) | `ifcforge.IFCXML` | `.ifcXML` | The encoding of the schema (IFC4 and later: attributes as XML attributes; IFC2x3: `iso_10303_28` with elements), the official namespace. |
 | ifcZIP holding STEP | `ifcforge.IFCZIP` | `.ifcZIP` | One DEFLATE-compressed entry. |
 | ifcZIP holding ifcXML | `ifcforge.IFCZIP_XML` | | |
+| IFC5 (IFCX, alpha) | `ifcforge.IFCX` | `.ifcx` | The objects, their data and meshes as [IFCX](ifcx.md); migrate the model to IFC4.3 first. Opening IFCX gives an IFC4.3 model. |
 
 - `save(path, progress=None)` picks the format from the extension.
 - `to_bytes(format)` holds the whole output in memory: fine for small models.
@@ -1079,7 +1080,7 @@ Module functions and constants:
 | `ref(id)`, `enum(item)`, `typed(type, value)` | Value builders. |
 | `mesh_boolean(a, b, op="difference")` | Boolean of two triangle meshes ([authoring](authoring.md#meshes-and-booleans)). |
 | `crs_info(crs)`, `crs_find(latitude, longitude, all_units=False, limit=20)`, `crs_to_latlon(crs, easting, northing)`, `crs_to_map(crs, latitude, longitude)`, `crs_map_conversion(crs, latitude, longitude, height=0, true_north=0, unit="m")` | Coordinate reference systems of the EPSG Dataset ([crs](crs.md)). |
-| `STEP`, `IFCXML`, `IFCZIP`, `IFCZIP_XML` | Output formats. |
+| `STEP`, `IFCXML`, `IFCZIP`, `IFCZIP_XML`, `IFCX` | Output formats. |
 | `Error` | The exception (`code`, `kind`). |
 
 `Schemas(directory=None)`: `add_directory(dir)`, `add_text(id, text)`, `set_spill(device)`, `close()`.

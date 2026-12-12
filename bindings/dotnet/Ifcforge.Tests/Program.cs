@@ -86,7 +86,8 @@ using (var m = Model.Open(sample, schemas, progress: (s, d, t, x) => stages.Add(
     Check(report["rules"] is JsonObject, "rules evaluated");
     Check(stagesValidation.Contains("checking instances"), "progress while validating");
 
-    foreach (IfcFormat f in Enum.GetValues<IfcFormat>())
+    // IFCX is not an exchange of the same instances (checked below).
+    foreach (IfcFormat f in Enum.GetValues<IfcFormat>().Where(f => f != IfcFormat.Ifcx))
     {
         using var b = Model.FromBytes(m.ToBytes(f), schemas, strict: true);
         Check(b.Count == n + 1, $"round trip {f}");
@@ -138,6 +139,8 @@ using (var m = Model.Open(sample, schemas))
     using var streamed = new MemoryStream();
     m.WriteTo(streamed, IfcFormat.IfcZip);
     Check(streamed.ToArray().SequenceEqual(m.ToBytes(IfcFormat.IfcZip)), "streamed output");
+    string ifcx = System.Text.Encoding.UTF8.GetString(m.ToBytes(IfcFormat.Ifcx));
+    Check(ifcx.Contains("\"ifcx_alpha\"") && ifcx.Contains("\"bsi::ifc::class\""), "IFCX");
 }
 
 using (var spilled = new Schemas(Path.Combine(root, "schemas")))

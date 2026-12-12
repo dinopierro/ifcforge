@@ -278,6 +278,13 @@ pub(crate) fn run_feature(
             }
         }
     }
+    let subtypes = crate::steps::relations::take_group_subtypes();
+    if !subtypes.is_empty() {
+        result.deviations.push(format!(
+            "groups of subtypes of IfcGroup were checked, which the reference implementation fails on (KeyError) and leaves unchecked (buildingSMART/ifc-gherkin-rules#570): {}",
+            subtypes.join(", ")
+        ));
+    }
     let repaired = crate::steps::psets::take_repaired();
     if !repaired.is_empty() {
         result.deviations.push(format!(

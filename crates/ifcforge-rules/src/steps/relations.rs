@@ -226,6 +226,18 @@ fn nested_objects(ctx: &Ctx<'_, '_>, inst: &Val) -> Vec<Val> {
     out
 }
 
+thread_local! {
+    /// Subtypes of IfcGroup checked by GRP001, since the last
+    /// `take_group_subtypes`.
+    static SUBTYPES: std::cell::RefCell<std::collections::BTreeSet<String>> = Default::default();
+}
+
+/// The subtypes of IfcGroup that GRP001 checked since the last call (the
+/// reference implementation fails on them).
+pub(crate) fn take_group_subtypes() -> Vec<String> {
+    SUBTYPES.with(|s| std::mem::take(&mut *s.borrow_mut()).into_iter().collect())
+}
+
 pub(super) fn thens(d: &mut Defs) {
     d.each(&["It must be {relationship} as per {table}"], as_per_table);
     d.each(
@@ -257,9 +269,14 @@ pub(super) fn thens(d: &mut Defs) {
         &["It must not be referenced by itself directly or indirectly"],
         |ctx, inst, _| {
             let inst = need(inst)?;
+            // The reference implementation keys its table with the exact
+            // class, so it fails (KeyError) on every subtype of IfcGroup and
+            // checks no zone or system (buildingSMART/ifc-gherkin-rules
+            // issue 570, fixed by pull request 563): they are checked here,
+            // and noted.
             let entity = ctx.ifc.type_of(inst).unwrap_or_default();
             if entity != "IfcGroup" {
-                return Err(format!("KeyError: '{entity}'"));
+                SUBTYPES.with(|s| s.borrow_mut().insert(entity));
             }
             let mut seen = HashSet::new();
             let mut stack = vec![inst.clone()];

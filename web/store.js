@@ -4,7 +4,11 @@
 // The library: models and federated models kept in this browser
 // (IndexedDB), never sent anywhere. Each item has its description in the
 // store "items" and its file in the store "files", read only when the
-// item is opened, checked or converted.
+// item is opened, checked or converted. A file the application wrote
+// itself to the browser's private storage (a conversion, a federation) is
+// first copied, streamed, to a file of the library there ("library/<id>"):
+// the browser keeps such files by reference, and the next conversion
+// replaces the one it came from.
 
 const DB = "ifcforge";
 const VERSION = 1;
@@ -74,10 +78,38 @@ export async function list() {
   return items.sort((a, b) => b.added - a.added);
 }
 
+/// The library's folder of the private storage (OPFS), if the browser has one.
+async function folder(create) {
+  const root = await navigator.storage?.getDirectory?.();
+  if (!root) return null;
+  return root.getDirectoryHandle("library", { create }).catch(() => null);
+}
+
+/// A copy of `file` that no later write can change: streamed to the
+/// library's folder when the browser can, else read into memory.
+async function owned(file, id) {
+  try {
+    const dir = await folder(true);
+    if (dir) {
+      const handle = await dir.getFileHandle(id, { create: true });
+      if (handle.createWritable) {
+        const w = await handle.createWritable();
+        await file.stream().pipeTo(w);
+        return handle.getFile();
+      }
+    }
+  } catch {}
+  const parts = [];
+  for (let at = 0; at < file.size; at += 1 << 24) parts.push(await file.slice(at, at + (1 << 24)).arrayBuffer());
+  return new Blob(parts);
+}
+
 /// Keeps a file: kind "model" or "federation", with what describes it.
-export async function add(file, extra = {}) {
+/// `own`: the file is one the application wrote to its private storage.
+export async function add(file, extra = {}, own = false) {
   const d = await db();
   const id = newId();
+  if (own) file = new File([await owned(file, id)], file.name || "model.ifc");
   const item = {
     id,
     kind: "model",
@@ -128,6 +160,8 @@ export async function remove(id) {
   tx.objectStore("items").delete(id);
   tx.objectStore("files").delete(id);
   await done(tx);
+  const dir = await folder(false).catch(() => null);
+  if (dir) await dir.removeEntry(id).catch(() => {});
 }
 
 /// The space the browser gives this site and what it uses, if it says.

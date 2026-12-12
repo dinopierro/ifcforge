@@ -287,7 +287,8 @@ function openTask(kind, it) {
   file = null;
   result = null;
   settings = loadSettings();
-  $("task-title").textContent = kind === "check" ? `Check ${it.name}` : `Save ${it.name} as`;
+  $("task-kind").textContent = kind === "check" ? "Check with report" : "Save in another format or version";
+  $("task-title").textContent = it.name;
   $("task-file").textContent = describeItem(it);
   $("opt-check").hidden = kind !== "check";
   $("opt-convert").hidden = kind !== "convert";
@@ -436,7 +437,7 @@ $("keep-output").addEventListener("click", async () => {
   try {
     const extra = { from: item.name };
     if (item.kind === "federation") Object.assign(extra, { kind: "federation", sources: item.sources, options: item.options });
-    await store.add(new File([o.file], o.name), extra);
+    await store.add(new File([o.file], o.name), extra, true);
     $("keep-output").textContent = "Kept in the library";
     refresh();
   } catch (e) {
@@ -449,86 +450,127 @@ $("keep-output").addEventListener("click", async () => {
 
 let items = [];
 let selected = []; // ids of the models selected, in the order chosen
-const ICON_REMOVE = '<svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M8.5 4h3a1.5 1.5 0 0 0-3 0Zm-1 0a2.5 2.5 0 0 1 5 0h5a.5.5 0 0 1 0 1h-1.05l-1.2 10.34A3 3 0 0 1 12.27 18H7.73a3 3 0 0 1-2.98-2.66L3.55 5H2.5a.5.5 0 0 1 0-1h5ZM5.74 15.23A2 2 0 0 0 7.73 17h4.54a2 2 0 0 0 1.99-1.77L15.44 5H4.56l1.18 10.23ZM8.5 7.5c.28 0 .5.22.5.5v6a.5.5 0 0 1-1 0V8c0-.28.22-.5.5-.5ZM12 8a.5.5 0 0 0-1 0v6a.5.5 0 0 0 1 0V8Z"/></svg>';
+const svg = (d, w = 20, sw = 1.6) => `<svg viewBox="0 0 ${w} ${w}" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
+const ICON = {
+  remove: svg("M4 5.5h12M8 5.5V4h4v1.5M5.5 5.5l.8 11h7.4l.8-11M8.5 8.5v5M11.5 8.5v5"),
+  check: svg("M4 10.5 8 14.5 16 6"),
+  save: svg("M10 3v9M6.5 8.5 10 12l3.5-3.5M4 14.5v2h12v-2"),
+  report: svg("M5 2.5h6.5L15 6v11.5H5zM11.5 2.5V6H15M7.5 10h5M7.5 13h5"),
+  model: svg("M11 2.8 18.5 7v8.2L11 19.4l-7.5-4.2V7zM3.5 7 11 11.2 18.5 7M11 11.2v8.2", 22, 1.2),
+  layers: svg("M11 3.5 19 8l-8 4.5L3 8zM3 11.5 11 16l8-4.5M3 15l8 4.5 8-4.5", 22, 1.2),
+  tick: svg("M4 10.5 8 14.5 16 6", 20, 2.2),
+};
 
 const dateText = (t) => new Date(t).toLocaleDateString("en-GB", { year: "numeric", month: "short", day: "numeric" });
 const viewLink = (ids) => `view.html?lib=${ids.map(encodeURIComponent).join(",")}`;
+const el = (tag, cls, text) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+};
+const VERDICT = {
+  valid: ["valid", "ok"],
+  invalid: ["invalid", "bad"],
+  read_only: ["read only", "warn"],
+  unreadable: ["unreadable", "bad"],
+};
+/// A size in two parts, for a card's figure: "761.8" and "KiB".
+function sizeParts(n) {
+  const [v, u] = human(n).split(" ");
+  return [v, u || "bytes"];
+}
+/// The version shown on a card: IFC4X3_ADD2 → IFC4X3, IFC2X3_TC1 → IFC2X3.
+const shortSchema = (s) => (s || "").replace(/_(ADD\d|TC\d|RC\d|FINAL)+$/i, "").replace(/_ADD\d_TC\d$/i, "");
 
-function rowFor(it, selectable) {
-  const row = document.createElement("div");
-  row.className = "row" + (selected.includes(it.id) ? " selected" : "");
-  const box = document.createElement("span");
+function cardFor(it, selectable) {
+  const li = el("li", "card");
+  if (selected.includes(it.id)) li.dataset.selected = "";
+  const open = el("a", "card-open");
+  open.href = viewLink([it.id]);
+  open.setAttribute("aria-label", `View ${it.name} in 3D`);
+  const thumb = el("div", "thumb");
+  if (it.thumb) {
+    const img = el("img");
+    img.alt = "";
+    img.src = it.thumb;
+    thumb.append(img);
+  } else {
+    const mark = el("div", "thumb-mark");
+    mark.innerHTML = it.kind === "federation" ? ICON.layers : ICON.model;
+    thumb.append(mark);
+    if (thumbQueue.includes(it.id) || thumbing === it.id) thumb.append(el("div", "thumb-making"));
+  }
+  const badges = el("div", "thumb-badges");
+  badges.append(el("span", "thumb-kind", it.format || "IFC"));
+  if (it.schema) badges.append(el("span", "thumb-kind", shortSchema(it.schema)));
+  thumb.append(badges);
+  if (it.checked) {
+    const [word, tone] = VERDICT[it.checked.outcome] || [it.checked.outcome, "warn"];
+    const f = el("span", "thumb-flag", word);
+    f.dataset.tone = tone;
+    f.title = `${it.checked.summary} (checked ${dateText(it.checked.at)})`;
+    thumb.append(f);
+  }
   if (selectable) {
-    const c = document.createElement("input");
-    c.type = "checkbox";
-    c.className = "check";
-    c.checked = selected.includes(it.id);
-    c.setAttribute("aria-label", `Select ${it.name}`);
-    c.addEventListener("change", () => {
-      selected = c.checked ? [...selected, it.id] : selected.filter((x) => x !== it.id);
+    const pick = el("button", "thumb-pick");
+    pick.type = "button";
+    pick.innerHTML = ICON.tick;
+    const on = selected.includes(it.id);
+    pick.setAttribute("aria-pressed", String(on));
+    pick.title = on ? `Selected for a federation${selected.length > 1 ? ` (#${selected.indexOf(it.id) + 1})` : ""}` : "Select for a federation";
+    pick.setAttribute("aria-label", `Select ${it.name} for a federation`);
+    pick.addEventListener("click", () => {
+      selected = on ? selected.filter((x) => x !== it.id) : [...selected, it.id];
       render();
     });
-    box.append(c);
-  } else {
-    box.innerHTML = '<svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" style="width:20px;height:20px;color:var(--mute)"><path d="M10.5 2.13a1 1 0 0 0-1 0L3.5 5.6a1 1 0 0 0-.5.87v7.06a1 1 0 0 0 .5.87l6 3.47a1 1 0 0 0 1 0l6-3.47a1 1 0 0 0 .5-.87V6.47a1 1 0 0 0-.5-.87l-6-3.47ZM4 6.47 10 3l6 3.47L10 9.93 4 6.47Zm-0 1.15 5.5 3.18v6.05L4 13.53V7.62Zm6.5 9.23V10.8L16 7.62v5.91l-5.5 3.32Z"/></svg>';
+    thumb.append(pick);
   }
-  const main = document.createElement("div");
-  main.style.minWidth = "0";
-  const name = document.createElement("div");
-  name.className = "name";
-  name.textContent = it.name;
+  const body = el("div", "card-body");
+  const name = el("div", "card-name", it.name);
   name.title = it.name;
-  const meta = document.createElement("div");
-  meta.className = "meta";
-  const badge = document.createElement("span");
-  badge.className = "badge brand";
-  badge.textContent = it.format || "IFC";
-  meta.append(badge);
-  const add = (text) => {
-    if (!text) return;
-    const s = document.createElement("span");
-    s.textContent = text;
-    meta.append(s);
+  const detail = el(
+    "div",
+    "card-detail",
+    it.kind === "federation" && it.sources?.length
+      ? `${it.sources.length} models: ${it.sources.join(", ")}`
+      : it.from
+        ? `Saved from ${it.from}`
+        : `Added ${dateText(it.added)}`,
+  );
+  detail.title = detail.textContent;
+  const stats = el("ul", "card-stats");
+  const stat = (v, label, title) => {
+    const s = el("li");
+    s.append(el("b", null, v), el("small", null, label));
+    if (title) s.title = title;
+    stats.append(s);
   };
-  add(it.schema);
-  add(human(it.size));
-  add(`added ${dateText(it.added)}`);
-  if (it.kind === "federation" && it.sources?.length) add(`from ${it.sources.join(", ")}`);
-  if (it.from && it.kind !== "federation") add(`saved from ${it.from}`);
-  if (it.checked) {
-    const words = { valid: "valid", invalid: "invalid", read_only: "read, not validated", unreadable: "unreadable" };
-    const b = document.createElement("span");
-    b.className = "badge";
-    b.style.color = it.checked.outcome === "valid" ? "var(--ok)" : it.checked.outcome === "read_only" ? "var(--warn)" : "var(--bad)";
-    b.textContent = `checked: ${words[it.checked.outcome] || it.checked.outcome}`;
-    b.title = `${it.checked.summary} (${dateText(it.checked.at)})`;
-    meta.append(b);
-  }
-  main.append(name, meta);
-  const acts = document.createElement("div");
-  acts.className = "row-actions";
-  const view = document.createElement("button");
-  view.className = "primary";
-  view.textContent = "View";
+  const [sv, su] = sizeParts(it.size);
+  stat(sv, su);
+  if (it.products != null) stat(it.products.toLocaleString("en-US"), "products");
+  if (it.kind === "federation" && it.sources?.length) stat(String(it.sources.length), "models");
+  else if (it.triangles != null) stat(compact(it.triangles), "triangles", `${it.triangles.toLocaleString("en-US")} triangles`);
+  body.append(name, detail, stats);
+  const foot = el("div", "card-foot");
+  const view = el("button", "ghost open", "View");
   view.addEventListener("click", () => (location.href = viewLink([it.id])));
-  const check = document.createElement("button");
-  check.textContent = "Check";
+  const check = el("button", "ghost", "Check");
   check.title = "Check against the schema and the buildingSMART rules, with the report";
   check.addEventListener("click", () => openTask("check", it));
-  const conv = document.createElement("button");
-  conv.textContent = "Save as…";
+  const conv = el("button", "ghost", "Save as…");
   conv.title = "Save in another format or IFC version";
   conv.addEventListener("click", () => openTask("convert", it));
-  const del = document.createElement("button");
-  del.className = "icon-btn";
-  del.innerHTML = ICON_REMOVE;
+  const del = el("button", "ghost icon-btn");
+  del.innerHTML = ICON.remove;
   del.title = `Remove ${it.name} from the library`;
   del.setAttribute("aria-label", del.title);
   del.addEventListener("click", () => askRemove(it));
-  acts.append(view, check, conv, del);
-  row.append(box, main, acts);
-  return row;
+  foot.append(view, check, conv, el("span", "spacer"), del);
+  li.append(open, thumb, body, foot);
+  return li;
 }
+const compact = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e4 ? `${Math.round(n / 1e3)}k` : n.toLocaleString("en-US"));
 
 function render() {
   const q = $("search").value.trim().toLowerCase();
@@ -536,33 +578,32 @@ function render() {
   const models = items.filter((it) => it.kind !== "federation");
   const feds = items.filter((it) => it.kind === "federation");
   selected = selected.filter((id) => models.some((m) => m.id === id));
-  for (const [list, empty, count, all, selectable, word] of [
-    ["library-list", "library-empty", "library-count", models, true, "model"],
-    ["federated-list", "federated-empty", "federated-count", feds, false, "federated model"],
+  for (const [list, empty, all, selectable] of [
+    ["library-list", "library-empty", models, true],
+    ["federated-list", "federated-empty", feds, false],
   ]) {
     const shown = all.filter(match);
     const box = $(list);
     box.textContent = "";
-    for (const it of shown) box.append(rowFor(it, selectable));
-    box.hidden = shown.length === 0;
+    for (const it of shown) box.append(cardFor(it, selectable));
+    box.hidden = all.length === 0;
     $(empty).hidden = all.length > 0;
-    const plural = (n) => `${n} ${word}${n === 1 ? "" : "s"}`;
-    $(count).textContent = all.length === 0 ? "" : q ? `${shown.length} of ${plural(all.length)}` : plural(all.length);
-    if (all.length && !shown.length) {
-      box.hidden = false;
-      const none = document.createElement("div");
-      none.className = "row";
-      none.style.gridTemplateColumns = "1fr";
-      none.textContent = `Nothing matches “${$("search").value.trim()}”.`;
-      box.append(none);
-    }
+    if (all.length && !shown.length) box.append(el("li", "nothing", `Nothing matches “${$("search").value.trim()}”.`));
   }
-  $("n-library").textContent = models.length ? String(models.length) : "";
-  $("n-federated").textContent = feds.length ? String(feds.length) : "";
+  const total = (list) => human(list.reduce((n, it) => n + (it.size || 0), 0));
+  $("library-eyebrow").textContent = models.length ? `In this browser · ${models.length} ${models.length === 1 ? "model" : "models"} · ${total(models)}` : "In this browser";
+  $("federated-eyebrow").textContent = feds.length ? `Federated · ${feds.length} ${feds.length === 1 ? "model" : "models"}` : "Federated";
+  $("library-tools").hidden = models.length === 0;
+  if (selected.length) $("library-list").dataset.picking = "";
+  else delete $("library-list").dataset.picking;
   const fed = $("federate-selected");
-  fed.hidden = models.length < 2;
-  fed.disabled = selected.length < 2;
-  fed.textContent = selected.length >= 2 ? `Federate ${selected.length} selected` : "Federate selected";
+  fed.hidden = selected.length < 2;
+  fed.textContent = `Federate ${selected.length} selected`;
+}
+
+function note(text) {
+  $("library-note").textContent = text || "";
+  $("library-note").hidden = !text;
 }
 
 async function refresh() {
@@ -570,28 +611,67 @@ async function refresh() {
     items = await store.list();
   } catch (e) {
     items = [];
-    $("library-count").textContent = "The library is not available: " + (e.message || e);
+    note("The library is not available: " + (e.message || e));
   }
   render();
   showSpace();
+  queueThumbs();
 }
 $("search").addEventListener("input", render);
 
 async function addFiles(files) {
   files = [...files].filter((f) => f && f.size > 0);
   if (!files.length) return;
-  showTab("library");
+  showPage("library");
   for (const [i, f] of files.entries()) {
-    $("library-count").textContent = `Adding ${f.name}${files.length > 1 ? ` (${i + 1} of ${files.length})` : ""}…`;
+    note(`Adding ${f.name}${files.length > 1 ? ` (${i + 1} of ${files.length})` : ""}…`);
     try {
       await store.add(f);
     } catch (e) {
-      $("library-count").textContent = `${f.name} could not be kept: ${e.message || e}`;
+      note(`${f.name} could not be kept: ${e.message || e}`);
       await refresh();
       return;
     }
   }
+  note("");
   await refresh();
+}
+
+// --- Thumbnails -----------------------------------------------------------
+// The viewer draws a model's picture when it shows it; a model added here
+// gets one from the viewer in a hidden frame, one at a time (up to 256 MB).
+
+const THUMB_LIMIT = 256 * 1048576;
+let thumbQueue = [];
+let thumbing = null;
+const tried = new Set();
+function queueThumbs() {
+  for (const it of items) {
+    if (!it.thumb && !tried.has(it.id) && it.size <= THUMB_LIMIT && !thumbQueue.includes(it.id) && thumbing !== it.id) thumbQueue.push(it.id);
+  }
+  nextThumb();
+}
+function nextThumb() {
+  if (thumbing || !thumbQueue.length) return;
+  thumbing = thumbQueue.shift();
+  tried.add(thumbing);
+  const frame = document.createElement("iframe");
+  frame.title = "Picture of a model";
+  frame.style.cssText = "width:640px;height:360px;border:0";
+  frame.src = `view.html?lib=${encodeURIComponent(thumbing)}&thumb=1`;
+  const done = () => {
+    clearTimeout(timer);
+    window.removeEventListener("message", onMessage);
+    frame.remove();
+    thumbing = null;
+    refresh();
+  };
+  const onMessage = (e) => {
+    if (e.source === frame.contentWindow && e.data?.type === "ifcforge-thumb") done();
+  };
+  const timer = setTimeout(done, 120000);
+  window.addEventListener("message", onMessage);
+  $("thumbs").append(frame);
 }
 
 // iOS and iPadOS map `accept` to known file types: extensions they do not
@@ -605,18 +685,38 @@ $("file").addEventListener("change", (e) => {
   addFiles(e.target.files);
   e.target.value = "";
 });
-$("open").addEventListener("click", () => $("file").click());
 for (const b of document.querySelectorAll("[data-open]")) b.addEventListener("click", () => $("file").click());
-$("sample").addEventListener("click", async () => {
-  $("sample").disabled = true;
+async function addSample(button) {
+  button.disabled = true;
   try {
     const r = await fetch("demo.ifc");
     if (!r.ok) throw new Error(`the server answered ${r.status}`);
     await addFiles([new File([await r.blob()], "office-building.ifc")]);
   } catch (e) {
-    $("library-count").textContent = "The sample could not be downloaded: " + (e.message || e);
+    note("The sample could not be downloaded: " + (e.message || e));
   }
-  $("sample").disabled = false;
+  button.disabled = false;
+}
+for (const b of document.querySelectorAll("[data-sample]")) b.addEventListener("click", () => addSample(b));
+
+// The + button: its choices above it.
+function fabMenu(open) {
+  $("fab-menu").hidden = !open;
+  $("fab").setAttribute("aria-expanded", String(open));
+}
+$("fab").addEventListener("click", (e) => {
+  e.stopPropagation();
+  fabMenu($("fab-menu").hidden);
+});
+$("fab-menu").addEventListener("click", () => fabMenu(false));
+document.addEventListener("click", (e) => {
+  if (!$("fab-menu").hidden && !$("fab-menu").contains(e.target)) fabMenu(false);
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !$("fab-menu").hidden) {
+    fabMenu(false);
+    $("fab").focus();
+  }
 });
 
 // Files dropped anywhere on the page join the library.
@@ -646,6 +746,7 @@ window.addEventListener("drop", (e) => {
 let removing = null;
 function askRemove(it) {
   removing = it;
+  $("remove-title").textContent = `Remove ${it.name}?`;
   $("remove-text").textContent = `${it.name} (${human(it.size)}) is deleted from this browser's library. The file on your device, if any, is not touched.`;
   $("remove").returnValue = "";
   $("remove").showModal();
@@ -657,7 +758,7 @@ $("remove").addEventListener("close", async () => {
   try {
     await store.remove(it.id);
   } catch (e) {
-    $("library-count").textContent = `${it.name} could not be removed: ${e.message || e}`;
+    note(`${it.name} could not be removed: ${e.message || e}`);
   }
   refresh();
 });
@@ -688,7 +789,7 @@ function drawPick() {
     name.textContent = it.name;
     const info = document.createElement("small");
     const order = picked.indexOf(it.id);
-    info.textContent = order === 0 ? "base" : order > 0 ? `#${order + 1}` : [it.schema, human(it.size)].filter(Boolean).join(" · ");
+    info.textContent = order === 0 ? "base" : order > 0 ? `#${order + 1}` : [shortSchema(it.schema), human(it.size)].filter(Boolean).join(" · ");
     label.append(c, name, info);
     li.append(label);
     list.append(li);
@@ -696,7 +797,7 @@ function drawPick() {
   if (!models.length) {
     const li = document.createElement("li");
     li.style.padding = "12px";
-    li.textContent = "The library has no models yet: open files first.";
+    li.textContent = "The library has no models yet: add files first.";
     list.append(li);
   }
   const base = models.find((m) => m.id === picked[0]);
@@ -709,51 +810,44 @@ function newFederation() {
   $("pick").returnValue = "";
   $("pick").showModal();
 }
-$("new-federation").addEventListener("click", newFederation);
-for (const b of document.querySelectorAll("[data-new-federation]")) b.addEventListener("click", newFederation);
+for (const b of document.querySelectorAll("#new-federation,[data-new-federation]")) b.addEventListener("click", newFederation);
 $("pick").addEventListener("close", () => {
   if ($("pick").returnValue === "go" && picked.length >= 2) location.href = viewLink(picked);
 });
 
-// --- Tabs -----------------------------------------------------------------
+// --- Pages ----------------------------------------------------------------
 
-const TABS = ["library", "federated", "settings"];
-function showTab(name, focus = false) {
-  if (!TABS.includes(name)) name = "library";
-  for (const t of TABS) {
-    const on = t === name;
-    $(`tab-${t}`).setAttribute("aria-selected", String(on));
-    $(`tab-${t}`).tabIndex = on ? 0 : -1;
-    $(`panel-${t}`).hidden = !on;
+const PAGES = ["library", "federated", "settings"];
+function showPage(name) {
+  if (!PAGES.includes(name)) name = "library";
+  for (const p of PAGES) $(`page-${p}`).hidden = p !== name;
+  for (const a of document.querySelectorAll(".nav a[data-page]")) {
+    if (a.dataset.page === name) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
   }
-  if (focus) $(`tab-${name}`).focus();
+  $("fab").hidden = name === "settings";
+  fabMenu(false);
   const hash = name === "library" ? "" : `#${name}`;
   if (location.hash !== hash) history.replaceState(null, "", hash || location.pathname + location.search);
 }
-for (const t of TABS) {
-  $(`tab-${t}`).addEventListener("click", () => showTab(t));
-  $(`tab-${t}`).addEventListener("keydown", (e) => {
-    const i = TABS.indexOf(t);
-    if (e.key === "ArrowRight") showTab(TABS[(i + 1) % TABS.length], true);
-    else if (e.key === "ArrowLeft") showTab(TABS[(i + TABS.length - 1) % TABS.length], true);
-    else return;
-    e.preventDefault();
-  });
-}
-showTab(location.hash.slice(1));
-window.addEventListener("hashchange", () => showTab(location.hash.slice(1)));
+showPage(location.hash.slice(1));
+window.addEventListener("hashchange", () => {
+  showPage(location.hash.slice(1));
+  scrollTo(0, 0);
+});
 
 // --- Settings -------------------------------------------------------------
 
 function drawSettings() {
   settings = loadSettings();
-  for (const el of document.querySelectorAll("[data-setting]")) {
-    const v = settings[el.dataset.setting];
-    if (el.type === "checkbox") el.checked = !!v;
-    else el.value = v ?? "";
+  for (const e of document.querySelectorAll("[data-setting]")) {
+    const v = settings[e.dataset.setting];
+    if (e.type === "checkbox") e.checked = !!v;
+    else e.value = v ?? "";
   }
+  for (const b of document.querySelectorAll("[data-choice]")) b.setAttribute("aria-pressed", String(settings[b.dataset.choice] === b.value));
   const theme = window.ifcforgeTheme?.get() ?? "system";
-  for (const r of document.querySelectorAll('input[name="theme"]')) r.checked = r.value === theme;
+  for (const b of document.querySelectorAll("[data-theme-choice]")) b.setAttribute("aria-pressed", String(b.dataset.themeChoice === theme));
   let bg = null;
   try {
     bg = localStorage.getItem(BACKGROUND);
@@ -761,18 +855,24 @@ function drawSettings() {
   $("background-auto").checked = !bg;
   if (bg && /^#[0-9a-f]{6}$/i.test(bg)) $("background").value = bg;
 }
-for (const el of document.querySelectorAll("[data-setting]")) {
-  el.addEventListener("change", () => {
-    const key = el.dataset.setting;
+for (const e of document.querySelectorAll("[data-setting]")) {
+  e.addEventListener("change", () => {
+    const key = e.dataset.setting;
     let v;
-    if (el.type === "checkbox") v = el.checked;
-    else if (el.type === "number") v = el.value.trim() === "" ? null : Math.max(0, parseInt(el.value, 10) || 0);
-    else v = el.value;
+    if (e.type === "checkbox") v = e.checked;
+    else if (e.type === "number") v = e.value.trim() === "" ? null : Math.max(0, parseInt(e.value, 10) || 0);
+    else v = e.value;
     settings = saveSettings({ [key]: v });
   });
 }
-for (const r of document.querySelectorAll('input[name="theme"]')) {
-  r.addEventListener("change", () => window.ifcforgeTheme?.set(r.value));
+for (const b of document.querySelectorAll("[data-choice]")) {
+  b.addEventListener("click", () => {
+    settings = saveSettings({ [b.dataset.choice]: b.value });
+    drawSettings();
+  });
+}
+for (const b of document.querySelectorAll("[data-theme-choice]")) {
+  b.addEventListener("click", () => window.ifcforgeTheme?.set(b.dataset.themeChoice));
 }
 window.addEventListener("ifcforge-theme", drawSettings);
 function saveBackground(value) {
@@ -790,6 +890,7 @@ $("background-auto").addEventListener("change", () => saveBackground($("backgrou
 async function showSpace() {
   const total = items.reduce((n, it) => n + (it.size || 0), 0);
   const est = await store.space();
+  $("room").textContent = est?.quota ? `${human(total)} / ${human(est.quota)}` : human(total);
   const parts = [`${items.length} ${items.length === 1 ? "file" : "files"}, ${human(total)}, kept in this browser only.`];
   if (est?.quota) parts.push(`This site may use up to ${human(est.quota)} of storage here.`);
   $("storage").textContent = parts.join(" ");

@@ -4,151 +4,180 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>ifcforge - view, check, convert and federate IFC files</title>
 <link rel="icon" type="image/svg+xml" href="ifcforge.svg">
 <script src="theme.js?v=__BUILD__"></script>
 <link rel="stylesheet" href="style.css?v=__BUILD__">
 </head>
 <body>
-<header class="topbar">
-  <div class="topbar-in">
-    <a class="brand" href="index.html" aria-label="ifcforge, the library"><img src="ifcforge.svg" alt=""><span>ifcforge</span></a>
-    <div class="search">
-      <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M8.5 3a5.5 5.5 0 0 1 4.23 9.02l4.12 4.13a.5.5 0 0 1-.63.76l-.07-.06-4.13-4.12A5.5 5.5 0 1 1 8.5 3Zm0 1a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9Z"/></svg>
-      <input id="search" type="search" placeholder="Search the library" aria-label="Search the library" autocomplete="off">
-    </div>
-    <nav class="topnav" aria-label="Pages">
-      <a href="index.html" aria-current="page">Library</a>
-      <a href="view.html">Viewer</a>
-      <a href="embed.html">Embed</a>
-      <a href="coverage.html">Coverage</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="index.html" aria-label="ifcforge, the library"><img src="ifcforge.svg" alt=""><span class="brand-name">ifcforge</span><span class="brand-tag">openBIM, in this browser</span></a>
+    <nav class="nav" aria-label="Pages">
+      <a href="#library" data-page="library" aria-current="page" title="Library"><svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 4.5h4v13h-4zM9.5 4.5h4v13h-4zM15.2 5.6l3.3-.8 2.6 12.3-3.3.8z"/></svg><span>Library</span></a>
+      <a href="#federated" data-page="federated" title="Federated"><svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M11 3.5 19 8l-8 4.5L3 8zM3 11.5 11 16l8-4.5M3 15l8 4.5 8-4.5"/></svg><span>Federated</span></a>
+      <a href="view.html" title="Viewer"><svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M11 2.8 18.5 7v8.2L11 19.4l-7.5-4.2V7zM3.5 7 11 11.2 18.5 7M11 11.2v8.2"/></svg><span>Viewer</span></a>
+      <a href="embed.html" title="Embed"><svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 6.5 3 11l4.5 4.5M14.5 6.5 19 11l-4.5 4.5M12.5 4.5l-3 13"/></svg><span>Embed</span></a>
+      <a href="coverage.html" title="Coverage"><svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 18.5v-7M9 18.5V4M14 18.5v-9M19 18.5V7.5"/></svg><span>Coverage</span></a>
+      <a href="#settings" data-page="settings" title="Settings"><svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3.5 6.5h9M16.5 6.5h2M14.5 4.5v4M3.5 11h3M10.5 11h8M8.5 9v4M3.5 15.5h10M17.5 15.5h1M15.5 13.5v4"/></svg><span>Settings</span></a>
     </nav>
-    <div class="actions">
-      <button id="open" class="primary" title="Add IFC files to the library: STEP, ifcXML, ifcZIP or IFC5 (IFCX). You can also drop them on the page.">
-        <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M4.5 3A2.5 2.5 0 0 0 2 5.5v9A2.5 2.5 0 0 0 4.5 17h11a2.5 2.5 0 0 0 2.5-2.5v-7A2.5 2.5 0 0 0 15.5 5H9.7L8.14 3.44A1.5 1.5 0 0 0 7.08 3H4.5ZM3 5.5C3 4.67 3.67 4 4.5 4h2.59c.13 0 .26.05.35.15L8.29 5 6.44 6.85a.5.5 0 0 1-.35.15H3V5.5ZM3 8h3.09c.4 0 .78-.16 1.06-.44L9.7 6h5.79c.83 0 1.5.67 1.5 1.5v7c0 .83-.67 1.5-1.5 1.5h-11A1.5 1.5 0 0 1 3 14.5V8Z"/></svg>
-        <span class="long">Open files</span>
-      </button>
-      <input id="file" type="file" multiple hidden accept=".ifc,.ifcxml,.ifczip,.ifcx,.xml,.zip,.stp,.step,.p21">
-      <button id="theme" class="icon-btn" type="button"></button>
-    </div>
+    <a class="room" id="room" href="#settings" title="The space the library takes in this browser"></a>
+    <button id="theme" class="icon-btn" type="button"></button>
   </div>
 </header>
+
 <main>
-  <div class="page-head">
-    <div>
-      <h1>View, check, convert and federate IFC files</h1>
-      <p class="muted">IFC2x3, IFC4, IFC4.3 and every other version, in STEP, ifcXML, ifcZIP or IFC5 (IFCX). Everything runs in this browser with WebAssembly: your files are kept here, in the library, and never sent anywhere.</p>
-    </div>
-  </div>
-
-  <div class="tabs" role="tablist" aria-label="Sections">
-    <button id="tab-library" role="tab" aria-selected="true" aria-controls="panel-library">Library<span class="n" id="n-library"></span></button>
-    <button id="tab-federated" role="tab" aria-selected="false" aria-controls="panel-federated" tabindex="-1">Federated<span class="n" id="n-federated"></span></button>
-    <button id="tab-settings" role="tab" aria-selected="false" aria-controls="panel-settings" tabindex="-1">Settings</button>
-  </div>
-
-  <section id="panel-library" role="tabpanel" aria-labelledby="tab-library">
-    <div class="toolbar">
-      <span class="count" id="library-count" role="status"></span>
-      <span class="spacer"></span>
-      <button id="federate-selected" disabled title="Merge the models selected into one, in the viewer">Federate selected</button>
-    </div>
-    <div id="library-list" class="list" hidden></div>
-    <div id="library-empty" class="empty-state" hidden>
-      <h2>Your library is empty</h2>
-      <p>Open IFC files to keep them here: view them in 3D, check them against their schema and the buildingSMART rules, save them in another format or IFC version, and federate the models of one project into one.</p>
-      <div class="actions">
-        <button class="primary" data-open>Open files</button>
-        <button id="sample">Add a sample building</button>
+  <section id="page-library" aria-labelledby="library-title">
+    <div class="page-heading">
+      <div>
+        <h2 class="eyebrow" id="library-eyebrow">In this browser</h2>
+        <h1 class="page-title" id="library-title">Library</h1>
+        <p class="page-lead">IFC models kept in this browser and never sent anywhere: view them in 3D, check them with the report, save them in another format or IFC version. Drop files anywhere on the page to add them.</p>
       </div>
-      <p class="muted small">Or drop files anywhere on this page.</p>
+      <div class="page-tools" id="library-tools" hidden>
+        <label class="search"><svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M8.5 3a5.5 5.5 0 0 1 4.23 9.02l4.12 4.13a.5.5 0 0 1-.63.76l-.07-.06-4.13-4.12A5.5 5.5 0 1 1 8.5 3Zm0 1a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9Z"/></svg><input id="search" type="search" placeholder="Search the library" aria-label="Search the library" autocomplete="off"></label>
+        <button id="federate-selected" class="primary" hidden title="Merge the models selected into one, in the viewer"></button>
+      </div>
+    </div>
+    <p id="library-note" class="message" role="status" hidden></p>
+    <ul id="library-list" class="cards" hidden></ul>
+    <div id="library-empty" class="panel empty" hidden>
+      <div class="empty-art" aria-hidden="true"><i></i><i></i><i></i><b><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></b></div>
+      <div class="empty-copy">
+        <h2>Nothing is kept in this browser yet</h2>
+        <p>The + button at the bottom right adds models; files can also be dropped anywhere on the page.</p>
+        <ul class="ways">
+          <li><button type="button" data-open><span class="ico"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M5 2.5h6.5L15 6v11.5H5zM11.5 2.5V6H15M10 9v6M7 12h6"/></svg></span><b>Add files</b><span>IFC models in STEP, ifcXML, ifcZIP or IFC5 (IFCX), one or several at once. Each is kept here, ready offline.</span></button></li>
+          <li><button type="button" data-sample><span class="ico"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M4 17.5V6l6-3.5L16 6v11.5zM8 17.5v-4h4v4M7 8h1.5M11.5 8H13M7 11h1.5M11.5 11H13"/></svg></span><b>Add a sample building</b><span>An office building of ten storeys, 1,157 products, written with ifcforge's authoring API.</span></button></li>
+          <li><button type="button" onclick="location.href='coverage.html'"><span class="ico"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M3.5 3.5h5v5h-5zM11.5 3.5h5v5h-5zM3.5 11.5h5v5h-5zM11.5 11.5h5v5h-5z"/></svg></span><b>Versions and formats</b><span>Every IFC version from IFC 1.5.1 to IFC4.4, and what is read, checked and converted.</span></button></li>
+        </ul>
+      </div>
     </div>
   </section>
 
-  <section id="panel-federated" role="tabpanel" aria-labelledby="tab-federated" hidden>
-    <div class="toolbar">
-      <span class="count" id="federated-count" role="status"></span>
-      <span class="spacer"></span>
-      <button id="new-federation" class="primary">New federation</button>
+  <section id="page-federated" aria-labelledby="federated-title" hidden>
+    <div class="page-heading">
+      <div>
+        <h2 class="eyebrow" id="federated-eyebrow">Federated</h2>
+        <h1 class="page-title" id="federated-title">Federated models</h1>
+        <p class="page-lead">The models of one project (architecture, structure, services) merged into one: the first is the base, whose project, units and coordinates the others take. What is the same in several is written once.</p>
+      </div>
+      <div class="page-tools"><button id="new-federation" class="primary">New federation</button></div>
     </div>
-    <div id="federated-list" class="list" hidden></div>
-    <div id="federated-empty" class="empty-state" hidden>
-      <h2>No federated models yet</h2>
-      <p>Choose the models of one project (architecture, structure, services) to merge them into one: the first is the base, whose project, units and coordinates the others take. Keep the result here to view, check or save it like any model.</p>
-      <div class="actions"><button class="primary" data-new-federation>New federation</button></div>
+    <ul id="federated-list" class="cards" hidden></ul>
+    <div id="federated-empty" class="panel empty" hidden>
+      <div class="empty-art" aria-hidden="true"><i></i><i></i><i></i><b><svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M11 3.5 19 8l-8 4.5L3 8zM3 11.5 11 16l8-4.5M3 15l8 4.5 8-4.5"/></svg></b></div>
+      <div class="empty-copy">
+        <h2>No federated model yet</h2>
+        <p>Federate the models of the library from here, or select them on their cards in the library.</p>
+        <ul class="ways">
+          <li><button type="button" data-new-federation><span class="ico"><svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M11 3.5 19 8l-8 4.5L3 8zM3 11.5 11 16l8-4.5M3 15l8 4.5 8-4.5"/></svg></span><b>New federation</b><span>Choose two models or more; the viewer asks how to merge them (by GlobalId, by name and place, by geometry) and shows the result.</span></button></li>
+          <li><button type="button" onclick="location.href='view.html'"><span class="ico"><svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M11 2.8 18.5 7v8.2L11 19.4l-7.5-4.2V7zM3.5 7 11 11.2 18.5 7M11 11.2v8.2"/></svg></span><b>Keep it in the library</b><span>In the viewer, “Keep in the library” writes the federated model here, with the names of its models, to view, check or save it like any model.</span></button></li>
+        </ul>
+      </div>
     </div>
   </section>
 
-  <section id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
-    <div class="settings">
-      <section class="panel" aria-labelledby="set-look">
-        <h2 id="set-look">Appearance</h2>
-        <div class="radio-row" role="radiogroup" aria-labelledby="set-look">
-          <label class="check"><input type="radio" name="theme" value="system"> As the system</label>
-          <label class="check"><input type="radio" name="theme" value="light"> Light</label>
-          <label class="check"><input type="radio" name="theme" value="dark"> Dark</label>
+  <section id="page-settings" aria-labelledby="settings-title" hidden>
+    <div class="page-heading">
+      <div>
+        <h2 class="eyebrow">Kept in this browser</h2>
+        <h1 class="page-title" id="settings-title">Settings</h1>
+        <p class="page-lead">What the viewer, the check and the conversion start from. The viewer's own options are kept here too when you change them there.</p>
+      </div>
+    </div>
+    <section class="panel" aria-labelledby="set-general">
+      <h2 class="section-title" id="set-general">General</h2>
+      <div class="settings">
+        <div class="setting">
+          <span class="setting-label" id="theme-label">Theme</span>
+          <div class="segmented" role="group" aria-labelledby="theme-label">
+            <button type="button" data-theme-choice="system">As the system</button>
+            <button type="button" data-theme-choice="light">Light</button>
+            <button type="button" data-theme-choice="dark">Dark</button>
+          </div>
+          <p class="setting-note">The button at the end of every page's bar goes through the three.</p>
         </div>
-      </section>
-      <section class="panel" aria-labelledby="set-viewer">
-        <h2 id="set-viewer">Viewer</h2>
-        <div class="grid">
-          <label class="field"><span>Coordinates</span>
-            <select data-setting="coordinates">
-              <option value="map">Map, when the model is georeferenced</option>
-              <option value="project">Project</option>
-            </select>
-          </label>
-          <div class="field"><span>Background</span>
-            <label class="check"><input id="background" type="color" value="#ffffff" aria-label="Background colour"> <input id="background-auto" type="checkbox" checked> Follow the light or dark theme</label>
+        <label class="setting field">
+          <span class="setting-label">Memory budget (MiB)</span>
+          <input type="number" min="0" step="1" placeholder="No limit" data-setting="memory">
+          <p class="setting-note">For the structures that grow with the file; the rest is spilled to the browser's private storage. A WebAssembly module cannot use more than 4 GiB: for large files, 512.</p>
+        </label>
+        <div class="setting">
+          <span class="setting-label">Storage</span>
+          <p class="setting-note" id="storage"></p>
+        </div>
+      </div>
+    </section>
+    <section class="panel" aria-labelledby="set-viewer">
+      <h2 class="section-title" id="set-viewer">Viewer</h2>
+      <div class="settings">
+        <div class="setting">
+          <span class="setting-label" id="coord-label">Coordinates</span>
+          <div class="segmented" role="group" aria-labelledby="coord-label">
+            <button type="button" data-choice="coordinates" value="map">Map</button>
+            <button type="button" data-choice="coordinates" value="project">Project</button>
+          </div>
+          <p class="setting-note">Map: the conversion to the model's coordinate system, when it is georeferenced.</p>
+        </div>
+        <div class="setting">
+          <span class="setting-label">Background</span>
+          <div style="display:flex;align-items:center;gap:12px">
+            <input id="background" type="color" value="#ffffff" aria-label="Background colour">
+            <label class="check"><input id="background-auto" type="checkbox" checked> Follow the light or dark theme</label>
           </div>
         </div>
-        <div class="stack" style="margin-top:12px">
+        <div class="setting">
+          <span class="setting-label">Shown</span>
           <label class="check"><input type="checkbox" data-setting="openings"> Cut openings</label>
-          <label class="check"><input type="checkbox" data-setting="spaces"> Show spaces and zones</label>
-          <label class="check"><input type="checkbox" data-setting="drawings"> Show annotations, texts and lights</label>
+          <label class="check"><input type="checkbox" data-setting="spaces"> Spaces and zones</label>
+          <label class="check"><input type="checkbox" data-setting="drawings"> Annotations, texts and lights</label>
         </div>
-      </section>
-      <section class="panel" aria-labelledby="set-check">
-        <h2 id="set-check">Check</h2>
-        <div class="stack">
+      </div>
+    </section>
+    <section class="panel" aria-labelledby="set-check">
+      <h2 class="section-title" id="set-check">Check and conversion</h2>
+      <div class="settings">
+        <div class="setting">
+          <span class="setting-label">Check</span>
           <label class="check"><input type="checkbox" data-setting="rules"> Evaluate the rules of the schema</label>
-          <label class="check"><input type="checkbox" data-setting="buildingsmart"> Run the buildingSMART rules (implementer agreements, industry practices)</label>
-          <label class="check"><input type="checkbox" data-setting="geometry"> Mesh the geometry (items not converted, open or inside-out solids, repairs)</label>
+          <label class="check"><input type="checkbox" data-setting="buildingsmart"> Run the buildingSMART rules</label>
+          <label class="check"><input type="checkbox" data-setting="geometry"> Mesh the geometry</label>
           <label class="check"><input type="checkbox" data-setting="strict"> Strict reading (stop at the first deviation from ISO 10303-21)</label>
         </div>
-      </section>
-      <section class="panel" aria-labelledby="set-convert">
-        <h2 id="set-convert">Save in another format or version</h2>
-        <label class="check"><input type="checkbox" data-setting="validate"> Validate the result (schema and rules)</label>
-      </section>
-      <section class="panel" aria-labelledby="set-memory">
-        <h2 id="set-memory">Memory and storage</h2>
-        <div class="grid">
-          <label class="field"><span>Memory budget (MiB)</span>
-            <input type="number" min="0" step="1" placeholder="No limit" data-setting="memory">
-            <small>Memory for the structures that grow with the file; the rest is spilled to browser storage (OPFS). Empty: no limit.</small>
-          </label>
-          <div class="field"><span>Library</span>
-            <p id="storage" class="muted" style="margin:0"></p>
-          </div>
+        <div class="setting">
+          <span class="setting-label">Save in another format or version</span>
+          <label class="check"><input type="checkbox" data-setting="validate"> Validate the result (schema and rules)</label>
+          <p class="setting-note">Every instance is converted; a report lists every change.</p>
         </div>
-      </section>
-    </div>
+      </div>
+    </section>
   </section>
 
-  <footer>ifcforge <span id="version"></span> &middot; <a href="coverage.html">coverage of the standard</a> &middot; <a href="https://github.com/dinopierro/ifcforge">source code</a> &middot; AGPL-3.0-only</footer>
+  <footer>ifcforge <span id="version" class="mono"></span> &middot; <a href="coverage.html">coverage of the standard</a> &middot; <a href="https://github.com/dinopierro/ifcforge">source code</a> &middot; AGPL-3.0-only</footer>
 </main>
+
+<button id="fab" class="fab" type="button" aria-label="Add" aria-expanded="false" aria-controls="fab-menu" title="Add"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+<div id="fab-menu" class="fab-menu" hidden>
+  <button type="button" data-open><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M5 2.5h6.5L15 6v11.5H5zM11.5 2.5V6H15M10 9v6M7 12h6"/></svg>Add files</button>
+  <button type="button" data-sample><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M4 17.5V6l6-3.5L16 6v11.5zM8 17.5v-4h4v4M7 8h1.5M11.5 8H13M7 11h1.5M11.5 11H13"/></svg>Add a sample building</button>
+  <button type="button" data-new-federation><svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M11 3.5 19 8l-8 4.5L3 8zM3 11.5 11 16l8-4.5M3 15l8 4.5 8-4.5"/></svg>New federation</button>
+</div>
+<input id="file" type="file" multiple hidden accept=".ifc,.ifcxml,.ifczip,.ifcx,.xml,.zip,.stp,.step,.p21">
 
 <dialog id="task" class="sheet" aria-labelledby="task-title">
   <div class="sheet-head">
-    <h2 id="task-title">Check</h2>
+    <div>
+      <p class="eyebrow" id="task-kind">Check</p>
+      <h2 id="task-title">Check</h2>
+      <p id="task-file" class="mono muted small" style="margin:0"></p>
+    </div>
     <button id="task-close" class="icon-btn" aria-label="Close" title="Close">
       <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M4.15 4.15a.5.5 0 0 1 .7 0L10 9.29l5.15-5.14a.5.5 0 0 1 .7.7L10.71 10l5.14 5.15a.5.5 0 0 1-.7.7L10 10.71l-5.15 5.14a.5.5 0 0 1-.7-.7L9.29 10 4.15 4.85a.5.5 0 0 1 0-.7Z"/></svg>
     </button>
   </div>
   <div class="sheet-body">
-    <p id="task-file" class="muted" style="margin:0 0 12px"></p>
     <section id="opt-convert" class="panel" hidden aria-label="Options">
       <div class="grid">
         <label class="field">
@@ -171,32 +200,32 @@
           <small>Another version migrates every instance and reports every change: what was renamed, what changed type and what could not be carried over.</small>
         </label>
       </div>
-      <div class="grid" style="margin-top:12px">
+      <div class="grid" style="margin-top:16px">
         <label class="check"><input id="validate" type="checkbox"> Validate the result (schema and rules)</label>
       </div>
     </section>
     <section id="opt-check" class="panel" hidden aria-label="Options">
-      <p class="muted" id="check-options" style="margin:0 0 12px"></p>
+      <p class="muted" id="check-options" style="margin:0 0 14px"></p>
       <label class="field">
         <span>Schema file (optional)</span>
         <input id="schema" type="file" accept=".exp">
         <small>An EXPRESS file to validate against instead of the schema the file declares.</small>
       </label>
     </section>
-    <div class="actions">
-      <button id="run" class="primary">Check</button>
-      <span id="status" class="muted" role="status" style="align-self:center"></span>
+    <div class="actions" style="margin-top:16px">
+      <button id="run" class="primary big">Check</button>
+      <span id="status" role="status" style="align-self:center"></span>
     </div>
 
     <section id="result" class="panel" hidden aria-labelledby="result-title">
-      <h2 id="result-title">Result</h2>
+      <h2 class="section-title" id="result-title" style="margin-bottom:14px">Result</h2>
       <div id="verdict" class="verdict"></div>
       <div class="actions">
         <button id="save-output" class="primary" hidden>Download</button>
         <button id="keep-output" hidden>Keep in the library</button>
         <button id="open-html">Open the report</button>
-        <button id="save-html">Download the HTML report</button>
-        <button id="save-json">Download the JSON report</button>
+        <button id="save-html" class="subtle">HTML report</button>
+        <button id="save-json" class="subtle">JSON report</button>
       </div>
       <iframe id="report" title="Report"></iframe>
     </section>
@@ -204,8 +233,8 @@
     <section id="progress" class="panel" hidden aria-labelledby="progress-title">
       <div class="progress-head">
         <span id="overall-icon" class="spinner" aria-hidden="true"></span>
-        <h2 id="progress-title">Progress</h2>
-        <span id="overall" class="muted" aria-live="polite"></span>
+        <h2 class="section-title" id="progress-title">Progress</h2>
+        <span id="overall" aria-live="polite"></span>
       </div>
       <ol id="stages"></ol>
     </section>
@@ -231,12 +260,13 @@
     <p id="remove-text" style="margin:0"></p>
     <div class="actions">
       <button value="cancel" formnovalidate autofocus>Keep it</button>
-      <button id="remove-go" value="go" class="primary danger">Remove</button>
+      <button id="remove-go" value="go" class="danger">Remove</button>
     </div>
   </form>
 </dialog>
 
 <div id="dropping" class="dropping" hidden><div>Drop the files to add them to the library</div></div>
+<div id="thumbs" aria-hidden="true" style="position:fixed;left:0;top:0;width:640px;height:360px;overflow:hidden;opacity:0;pointer-events:none;z-index:-1"></div>
 <script type="module" src="app.js"></script>
 </body>
 </html>

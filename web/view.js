@@ -684,6 +684,7 @@ function hideLoader() {
 }
 
 function loaderError(message) {
+  finishThumb();
   clearTimeout(loading.timer);
   const box = $("loader");
   box.hidden = false;
@@ -1196,6 +1197,8 @@ function onMessage(event) {
       }
     }
     if (!userMoved) fit();
+    figures = { products: m.products, triangles: m.triangles };
+    if (libraryIds) setTimeout(keepPicture, 300);
     hideLoader();
     loadTree();
     $("save").hidden = embedded && !params.has("save");
@@ -1206,7 +1209,8 @@ function onMessage(event) {
     keeping = false;
     const sources = sceneFiles.map((f) => f.name);
     const fed = federation ? { spatial: federation.spatial, elements: federation.elements, tolerance: federation.tolerance } : null;
-    store.add(new File([m.file], m.name), { kind: "federation", sources, options: fed }).then(
+    const thumb = picture();
+    store.add(new File([m.file], m.name), { kind: "federation", sources, options: fed, ...(figures || {}), ...(thumb ? { thumb } : {}) }, true).then(
       () => {
         status(`kept ${m.name} in the library (${(m.file.size / 1048576).toFixed(1)} MiB)`);
         $("keep").textContent = "Kept in the library";
@@ -1973,9 +1977,93 @@ $("keep").addEventListener("click", () => {
   }
 }
 
+/// The models of the library shown (`?lib=`), and the figures of the scene.
+let libraryIds = null;
+let figures = null;
+const thumbMode = params.has("thumb") && window.parent !== window;
+
+/// A picture of the scene for the library's card (640 × 360, WebP or PNG,
+/// drawn at twice that and cropped to the model),
+/// with a transparent ground: drawn on black and on white, the difference
+/// gives each pixel's coverage, so it suits the light and the dark theme.
+function picture(w = 1280, h = 720) {
+  if (!renderer || !products.length) return null;
+  const saved = background;
+  const grab = (bg) => {
+    background = bg;
+    draw();
+    const c = document.createElement("canvas");
+    c.width = w;
+    c.height = h;
+    const x = c.getContext("2d", { willReadFrequently: true });
+    const s = Math.max(w / canvas.width, h / canvas.height);
+    const sw = w / s, sh = h / s;
+    x.drawImage(canvas, (canvas.width - sw) / 2, (canvas.height - sh) / 2, sw, sh, 0, 0, w, h);
+    return [c, x, x.getImageData(0, 0, w, h)];
+  };
+  try {
+    const [, , black] = grab([0, 0, 0]);
+    const [c, x, white] = grab([1, 1, 1]);
+    background = saved;
+    draw();
+    const out = x.createImageData(w, h);
+    const k = black.data, wh = white.data, o = out.data;
+    for (let i = 0; i < o.length; i += 4) {
+      const a = 1 - (wh[i] - k[i] + wh[i + 1] - k[i + 1] + wh[i + 2] - k[i + 2]) / 765;
+      if (a <= 0.004) continue;
+      o[i] = Math.min(255, k[i] / a);
+      o[i + 1] = Math.min(255, k[i + 1] / a);
+      o[i + 2] = Math.min(255, k[i + 2] / a);
+      o[i + 3] = Math.round(a * 255);
+    }
+    x.putImageData(out, 0, 0);
+    // Cropped to what is drawn, centred with a margin, at half the size.
+    let x0 = w, y0 = h, x1 = -1, y1 = -1;
+    for (let y = 0; y < h; y++) {
+      for (let i = y * w * 4 + 3, xx = 0; xx < w; xx++, i += 4) {
+        if (o[i] > 8) {
+          if (xx < x0) x0 = xx;
+          if (xx > x1) x1 = xx;
+          if (y < y0) y0 = y;
+          if (y > y1) y1 = y;
+        }
+      }
+    }
+    if (x1 < 0) return null;
+    const tw = w / 2, th = h / 2;
+    const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+    const k2 = Math.min((tw * 0.86) / bw, (th * 0.84) / bh);
+    const t = document.createElement("canvas");
+    t.width = tw;
+    t.height = th;
+    const tx = t.getContext("2d");
+    tx.imageSmoothingQuality = "high";
+    tx.drawImage(c, x0, y0, bw, bh, (tw - bw * k2) / 2, (th - bh * k2) / 2, bw * k2, bh * k2);
+    const webp = t.toDataURL("image/webp", 0.86);
+    return webp.startsWith("data:image/webp") ? webp : t.toDataURL("image/png");
+  } catch {
+    background = saved;
+    return null;
+  }
+}
+
+/// Keeps the picture and the figures of a model of the library shown alone.
+function keepPicture() {
+  if (embedded && !thumbMode) return;
+  if (!libraryIds || libraryIds.length !== 1 || federation) return finishThumb();
+  const thumb = picture();
+  const changes = { ...(figures || {}) };
+  if (thumb) changes.thumb = thumb;
+  store.update(libraryIds[0], changes).catch(() => {}).finally(finishThumb);
+}
+function finishThumb() {
+  if (thumbMode) window.parent.postMessage({ type: "ifcforge-thumb" }, location.origin);
+}
+
 /// Models of the library (`?lib=id,id`): one is opened, several are
 /// federated after asking how.
 async function openLibrary(ids) {
+  libraryIds = ids;
   $("empty").hidden = true;
   $("bar").hidden = false;
   status("Reading the library");
@@ -1995,7 +2083,7 @@ async function openLibrary(ids) {
   }
 }
 
-if (params.get("lib") && !embedded) openLibrary(params.get("lib").split(",").filter(Boolean));
+if (params.get("lib") && (!embedded || thumbMode)) openLibrary(params.get("lib").split(",").filter(Boolean));
 else if (params.get("src")) openAddress(params.get("src"));
 matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", redraw);
 window.addEventListener("ifcforge-theme", redraw);

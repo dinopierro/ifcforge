@@ -4,7 +4,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>ifcforge - the IFC viewer on any site</title>
 <link rel="icon" type="image/svg+xml" href="ifcforge.svg">
 <script src="theme.js?v=__BUILD__"></script>
@@ -12,11 +12,9 @@
 <style>
 pre.snippet{position:relative;margin:0;white-space:pre-wrap;overflow-wrap:anywhere;padding:14px 16px;background:var(--bg);border:1px solid var(--line);border-radius:var(--radius);overflow-x:auto;font-size:13.5px;line-height:1.5}
 .snippet-bar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:12px 0}
-.snippet-bar input[type=color]{width:44px;height:32px;padding:0 2px;border:1px solid var(--line);border-radius:6px;background:var(--bg)}
-.snippet-bar input[type=text]{flex:1;min-width:200px;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);font:inherit}
-ifc-viewer{height:520px;margin-top:16px;border-radius:var(--radius);overflow:hidden}
-a.button{display:inline-flex;align-items:center;min-height:32px;padding:5px 12px;border:1px solid var(--stroke);border-radius:var(--radius);background:var(--card);color:var(--fg);font-weight:600;text-decoration:none;white-space:nowrap}
-a.button:hover{background:var(--hover)}
+.snippet-bar input[type=color]{width:44px;height:40px;padding:0 2px;border:1px solid var(--line);border-radius:6px;background:var(--bg)}
+.snippet-bar input[type=text]{flex:1;min-width:200px;min-height:40px;padding:0 12px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);font:inherit}
+ifc-viewer{height:520px;margin-top:16px;border-radius:10px;overflow:hidden;border:1px solid var(--line)}
 @media (max-width:700px){ifc-viewer{height:380px}.address-row{flex-wrap:wrap}}
 table.attrs{width:100%;border-collapse:collapse;font-size:14px}
 table.attrs th,table.attrs td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
@@ -26,23 +24,26 @@ code{font-size:13px}
 <script src="embed.js?v=__BUILD__"></script>
 </head>
 <body>
-<header class="topbar">
-  <div class="topbar-in">
-    <a class="brand" href="index.html" aria-label="ifcforge, the library"><img src="ifcforge.svg" alt=""><span>ifcforge</span></a>
-    <nav class="topnav" aria-label="Pages">
-      <a href="index.html">Library</a>
-      <a href="view.html">Viewer</a>
-      <a href="embed.html" aria-current="page">Embed</a>
-      <a href="coverage.html">Coverage</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="index.html" aria-label="ifcforge, the library"><img src="ifcforge.svg" alt=""><span class="brand-name">ifcforge</span><span class="brand-tag">openBIM, in this browser</span></a>
+    <nav class="nav" aria-label="Pages">
+      <a href="index.html" title="Library"><svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 4.5h4v13h-4zM9.5 4.5h4v13h-4zM15.2 5.6l3.3-.8 2.6 12.3-3.3.8z"/></svg><span>Library</span></a>
+      <a href="index.html#federated" title="Federated"><svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M11 3.5 19 8l-8 4.5L3 8zM3 11.5 11 16l8-4.5M3 15l8 4.5 8-4.5"/></svg><span>Federated</span></a>
+      <a href="view.html" title="Viewer"><svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M11 2.8 18.5 7v8.2L11 19.4l-7.5-4.2V7zM3.5 7 11 11.2 18.5 7M11 11.2v8.2"/></svg><span>Viewer</span></a>
+      <a href="embed.html" aria-current="page" title="Embed"><svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 6.5 3 11l4.5 4.5M14.5 6.5 19 11l-4.5 4.5M12.5 4.5l-3 13"/></svg><span>Embed</span></a>
+      <a href="coverage.html" title="Coverage"><svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 18.5v-7M9 18.5V4M14 18.5v-9M19 18.5V7.5"/></svg><span>Coverage</span></a>
+      <a href="index.html#settings" title="Settings"><svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3.5 6.5h9M16.5 6.5h2M14.5 4.5v4M3.5 11h3M10.5 11h8M8.5 9v4M3.5 15.5h10M17.5 15.5h1M15.5 13.5v4"/></svg><span>Settings</span></a>
     </nav>
-    <div class="actions"><button id="theme" class="icon-btn" type="button"></button></div>
+    <button id="theme" class="icon-btn" type="button"></button>
   </div>
 </header>
 <main>
-  <div class="page-head">
+  <div class="page-heading">
     <div>
-      <h1>The viewer, on any site</h1>
-      <p class="muted">Show an IFC file in 3D from its link, and put the same viewer on your own pages with two lines of HTML: walls, openings, colours and textures, in the model's real-world position when it is georeferenced. The visitor's browser reads the file with WebAssembly; it is sent to no server.</p>
+      <p class="eyebrow">Embed</p>
+      <h1 class="page-title">The viewer, on any site</h1>
+      <p class="page-lead">Show an IFC file in 3D from its link, and put the same viewer on your own pages with two lines of HTML: walls, openings, colours and textures, in the model's real-world position when it is georeferenced. The visitor's browser reads the file with WebAssembly; it is sent to no server.</p>
     </div>
   </div>
 

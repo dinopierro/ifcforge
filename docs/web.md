@@ -19,16 +19,16 @@ Supported browsers: current Chrome, Edge, Firefox and Safari (WebAssembly, Web W
 
 ## The library
 
-The first page is the library: the models kept in this browser, the federated models, and the settings, under a bar with the application's name, a search box and *Open files*.
+The first page is the library. The bar at the top of every page has the application's name and the pages (*Library*, *Federated*, *Viewer*, *Embed*, *Coverage*, *Settings*), the space the library takes, and the theme button; on a narrow screen the pages are icons.
 
-- **Open files** (or drop them anywhere on the page) adds them to the library. Each one is stored in the browser's own storage (IndexedDB), for this site only, and stays there across visits until it is removed: nothing is uploaded. The browser is asked to keep this storage when space runs low. *Add a sample building*, on an empty library, adds the office building of the examples.
-- Each model shows its format, IFC version, size, when it was added, and the verdict of its last check. Its buttons:
-  - **View** opens it in the [viewer](#view-a-file-in-3d).
+- **The + button** at the bottom right adds files (or drop them anywhere on the page), the sample building (the office building of the examples), or starts a new federation. Each file is stored in the browser's own storage (IndexedDB), for this site only, and stays there across visits until it is removed: nothing is uploaded. The browser is asked to keep this storage when space runs low. A file written by the application itself (a conversion or a federation kept in the library) is first copied to a file of its own in the browser's private storage (OPFS), so that a later conversion cannot change it.
+- Each model is a card: a picture of the model, its format and IFC version, the verdict of its last check, its name, where it came from or when it was added, and its figures (size, products, triangles). The picture and the figures are taken by the viewer when the model is shown, with a transparent ground that suits both themes; for a model just added, the library has the viewer draw them in a hidden frame, one model at a time (files up to 256 MB). Its buttons:
+  - **View** (or the picture) opens it in the [viewer](#view-a-file-in-3d).
   - **Check** checks it against its schema and the buildingSMART rules, with the report (see [Check a model](#check-a-model)).
   - **Save as…** writes it in another format or IFC version (see [Save in another format or version](#save-in-another-format-or-version)).
   - The bin removes it from the library, after asking; the file on the device it came from is not touched.
 - The search box filters the models by name, IFC version, or the models a federated one came from.
-- Select two models or more and **Federate selected** to merge them (see [Federated models](#federated-models)).
+- The round mark at the bottom right of a picture selects the model; with two or more selected, **Federate N selected** merges them (see [Federated models](#federated-models)).
 
 ## Check a model
 
@@ -59,13 +59,13 @@ The first time a schema is needed, the page downloads it from its pinned buildin
 
 ## Federated models
 
-The *Federated* tab lists the federated models of the library. *New federation* asks for two models or more (the first chosen is the base), and *Federate selected* in the library does the same with the models selected. The viewer then asks how to merge them (see [Federate several models](#federate-several-models)) and shows the result; **Keep in the library** in its bar writes the federated model (STEP, in the base's IFC version) to the *Federated* tab, with the names of its models and the options used. There it is viewed, checked and saved in another format or version like any model.
+The *Federated* page lists the federated models of the library. *New federation* asks for two models or more (the first chosen is the base), and *Federate selected* in the library does the same with the models selected. The viewer then asks how to merge them (see [Federate several models](#federate-several-models)) and shows the result; **Keep in the library** in its bar writes the federated model (STEP, in the base's IFC version) to the *Federated* page, with its picture, the names of its models and the options used. There it is viewed, checked and saved in another format or version like any model.
 
 ## Settings
 
-The *Settings* tab keeps, in this browser, what the viewer, the check and the conversion start from:
+The *Settings* page keeps, in this browser, what the viewer, the check and the conversion start from:
 
-- *Appearance*: the theme, as the system's, light or dark; the button at the end of every page's bar goes through the three.
+- *General*: the theme, as the system's, light or dark; the button at the end of every page's bar goes through the three.
 - *Viewer*: map or project coordinates, cutting openings, spaces and zones, annotations, and the background (a colour, or following the theme). Changed in the viewer's own options, they are kept here too.
 - *Check*: the rules of the schema (WHERE, UNIQUE, inverse, global rules and derived attributes), the buildingSMART rules ([the rules](rules.md)), meshing the geometry (for the geometry section of [the report](report.md#geometry)), strict reading (stop at the first deviation from ISO 10303-21).
 - *Save in another format or version*: whether the result is validated.
@@ -221,6 +221,6 @@ Under the viewer on the home page, *Address of an IFC file* shows any other mode
 
 ## How it works
 
-- `index.html`, `app.js` and `style.css` are the library; `store.js` keeps its files in IndexedDB, `settings.js` the settings in `localStorage`, `theme.js` sets the theme before a page is drawn (the colours, sizes and controls follow Fluent 2, in plain CSS); `worker.js` runs the module in a Web Worker so that the page stays responsive. `convert.js` (conversion) and `view-worker.js` (the viewer) share `engine.js`, which loads the module of the JavaScript binding and downloads the schemas.
+- `index.html`, `app.js` and `style.css` are the library; `store.js` keeps its files in IndexedDB, `settings.js` the settings in `localStorage`, `theme.js` sets the theme before a page is drawn (one set of colours, sizes and controls for every page, in plain CSS, with a light and a dark theme); `worker.js` runs the module in a Web Worker so that the page stays responsive. `convert.js` (conversion) and `view-worker.js` (the viewer) share `engine.js`, which loads the module of the JavaScript binding and downloads the schemas.
 - `ifcforge_web.wasm` is built from `tools/ifcforge-web` for `wasm32-unknown-unknown`, without any binding generator. The worker gives it the file (read synchronously with `FileReaderSync`), a clock, a progress callback and, when the browser allows it, one OPFS file (`createSyncAccessHandle`) in which all spilled data lives; the file is deleted after each check.
 - The report is produced by the same code as the console application (`crates/ifcforge-check`); only the platform field differs (`web (WebAssembly)`).

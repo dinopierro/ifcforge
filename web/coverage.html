@@ -4,30 +4,33 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>ifcforge - coverage of the IFC standard</title>
 <link rel="icon" type="image/svg+xml" href="ifcforge.svg">
 <script src="theme.js?v=__BUILD__"></script>
 <link rel="stylesheet" href="style.css?v=__BUILD__">
 </head>
 <body>
-<header class="topbar">
-  <div class="topbar-in">
-    <a class="brand" href="index.html" aria-label="ifcforge, the library"><img src="ifcforge.svg" alt=""><span>ifcforge</span></a>
-    <nav class="topnav" aria-label="Pages">
-      <a href="index.html">Library</a>
-      <a href="view.html">Viewer</a>
-      <a href="embed.html">Embed</a>
-      <a href="coverage.html" aria-current="page">Coverage</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="index.html" aria-label="ifcforge, the library"><img src="ifcforge.svg" alt=""><span class="brand-name">ifcforge</span><span class="brand-tag">openBIM, in this browser</span></a>
+    <nav class="nav" aria-label="Pages">
+      <a href="index.html" title="Library"><svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 4.5h4v13h-4zM9.5 4.5h4v13h-4zM15.2 5.6l3.3-.8 2.6 12.3-3.3.8z"/></svg><span>Library</span></a>
+      <a href="index.html#federated" title="Federated"><svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M11 3.5 19 8l-8 4.5L3 8zM3 11.5 11 16l8-4.5M3 15l8 4.5 8-4.5"/></svg><span>Federated</span></a>
+      <a href="view.html" title="Viewer"><svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M11 2.8 18.5 7v8.2L11 19.4l-7.5-4.2V7zM3.5 7 11 11.2 18.5 7M11 11.2v8.2"/></svg><span>Viewer</span></a>
+      <a href="embed.html" title="Embed"><svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 6.5 3 11l4.5 4.5M14.5 6.5 19 11l-4.5 4.5M12.5 4.5l-3 13"/></svg><span>Embed</span></a>
+      <a href="coverage.html" aria-current="page" title="Coverage"><svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 18.5v-7M9 18.5V4M14 18.5v-9M19 18.5V7.5"/></svg><span>Coverage</span></a>
+      <a href="index.html#settings" title="Settings"><svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3.5 6.5h9M16.5 6.5h2M14.5 4.5v4M3.5 11h3M10.5 11h8M8.5 9v4M3.5 15.5h10M17.5 15.5h1M15.5 13.5v4"/></svg><span>Settings</span></a>
     </nav>
-    <div class="actions"><button id="theme" class="icon-btn" type="button"></button></div>
+    <button id="theme" class="icon-btn" type="button"></button>
   </div>
 </header>
 <main>
-  <div class="page-head">
+  <div class="page-heading">
     <div>
-      <h1>Coverage of the IFC standard</h1>
-      <p class="muted">What ifcforge covers of the IFC standard, for each official version, and how each figure is checked. The figures come from the automated tests, which run on every change.</p>
+      <p class="eyebrow">Coverage</p>
+      <h1 class="page-title">Coverage of the IFC standard</h1>
+      <p class="page-lead">What ifcforge covers of the IFC standard, for each official version, and how each figure is checked. The figures come from the automated tests, which run on every change.</p>
     </div>
   </div>
 

@@ -147,8 +147,6 @@ The element's size is set like any block's (CSS `height`, `width`); its default 
 
 While the file loads, a card in the middle of the viewer shows one progress bar for the whole load: the download, the engine and the schema, then the meshing, with the stage and the count of products meshed. If the file cannot be shown, the card says why. The full viewer (`view.html`) shows the same card.
 
-The building on the [embedding page](https://dinopierro.github.io/ifcforge/embed.html) (`web/demo.ifc`) is written by `scripts/make-demo.py` with the [authoring API](authoring.md#geometry-from-primitives): ten storeys, 1,157 products in 800 KB, meshed in a fraction of a second, because windows, columns and trees are mapped copies of one definition each.
-
 From a script:
 
 ```js
@@ -167,6 +165,10 @@ viewer.setAttribute("background", "#1e293b");
 <iframe src="https://dinopierro.github.io/ifcforge/view.html?embed=1&src=https%3A%2F%2Fexample.com%2Fhouse.ifc&background=ffffff"
         allow="fullscreen" style="width: 100%; height: 480px; border: 0"></iframe>
 ```
+
+The building on the [home page](https://dinopierro.github.io/ifcforge/) and the [embedding page](https://dinopierro.github.io/ifcforge/embed.html) (`web/demo.ifc`) is written by `scripts/make-demo.py` with the [authoring API](authoring.md#geometry-from-primitives): ten storeys, 1,157 products in 800 KB, meshed in a fraction of a second, because windows, columns and trees are mapped copies of one definition each.
+
+Under the viewer on the home page, *Address of an IFC file* shows any other model: type its address and choose *Load*. The address goes in the page's link as `?model=`, so `https://dinopierro.github.io/ifcforge/?model=https://example.com/model.ifc` opens straight on that model. A file of another site is shown only when that site allows it (CORS); GitHub's raw files do.
 
 ## How it works
 

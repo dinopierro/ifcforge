@@ -115,6 +115,12 @@ iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
         this.ready = true;
         if (this.pending) this.post(this.pending);
         this.pending = null;
+        // A download that failed before the viewer was ready.
+        if (this.failure) {
+          this.show("");
+          this.post({ type: "ifcforge-failed", message: this.failure });
+          this.failure = null;
+        }
       } else if (m.type === "ifcforge-loaded") {
         this.dispatchEvent(new CustomEvent("ifc-loaded", { detail: { name: m.name, schema: m.schema, instances: m.instances } }));
       } else if (m.type === "ifcforge-error") {
@@ -148,6 +154,7 @@ iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
       const named = file instanceof File && !name ? file : new File([file], name || file.name || "model.ifc");
       this.download?.abort();
       this.download = null;
+      this.failure = null;
       this.show("");
       const m = { type: "ifcforge-open", file: named };
       if (this.ready) this.post(m);
@@ -156,6 +163,7 @@ iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
 
     /** Downloads `src` with progress, then shows it. */
     async fetchSrc() {
+      this.failure = null;
       this.download?.abort();
       const controller = new AbortController();
       this.download = controller;
@@ -197,8 +205,14 @@ iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
     }
 
     fail(message) {
-      if (this.ready) this.post({ type: "ifcforge-failed", message });
-      else this.show(message, true);
+      if (this.ready) {
+        this.show("");
+        this.post({ type: "ifcforge-failed", message });
+      } else {
+        // Shown here now, and in the viewer's card once it is ready.
+        this.failure = message;
+        this.show(message, true);
+      }
       this.dispatchEvent(new CustomEvent("ifc-error", { detail: { message } }));
     }
   }

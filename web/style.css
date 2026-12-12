@@ -89,3 +89,7 @@ table.cov.api tfoot td{font-weight:400;color:var(--mute);font-size:13px}
 .example a{color:var(--accent)}
 .example ifc-viewer{margin-top:12px}
 @media (max-width:700px){.example ifc-viewer{height:340px!important}}
+.address{margin-top:12px}
+.address label{display:block;font-weight:600;margin-bottom:4px}
+.address-row{display:flex;gap:8px}
+.address input{flex:1;min-width:0;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);font:inherit}

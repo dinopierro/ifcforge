@@ -371,3 +371,37 @@ $("run").addEventListener("click", () => {
     worker.postMessage({ file, options, userSchema: $("schema").files[0] || null });
   }
 });
+
+// The example viewer: shows the model at the address typed in the form, or
+// given as ?model= in the page's link, and puts it in the link for sharing.
+{
+  const viewer = $("example");
+  const form = $("example-form");
+  const field = $("example-address");
+  const absolute = (address) => {
+    try {
+      return new URL(address, document.baseURI).href;
+    } catch {
+      return address;
+    }
+  };
+  const show = (address) => {
+    field.value = absolute(address);
+    // Set again even when unchanged, so that Load downloads the file anew.
+    if (viewer.getAttribute("src") === address) viewer.removeAttribute("src");
+    viewer.setAttribute("src", address);
+  };
+  const given = new URLSearchParams(location.search).get("model");
+  if (given) show(given);
+  else field.value = absolute(viewer.getAttribute("src"));
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const address = field.value.trim();
+    if (!address) return;
+    const link = new URL(location.href);
+    link.searchParams.set("model", address);
+    history.replaceState(null, "", link);
+    viewer.removeAttribute("name");
+    show(address);
+  });
+}

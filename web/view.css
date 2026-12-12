@@ -54,3 +54,22 @@ body.panel-open .loader{right:340px}
 .loader.error .loader-card{pointer-events:auto}
 @media (max-width:700px){body.panel-open .loader{right:0;bottom:40vh}}
 @media (prefers-reduced-motion:reduce){.loader-fill,.loader-card{transition:none}.loader.waiting .loader-fill{animation:none;width:100%;opacity:.35}}
+/* The selected product: its name, then groups that open and close. */
+.sel-name{font-weight:600;font-size:15px;margin:0 0 6px;overflow-wrap:anywhere}
+.side .group{border-top:1px solid var(--line);padding:6px 0}
+.side .group>summary{cursor:pointer;font-weight:600;display:flex;align-items:center;gap:6px;list-style-position:inside}
+.side .group>summary .n{margin-left:auto;color:var(--mute);font-weight:400;font-variant-numeric:tabular-nums}
+.side .group>dl,.side .group>ul,.side .group>ol,.side .group>p{margin:6px 0 2px}
+.side .group.set{border-top:0;padding:2px 0 4px 10px}
+.side .group.set>summary{font-weight:500}
+.side .tag{font-size:11px;font-weight:500;color:var(--mute);border:1px solid var(--line);border-radius:4px;padding:0 4px}
+.side .lines,.side .relations{list-style:none;padding:0}
+.side .lines li{padding:1px 0}
+.side .relations li{padding:4px 0;border-bottom:1px solid var(--line)}
+.side .relations li:last-child{border-bottom:0}
+.side .rel-line{padding-left:10px;overflow-wrap:anywhere}
+.side .role{color:var(--mute)}
+.side .path{margin:6px 0 2px;padding-left:18px}
+.side .ref small,.side .rel-head small,.side .rel-line small{display:inline;font-size:12px;margin:0;color:var(--mute)}
+.side button.link{border:0;background:none;padding:0;font:inherit;color:var(--accent);cursor:pointer;text-align:left;text-decoration:underline;text-underline-offset:2px}
+.side .muted{color:var(--mute)}

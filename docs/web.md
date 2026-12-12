@@ -8,7 +8,7 @@ The web application reads, validates, converts and shows in 3D IFC files (STEP `
 - **On your computer**: download `ifcforge-<version>-web.zip` from the [latest release](https://github.com/dinopierro/ifcforge/releases/latest), extract it, and serve the folder over HTTP (browsers do not run WebAssembly workers from `file://` pages). For example, with Python:
 
   ```bash
-  cd ifcforge-0.4.1-web
+  cd ifcforge-0.4.2-web
   python3 -m http.server 8000
   ```
 
@@ -94,11 +94,19 @@ Products appear as they are meshed, with a status line counting them. Annotation
 | Esc | Clear the selection |
 | O | Open another file |
 
-**The Details panel** shows:
+**The Details panel** shows, at the top, everything about the selected product:
+
+- its name, entity, type, predefined and object type, description, tag and GlobalId;
+- where it is in the model: project, site, building, storey, and the element or opening it belongs to (a door is in its opening, in its wall, on its storey);
+- its properties and quantities, set by set, with the units of the project: its own sets and those of its type (marked *type*), the occurrence's winning over the type's of the same name. Single, enumerated, bounded, list, table, reference and complex properties are all shown;
+- its materials: a material, a list, a layer set with each layer's material and thickness, a profile set or a constituent set, from the element or else from its type;
+- its classifications and documents;
+- every attribute, the attributes of its type, and every relationship that refers to it, with the products on the other side. A product shown in the scene is a link that selects it.
+
+Then:
 
 - the model: schema, instance, product and triangle counts, the lines, texts and lights drawn, the renderer (WebGPU or WebGL2), the origin of the view, the loading time;
 - the location: units, coordinates, CRS and datum, eastings, northings, height, rotation, scale, and the site;
-- the selected product: entity, name, description, type, tag, GlobalId and every attribute;
 - a checkbox per entity, to show or hide every product of that entity;
 - the problems met while meshing (click one to select its product).
 
@@ -106,7 +114,7 @@ Clicking a product also shows the clicked point in map coordinates (E, N, H) at 
 
 **How it works**
 
-- A module worker (`view-worker.js`) opens the file a slice at a time and streams the geometry a product at a time (`streamGeometry`). It places each product in the scene's coordinates, minus an origin rounded to 100 m so that 32-bit positions keep millimetre precision, and packs products into batches of up to a million vertices.
+- A module worker (`view-worker.js`) opens the file a slice at a time and streams the geometry a product at a time (`streamGeometry`). The selected product is read in the same worker by `describe.js`, with the model API of the JavaScript binding (`instance`, `usedIn`, `isKindOf`) and no IFC version in the code: what a schema lacks is never found. Every list is capped (50 items, 300 relationships), so a selection takes a few tens of milliseconds even on a storey of thousands of elements. It places each product in the scene's coordinates, minus an origin rounded to 100 m so that 32-bit positions keep millimetre precision, and packs products into batches of up to a million vertices.
 - The page (`view.js`) uploads each batch to the GPU and keeps no copy. It draws with WebGPU (`render-gpu.js`) where the browser has it, and with WebGL2 (`render-gl.js`) otherwise; `view.html?renderer=webgl2` asks for WebGL2. Both are written for ifcforge, with no other library, and draw the same way:
   - flat shading, with 4× multisampling;
   - transparent materials drawn after opaque ones;

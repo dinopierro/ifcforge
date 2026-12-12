@@ -380,7 +380,9 @@ function select(slot) {
   if (slot >= 0) {
     if (states[slot] === HIDDEN) states[slot] = SHOWN;
     states[slot] = SELECTED;
-    worker?.postMessage({ type: "describe", id: products[slot] });
+    describing = products[slot];
+    showSelection(null);
+    worker?.postMessage({ type: "describe", id: describing });
   }
   $("selection-box").hidden = slot < 0;
   $("hide").disabled = $("isolate").disabled = slot < 0;
@@ -708,25 +710,146 @@ function onMessage(event) {
     if (!userMoved) fit();
     hideLoader();
   } else if (m.type === "described") {
-    const i = m.info;
-    const a = i.attributes?.attributes ?? {};
-    const text = (v) => (v && typeof v === "object" && "value" in v ? v.value : v);
-    fill("selection", [
-      ["Entity", i.entity],
-      ["Instance", `#${i.id}`],
-      ["Name", text(a.Name)],
-      ["Description", text(a.Description)],
-      ["Object type", text(a.ObjectType)],
-      ["Tag", text(a.Tag)],
-      ["GlobalId", text(a.GlobalId)],
-      ["Predefined type", a.PredefinedType && typeof a.PredefinedType === "object" ? a.PredefinedType.enum : a.PredefinedType],
-    ]);
-    $("attributes").textContent = JSON.stringify(i.attributes, null, 2);
+    if (m.info.id === describing) showSelection(m.info);
   } else if (m.type === "error") {
     status(`error: ${m.message}`);
     loaderError(m.message);
     tellParent({ type: "ifcforge-error", message: m.message });
   }
+}
+
+// --- The selected product ----------------------------------------------------
+
+let describing = -1;
+
+/** An element with text or children. */
+function el(tag, className, ...children) {
+  const e = document.createElement(tag);
+  if (className) e.className = className;
+  for (const c of children) if (c !== null && c !== undefined && c !== "") e.append(c);
+  return e;
+}
+
+/** A product as a link that selects it when it is in the scene, else as text. */
+function productLink(p) {
+  const text = p.name ? `${p.name}` : `#${p.id}`;
+  const slot = slotOf.get(p.id);
+  if (slot === undefined) {
+    return el("span", "ref", text, el("small", "", ` ${p.entity}`));
+  }
+  const b = el("button", "link", text);
+  b.type = "button";
+  b.title = `${p.entity} #${p.id}: select it`;
+  b.addEventListener("click", () => select(slot));
+  return el("span", "ref", b, el("small", "", ` ${p.entity}`));
+}
+
+/** Name and value rows; an empty value is left out. */
+function rows(list) {
+  const dl = el("dl");
+  for (const [k, v] of list) {
+    if (v === undefined || v === null || v === "") continue;
+    dl.append(el("dt", "", k), el("dd", "", v));
+  }
+  return dl;
+}
+
+/** A group that opens and closes, with a count. */
+function group(title, count, open, ...content) {
+  const d = el("details", "group");
+  d.open = open;
+  d.append(el("summary", "", title, count !== null ? el("span", "n", String(count)) : ""), ...content);
+  return d;
+}
+
+function showSelection(info) {
+  const box = $("selection");
+  box.textContent = "";
+  if (!info) {
+    box.append(el("p", "muted", "Reading the product…"));
+    return;
+  }
+  const attr = Object.fromEntries(info.attributes.map((a) => [a.name, a.text]));
+  box.append(el("div", "sel-name", attr.Name || attr.LongName || `#${info.id}`));
+  box.append(rows([
+    ["Entity", `${info.entity} #${info.id}`],
+    ["Type", info.type ? productLink(info.type) : ""],
+    ["Predefined type", attr.PredefinedType],
+    ["Object type", attr.ObjectType],
+    ["Description", attr.Description],
+    ["Tag", attr.Tag],
+    ["GlobalId", attr.GlobalId],
+  ]));
+
+  if (info.path.length) {
+    const ol = el("ol", "path");
+    for (const p of info.path) ol.append(el("li", "", productLink(p)));
+    box.append(group("Location in the model", null, true, ol));
+  }
+
+  // The first sets open, the others closed: a Revit door has a dozen.
+  const setGroup = (s, k) => {
+    const title = el("span", "", s.title);
+    const d = group(title, s.rows.length, k < 3, rows(s.rows));
+    d.classList.add("set");
+    if (s.from === "type") d.querySelector("summary").append(el("span", "tag", "type"));
+    return d;
+  };
+  const psets = info.sets.filter((s) => !s.quantities && s.rows.length);
+  const qsets = info.sets.filter((s) => s.quantities && s.rows.length);
+  if (psets.length) box.append(group("Properties", psets.length, true, ...psets.map(setGroup)));
+  if (qsets.length) box.append(group("Quantities", qsets.length, true, ...qsets.map(setGroup)));
+
+  if (info.materials.length) {
+    const ul = el("ul", "lines");
+    for (const m of info.materials) {
+      for (const l of m.lines) {
+        const li = el("li", "", l.text, m.from === "type" && l.depth === 0 ? el("span", "tag", "type") : "");
+        li.style.paddingLeft = `${l.depth * 14}px`;
+        ul.append(li);
+      }
+    }
+    box.append(group("Materials", null, true, ul));
+  }
+  if (info.classifications.length) {
+    const ul = el("ul", "lines");
+    for (const c of info.classifications) {
+      ul.append(el("li", "", [c.system, c.code, c.name].filter(Boolean).join(" · ") || "classification", c.from === "type" ? el("span", "tag", "type") : ""));
+    }
+    box.append(group("Classification", info.classifications.length, true, ul));
+  }
+  if (info.documents.length) {
+    const ul = el("ul", "lines");
+    for (const d of info.documents) {
+      ul.append(el("li", "", [d.name, d.code, d.location].filter(Boolean).join(" · "), d.from === "type" ? el("span", "tag", "type") : ""));
+    }
+    box.append(group("Documents", info.documents.length, true, ul));
+  }
+
+  box.append(group("Attributes", info.attributes.length, false, rows(info.attributes.map((a) => [a.name, a.text || "—"]))));
+  if (info.type) {
+    box.append(group(`Type: ${info.type.name || info.type.entity}`, null, false, rows([["Entity", `${info.type.entity} #${info.type.id}`], ...info.type.attributes.map((a) => [a.name, a.text])])));
+  }
+
+  if (info.relations.length) {
+    const ul = el("ul", "relations");
+    for (const r of info.relations) {
+      const li = el("li", "", el("div", "rel-head", el("b", "", r.entity), r.name ? ` ${r.name}` : "", el("small", "", ` as ${r.roles.join(", ") || "—"}`)));
+      for (const o of r.others) {
+        const line = el("div", "rel-line", el("span", "role", `${o.role}: `));
+        o.items.forEach((p, k) => {
+          if (k) line.append(", ");
+          line.append(productLink(p));
+        });
+        if (o.count > o.items.length) line.append(el("small", "", ` and ${(o.count - o.items.length).toLocaleString("en-US")} more`));
+        li.append(line);
+      }
+      ul.append(li);
+    }
+    const more = info.moreRelations ? el("p", "muted", `and ${info.moreRelations.toLocaleString("en-US")} more relationships`) : "";
+    box.append(group("Relationships", info.relations.length + info.moreRelations, false, ul, more));
+  }
+  $("panel").scrollTop = 0;
 }
 
 // --- Input ----------------------------------------------------------------

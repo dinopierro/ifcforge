@@ -1,4 +1,8 @@
-ifcforge 0.4.1 shows any IFC file from its address in the viewer of the home page. Version 0.4.0 lets programs write IFC models and their geometry, from any language, and puts the 3D viewer on any web page.
+ifcforge 0.4.2 shows everything about the product selected in the 3D viewer: where it is, its properties and quantities, materials, type, classifications and relationships. Version 0.4.1 shows any IFC file from its address on the home page; 0.4.0 lets programs write IFC models and their geometry, from any language, and puts the 3D viewer on any web page.
+
+## New in 0.4.2
+
+- **Everything about the selected product** in the Details panel of the viewer, at the top: where it is in the model (project, site, building, storey, and the wall and opening a door or window fills); its property and quantity sets with the units of the project, its own and its type's; its materials, down to each layer of a layer set with its thickness; its type, classifications and documents; every attribute; and every relationship that refers to it, with links that select the products on the other side. The same code reads IFC2x3, IFC4 and IFC4.3. A selection takes a few tens of milliseconds on a 13 MB Revit model. See [the web application](https://github.com/dinopierro/ifcforge/blob/main/docs/web.md#view-a-file-in-3d).
 
 ## New in 0.4.1
 

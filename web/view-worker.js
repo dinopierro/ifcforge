@@ -13,6 +13,7 @@
 
 import { openSpill } from "./ifcforge.mjs?v=__BUILD__";
 import { engine, reset, schemasFor, start, step } from "./engine.js?v=__BUILD__";
+import { describer } from "./describe.js?v=__BUILD__";
 
 // Vertices per batch: large enough for few draw calls, small enough to
 // keep the memory of a batch modest (about 20 MB). Textured batches, one
@@ -337,10 +338,12 @@ async function open(file, options) {
   });
 }
 
-/// What the page shows about a picked product.
+/// What the page shows about a picked product (describe.js), with a
+/// reader made once per model.
+let reader = null;
 function describe(id) {
-  const info = { id, entity: model.entityName(id), attributes: model.instance(id) };
-  return info;
+  if (!reader || reader.model !== model) reader = { model, ...describer(model) };
+  return reader.describe(id);
 }
 
 onmessage = async (event) => {

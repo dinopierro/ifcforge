@@ -17,6 +17,8 @@
 
 import { createGpuRenderer } from "./render-gpu.js?v=__BUILD__";
 import { createGlRenderer } from "./render-gl.js?v=__BUILD__";
+import * as store from "./store.js?v=__BUILD__";
+import { load as loadSettings, save as saveSettings } from "./settings.js?v=__BUILD__";
 
 const $ = (id) => document.getElementById(id);
 const canvas = $("scene");
@@ -238,7 +240,7 @@ function frame() {
   const near = Math.max(camera.distance - s * 2, camera.distance * 0.001, 0.001);
   const nearest = Math.max(Math.min(near, camera.distance * 1e-4), 1e-4);
   const far = camera.distance + s * 2;
-  const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+  const dark = isDark();
   return {
     view,
     fov: FOV,
@@ -271,6 +273,12 @@ function parseColor(text) {
   if (v.startsWith("#")) return [1, 3, 5].map((i) => parseInt(v.slice(i, i + 2), 16) / 255);
   const n = v.match(/[\d.]+/g)?.map(Number);
   return n && n.length >= 3 ? n.slice(0, 3).map((x) => x / 255) : null;
+}
+
+/// The theme drawn: the one chosen in the settings, else the system's.
+function isDark() {
+  const chosen = document.documentElement.dataset.theme;
+  return chosen ? chosen === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
 }
 
 function setBackground(css) {
@@ -1086,6 +1094,7 @@ async function openFiles(files, options = null) {
   federation = files.length > 1 && !options?.layers ? options : null;
   $("save").hidden = true;
   $("save").disabled = false;
+  $("keep").hidden = true;
   resetTree();
   $("federation-box").hidden = true;
   $("empty").hidden = true;
@@ -1190,6 +1199,24 @@ function onMessage(event) {
     hideLoader();
     loadTree();
     $("save").hidden = embedded && !params.has("save");
+    $("keep").hidden = embedded || !federation;
+    $("keep").disabled = false;
+    $("keep").textContent = "Keep in the library";
+  } else if (m.type === "saved" && keeping) {
+    keeping = false;
+    const sources = sceneFiles.map((f) => f.name);
+    const fed = federation ? { spatial: federation.spatial, elements: federation.elements, tolerance: federation.tolerance } : null;
+    store.add(new File([m.file], m.name), { kind: "federation", sources, options: fed }).then(
+      () => {
+        status(`kept ${m.name} in the library (${(m.file.size / 1048576).toFixed(1)} MiB)`);
+        $("keep").textContent = "Kept in the library";
+      },
+      (e) => {
+        status(`the model could not be kept: ${e.message || e}`);
+        $("keep").disabled = false;
+      },
+    );
+    $("save").disabled = false;
   } else if (m.type === "saved") {
     const url = URL.createObjectURL(m.file);
     const a = document.createElement("a");
@@ -1211,6 +1238,10 @@ function onMessage(event) {
   } else if (m.type === "save-failed") {
     status(`the file could not be saved: ${m.message}`);
     $("save").disabled = false;
+    if (keeping) {
+      keeping = false;
+      $("keep").disabled = false;
+    }
   } else if (m.type === "described") {
     if (m.info.id === describing) showSelection(m.info);
   } else if (m.type === "error") {
@@ -1913,8 +1944,61 @@ if (embedded) {
   });
   tellParent({ type: "ifcforge-ready" });
 }
-if (params.get("src")) openAddress(params.get("src"));
+// A federated model kept in the library: written as STEP, in its schema.
+let keeping = false;
+$("keep").addEventListener("click", () => {
+  if (!worker || !federation) return;
+  keeping = true;
+  $("keep").disabled = true;
+  $("save").disabled = true;
+  const base = (sceneFiles[0]?.name ?? "model").replace(/\.(ifc|ifcxml|ifczip|ifcx|xml|zip|stp|step|p21)$/i, "");
+  const name = `${base}.federated.ifc`;
+  status(`writing ${name} for the library`);
+  worker.postMessage({ type: "save", name, format: "step", target: null });
+});
+
+// The options start from the settings of the application; changed here,
+// they are kept there.
+{
+  const s = loadSettings();
+  $("coordinates").value = s.coordinates === "project" ? "project" : "map";
+  $("memory").value = s.memory ?? "";
+  $("openings").checked = !!s.openings;
+  $("spaces").checked = !!s.spaces;
+  $("drawings").checked = !!s.drawings;
+  if (!embedded) {
+    $("coordinates").addEventListener("change", () => saveSettings({ coordinates: $("coordinates").value }));
+    $("memory").addEventListener("change", () => saveSettings({ memory: $("memory").value.trim() === "" ? null : Math.max(0, parseInt($("memory").value, 10) || 0) }));
+    for (const id of ["openings", "spaces", "drawings"]) $(id).addEventListener("change", () => saveSettings({ [id]: $(id).checked }));
+  }
+}
+
+/// Models of the library (`?lib=id,id`): one is opened, several are
+/// federated after asking how.
+async function openLibrary(ids) {
+  $("empty").hidden = true;
+  $("bar").hidden = false;
+  status("Reading the library");
+  try {
+    const files = await Promise.all(ids.map((id) => store.file(id)));
+    const opened = openFiles(files);
+    // Cancelling the federation leaves the page empty: back to the start.
+    opened.then(() => {
+      if (!sceneFiles.length) {
+        $("empty").hidden = false;
+        $("bar").hidden = true;
+      }
+    });
+  } catch (e) {
+    status(`error: ${e.message || e}`);
+    loaderError(e.message || String(e));
+  }
+}
+
+if (params.get("lib") && !embedded) openLibrary(params.get("lib").split(",").filter(Boolean));
+else if (params.get("src")) openAddress(params.get("src"));
 matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", redraw);
+window.addEventListener("ifcforge-theme", redraw);
 // For automated checks: the camera, the scene and the selection.
 window.ifcforgeViewer = {
   camera, fit, topView, select, pickAt, ready,

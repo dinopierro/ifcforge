@@ -5,120 +5,238 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ifcforge - check, convert and view IFC files</title>
-<link rel="stylesheet" href="style.css">
+<title>ifcforge - view, check, convert and federate IFC files</title>
+<link rel="icon" type="image/svg+xml" href="ifcforge.svg">
+<script src="theme.js?v=__BUILD__"></script>
+<link rel="stylesheet" href="style.css?v=__BUILD__">
 </head>
 <body>
+<header class="topbar">
+  <div class="topbar-in">
+    <a class="brand" href="index.html" aria-label="ifcforge, the library"><img src="ifcforge.svg" alt=""><span>ifcforge</span></a>
+    <div class="search">
+      <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M8.5 3a5.5 5.5 0 0 1 4.23 9.02l4.12 4.13a.5.5 0 0 1-.63.76l-.07-.06-4.13-4.12A5.5 5.5 0 1 1 8.5 3Zm0 1a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9Z"/></svg>
+      <input id="search" type="search" placeholder="Search the library" aria-label="Search the library" autocomplete="off">
+    </div>
+    <nav class="topnav" aria-label="Pages">
+      <a href="index.html" aria-current="page">Library</a>
+      <a href="view.html">Viewer</a>
+      <a href="embed.html">Embed</a>
+      <a href="coverage.html">Coverage</a>
+    </nav>
+    <div class="actions">
+      <button id="open" class="primary" title="Add IFC files to the library: STEP, ifcXML, ifcZIP or IFC5 (IFCX). You can also drop them on the page.">
+        <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M4.5 3A2.5 2.5 0 0 0 2 5.5v9A2.5 2.5 0 0 0 4.5 17h11a2.5 2.5 0 0 0 2.5-2.5v-7A2.5 2.5 0 0 0 15.5 5H9.7L8.14 3.44A1.5 1.5 0 0 0 7.08 3H4.5ZM3 5.5C3 4.67 3.67 4 4.5 4h2.59c.13 0 .26.05.35.15L8.29 5 6.44 6.85a.5.5 0 0 1-.35.15H3V5.5ZM3 8h3.09c.4 0 .78-.16 1.06-.44L9.7 6h5.79c.83 0 1.5.67 1.5 1.5v7c0 .83-.67 1.5-1.5 1.5h-11A1.5 1.5 0 0 1 3 14.5V8Z"/></svg>
+        <span class="long">Open files</span>
+      </button>
+      <input id="file" type="file" multiple hidden accept=".ifc,.ifcxml,.ifczip,.ifcx,.xml,.zip,.stp,.step,.p21">
+      <button id="theme" class="icon-btn" type="button"></button>
+    </div>
+  </div>
+</header>
 <main>
-  <header>
-    <h1>ifcforge</h1>
-    <p class="sub">Check and convert IFC files (STEP, ifcXML, ifcZIP, IFC5 IFCX) in your browser, between formats and between schema versions, and view them in 3D. The file never leaves your device: it is read here, a slice at a time, by a WebAssembly module.</p>
-  </header>
+  <div class="page-head">
+    <div>
+      <h1>View, check, convert and federate IFC files</h1>
+      <p class="muted">IFC2x3, IFC4, IFC4.3 and every other version, in STEP, ifcXML, ifcZIP or IFC5 (IFCX). Everything runs in this browser with WebAssembly: your files are kept here, in the library, and never sent anywhere.</p>
+    </div>
+  </div>
 
-  <section class="panel example" aria-labelledby="example-title">
-    <h2 id="example-title">A model in 3D</h2>
-    <p class="muted">A ten-storey office building of 1,157 products, written with ifcforge's authoring API and read here by the same engine that checks your files. Drag to orbit, scroll or pinch to zoom, click a product to select it. <a href="view.html">Open your own file</a>, or <a href="embed.html">put this viewer on your site</a>.</p>
-    <ifc-viewer id="example" src="demo.ifc" background="#ffffff" style="height: 420px"></ifc-viewer>
-    <form id="example-form" class="address">
-      <label for="example-address">Address of an IFC file</label>
-      <div class="address-row">
-        <input id="example-address" type="url" inputmode="url" autocomplete="url" spellcheck="false" placeholder="https://example.com/model.ifc" required>
-        <button type="submit" class="primary">Load</button>
+  <div class="tabs" role="tablist" aria-label="Sections">
+    <button id="tab-library" role="tab" aria-selected="true" aria-controls="panel-library">Library<span class="n" id="n-library"></span></button>
+    <button id="tab-federated" role="tab" aria-selected="false" aria-controls="panel-federated" tabindex="-1">Federated<span class="n" id="n-federated"></span></button>
+    <button id="tab-settings" role="tab" aria-selected="false" aria-controls="panel-settings" tabindex="-1">Settings</button>
+  </div>
+
+  <section id="panel-library" role="tabpanel" aria-labelledby="tab-library">
+    <div class="toolbar">
+      <span class="count" id="library-count" role="status"></span>
+      <span class="spacer"></span>
+      <button id="federate-selected" disabled title="Merge the models selected into one, in the viewer">Federate selected</button>
+    </div>
+    <div id="library-list" class="list" hidden></div>
+    <div id="library-empty" class="empty-state" hidden>
+      <h2>Your library is empty</h2>
+      <p>Open IFC files to keep them here: view them in 3D, check them against their schema and the buildingSMART rules, save them in another format or IFC version, and federate the models of one project into one.</p>
+      <div class="actions">
+        <button class="primary" data-open>Open files</button>
+        <button id="sample">Add a sample building</button>
       </div>
-      <small>STEP, ifcXML, ifcZIP or IFCX. A file of another site loads only when that site allows it (CORS). The address goes in this page's link, so you can share it.</small>
-      <small>Try a larger one: <a class="try" href="?model=https%3A%2F%2Fraw.githubusercontent.com%2FThatOpen%2Fengine_web-ifc%2Fmain%2Ftests%2Fifcfiles%2Fpublic%2FViadotto%2520Acerno.ifc">the Acerno viaduct</a> (IFC4X3, 33 MB, from the public test files of <a href="https://github.com/ThatOpen/engine_web-ifc">web-ifc</a>), or <a class="try" href="?model=demo.ifc">the office building</a> again.</small>
-    </form>
+      <p class="muted small">Or drop files anywhere on this page.</p>
+    </div>
   </section>
 
-  <nav class="modes" role="tablist" aria-label="What to do">
-    <button id="mode-check" class="on" role="tab" aria-selected="true" aria-controls="opt-check">Check</button>
-    <button id="mode-convert" role="tab" aria-selected="false" aria-controls="opt-convert">Convert</button>
-    <a class="mode-link" href="view.html">View in 3D</a>
-    <a class="mode-link page" href="embed.html">Embed</a>
-    <a class="mode-link page" href="coverage.html">Coverage</a>
-  </nav>
-
-  <section class="panel" aria-labelledby="pick-title">
-    <h2 id="pick-title">1. File</h2>
-    <label id="drop" class="drop" for="file">
-      <input id="file" type="file" accept=".ifc,.ifcxml,.ifczip,.ifcx,.xml,.zip,.stp,.step,.p21">
-      <span id="drop-text">Drop a file here, or choose one (.ifc, .ifcXML, .ifcZIP, .stp, .ifcx)</span>
-    </label>
+  <section id="panel-federated" role="tabpanel" aria-labelledby="tab-federated" hidden>
+    <div class="toolbar">
+      <span class="count" id="federated-count" role="status"></span>
+      <span class="spacer"></span>
+      <button id="new-federation" class="primary">New federation</button>
+    </div>
+    <div id="federated-list" class="list" hidden></div>
+    <div id="federated-empty" class="empty-state" hidden>
+      <h2>No federated models yet</h2>
+      <p>Choose the models of one project (architecture, structure, services) to merge them into one: the first is the base, whose project, units and coordinates the others take. Keep the result here to view, check or save it like any model.</p>
+      <div class="actions"><button class="primary" data-new-federation>New federation</button></div>
+    </div>
   </section>
 
-  <section class="panel" aria-labelledby="opt-title">
-    <h2 id="opt-title">2. Options</h2>
-    <div id="opt-convert" class="grid" hidden>
-      <label class="field">
-        <span>Output format</span>
-        <select id="format">
-          <option value="step">IFC (STEP, .ifc)</option>
-          <option value="ifcxml">ifcXML (.ifcXML)</option>
-          <option value="ifczip">ifcZIP holding STEP (.ifcZIP)</option>
-          <option value="ifczip-xml">ifcZIP holding ifcXML (.ifcZIP)</option>
-          <option value="ifcx">IFC5 (IFCX, alpha, .ifcx)</option>
-        </select>
-        <small>IFC5 (IFCX) is the JSON format of the IFC5 development of buildingSMART, still in alpha: the classes follow IFC4.3 (earlier versions are migrated to it first) and the geometry becomes meshes.</small>
-      </label>
-      <label class="field">
-        <span>Schema version</span>
-        <select id="target">
-          <option value="">Keep the schema of the file</option>
-          <!-- schema options -->
-        </select>
-        <small>Another version migrates every instance and reports every change: what was renamed, what changed type and what could not be carried over. Earlier releases, candidates and previews are converted like the current ones; the schema is downloaded the first time.</small>
-      </label>
-      <label class="check"><input id="validate" type="checkbox" checked> Validate the result (schema and rules)</label>
+  <section id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
+    <div class="settings">
+      <section class="panel" aria-labelledby="set-look">
+        <h2 id="set-look">Appearance</h2>
+        <div class="radio-row" role="radiogroup" aria-labelledby="set-look">
+          <label class="check"><input type="radio" name="theme" value="system"> As the system</label>
+          <label class="check"><input type="radio" name="theme" value="light"> Light</label>
+          <label class="check"><input type="radio" name="theme" value="dark"> Dark</label>
+        </div>
+      </section>
+      <section class="panel" aria-labelledby="set-viewer">
+        <h2 id="set-viewer">Viewer</h2>
+        <div class="grid">
+          <label class="field"><span>Coordinates</span>
+            <select data-setting="coordinates">
+              <option value="map">Map, when the model is georeferenced</option>
+              <option value="project">Project</option>
+            </select>
+          </label>
+          <div class="field"><span>Background</span>
+            <label class="check"><input id="background" type="color" value="#ffffff" aria-label="Background colour"> <input id="background-auto" type="checkbox" checked> Follow the light or dark theme</label>
+          </div>
+        </div>
+        <div class="stack" style="margin-top:12px">
+          <label class="check"><input type="checkbox" data-setting="openings"> Cut openings</label>
+          <label class="check"><input type="checkbox" data-setting="spaces"> Show spaces and zones</label>
+          <label class="check"><input type="checkbox" data-setting="drawings"> Show annotations, texts and lights</label>
+        </div>
+      </section>
+      <section class="panel" aria-labelledby="set-check">
+        <h2 id="set-check">Check</h2>
+        <div class="stack">
+          <label class="check"><input type="checkbox" data-setting="rules"> Evaluate the rules of the schema</label>
+          <label class="check"><input type="checkbox" data-setting="buildingsmart"> Run the buildingSMART rules (implementer agreements, industry practices)</label>
+          <label class="check"><input type="checkbox" data-setting="geometry"> Mesh the geometry (items not converted, open or inside-out solids, repairs)</label>
+          <label class="check"><input type="checkbox" data-setting="strict"> Strict reading (stop at the first deviation from ISO 10303-21)</label>
+        </div>
+      </section>
+      <section class="panel" aria-labelledby="set-convert">
+        <h2 id="set-convert">Save in another format or version</h2>
+        <label class="check"><input type="checkbox" data-setting="validate"> Validate the result (schema and rules)</label>
+      </section>
+      <section class="panel" aria-labelledby="set-memory">
+        <h2 id="set-memory">Memory and storage</h2>
+        <div class="grid">
+          <label class="field"><span>Memory budget (MiB)</span>
+            <input type="number" min="0" step="1" placeholder="No limit" data-setting="memory">
+            <small>Memory for the structures that grow with the file; the rest is spilled to browser storage (OPFS). Empty: no limit.</small>
+          </label>
+          <div class="field"><span>Library</span>
+            <p id="storage" class="muted" style="margin:0"></p>
+          </div>
+        </div>
+      </section>
     </div>
-    <div class="grid common">
-      <label class="field">
-        <span>Memory budget (MiB)</span>
-        <input id="memory" type="number" min="0" step="1" placeholder="No limit">
-        <small>Memory for the structures that grow with the file; the rest is spilled to browser storage (OPFS). Empty: no limit.</small>
-      </label>
-    </div>
-    <div id="opt-check" class="grid">
+  </section>
+
+  <footer>ifcforge <span id="version"></span> &middot; <a href="coverage.html">coverage of the standard</a> &middot; <a href="https://github.com/dinopierro/ifcforge">source code</a> &middot; AGPL-3.0-only</footer>
+</main>
+
+<dialog id="task" class="sheet" aria-labelledby="task-title">
+  <div class="sheet-head">
+    <h2 id="task-title">Check</h2>
+    <button id="task-close" class="icon-btn" aria-label="Close" title="Close">
+      <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M4.15 4.15a.5.5 0 0 1 .7 0L10 9.29l5.15-5.14a.5.5 0 0 1 .7.7L10.71 10l5.14 5.15a.5.5 0 0 1-.7.7L10 10.71l-5.15 5.14a.5.5 0 0 1-.7-.7L9.29 10 4.15 4.85a.5.5 0 0 1 0-.7Z"/></svg>
+    </button>
+  </div>
+  <div class="sheet-body">
+    <p id="task-file" class="muted" style="margin:0 0 12px"></p>
+    <section id="opt-convert" class="panel" hidden aria-label="Options">
+      <div class="grid">
+        <label class="field">
+          <span>Format</span>
+          <select id="format">
+            <option value="step">IFC (STEP, .ifc)</option>
+            <option value="ifcxml">ifcXML (.ifcXML)</option>
+            <option value="ifczip">ifcZIP holding STEP (.ifcZIP)</option>
+            <option value="ifczip-xml">ifcZIP holding ifcXML (.ifcZIP)</option>
+            <option value="ifcx">IFC5 (IFCX, alpha, .ifcx)</option>
+          </select>
+          <small>IFC5 (IFCX) is the JSON format of the IFC5 development of buildingSMART, still in alpha: the classes follow IFC4.3 (earlier versions are migrated to it first) and the geometry becomes meshes.</small>
+        </label>
+        <label class="field">
+          <span>IFC version</span>
+          <select id="target">
+            <option value="">Keep the schema of the file</option>
+            <!-- schema options -->
+          </select>
+          <small>Another version migrates every instance and reports every change: what was renamed, what changed type and what could not be carried over.</small>
+        </label>
+      </div>
+      <div class="grid" style="margin-top:12px">
+        <label class="check"><input id="validate" type="checkbox"> Validate the result (schema and rules)</label>
+      </div>
+    </section>
+    <section id="opt-check" class="panel" hidden aria-label="Options">
+      <p class="muted" id="check-options" style="margin:0 0 12px"></p>
       <label class="field">
         <span>Schema file (optional)</span>
         <input id="schema" type="file" accept=".exp">
         <small>An EXPRESS file to validate against instead of the schema the file declares.</small>
       </label>
-      <label class="check"><input id="rules" type="checkbox" checked> Evaluate the rules of the schema</label>
-      <label class="check"><input id="bsrules" type="checkbox" checked> Run the buildingSMART rules (implementer agreements, industry practices)</label>
-      <label class="check"><input id="geometry" type="checkbox" checked> Mesh the geometry (items not converted, open or inside-out solids, repairs)</label>
-      <label class="check"><input id="strict" type="checkbox"> Strict reading (stop at the first deviation from ISO 10303-21)</label>
-    </div>
-  </section>
-
-  <section class="panel">
-    <button id="run" class="primary" disabled>Check the file</button>
-    <span id="status" class="muted" role="status"></span>
-  </section>
-
-  <section id="progress" class="panel" hidden aria-labelledby="progress-title">
-    <div class="progress-head">
-      <span id="overall-icon" class="spinner" aria-hidden="true"></span>
-      <h2 id="progress-title">Progress</h2>
-      <span id="overall" class="muted" aria-live="polite"></span>
-    </div>
-    <ol id="stages"></ol>
-  </section>
-
-  <section id="result" class="panel" hidden aria-labelledby="result-title">
-    <h2 id="result-title">Result</h2>
-    <div id="verdict" class="verdict"></div>
+    </section>
     <div class="actions">
-      <button id="save-output" class="primary" hidden>Download the converted file</button>
-      <button id="open-html">Open the report</button>
-      <button id="save-html">Download the HTML report</button>
-      <button id="save-json">Download the JSON report</button>
+      <button id="run" class="primary">Check</button>
+      <span id="status" class="muted" role="status" style="align-self:center"></span>
     </div>
-    <iframe id="report" title="Report"></iframe>
-  </section>
 
-  <footer>ifcforge <span id="version"></span> &middot; <a href="coverage.html">coverage of the standard</a> &middot; <a href="https://github.com/dinopierro/ifcforge">source code</a> &middot; AGPL-3.0-only</footer>
-</main>
-<script src="embed.js?v=__BUILD__"></script>
-<script src="app.js"></script>
+    <section id="result" class="panel" hidden aria-labelledby="result-title">
+      <h2 id="result-title">Result</h2>
+      <div id="verdict" class="verdict"></div>
+      <div class="actions">
+        <button id="save-output" class="primary" hidden>Download</button>
+        <button id="keep-output" hidden>Keep in the library</button>
+        <button id="open-html">Open the report</button>
+        <button id="save-html">Download the HTML report</button>
+        <button id="save-json">Download the JSON report</button>
+      </div>
+      <iframe id="report" title="Report"></iframe>
+    </section>
+
+    <section id="progress" class="panel" hidden aria-labelledby="progress-title">
+      <div class="progress-head">
+        <span id="overall-icon" class="spinner" aria-hidden="true"></span>
+        <h2 id="progress-title">Progress</h2>
+        <span id="overall" class="muted" aria-live="polite"></span>
+      </div>
+      <ol id="stages"></ol>
+    </section>
+  </div>
+</dialog>
+
+<dialog id="pick" class="dialog" aria-labelledby="pick-title">
+  <form method="dialog">
+    <h2 id="pick-title">New federation</h2>
+    <p class="muted" style="margin:0">Choose two models or more of the library. The first one chosen is the base; the viewer then asks how to merge them, and the result can be kept here.</p>
+    <ul id="pick-list" class="pick-list"></ul>
+    <p id="pick-note" class="muted small"></p>
+    <div class="actions">
+      <button value="cancel" formnovalidate>Cancel</button>
+      <button id="pick-go" value="go" class="primary" disabled>Federate</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="remove" class="dialog" aria-labelledby="remove-title">
+  <form method="dialog">
+    <h2 id="remove-title">Remove from the library?</h2>
+    <p id="remove-text" style="margin:0"></p>
+    <div class="actions">
+      <button value="cancel" formnovalidate autofocus>Keep it</button>
+      <button id="remove-go" value="go" class="primary danger">Remove</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="dropping" class="dropping" hidden><div>Drop the files to add them to the library</div></div>
+<script type="module" src="app.js"></script>
 </body>
 </html>

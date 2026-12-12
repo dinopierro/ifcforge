@@ -1,15 +1,15 @@
 # ifcforge
 
-Open-source SDK and toolset for openBIM, built on the buildingSMART standards: IFC 2x3/4/4.3 parsing, authoring and validation, IDS checking, BCF issue management, bSDD integration and model querying, diffing and conversion. Built to go from the file to production workflows.
+Open-source SDK and toolset for openBIM, built on the buildingSMART standards. Its purpose: **view, check, convert and federate IFC files**, in every version and exchange format, on any device and within a memory budget, from the console, the browser or your own code. All four are covered today, end to end; IDS checking, BCF issue management and bSDD integration come next.
 
 > ⚠️ **Status: early development.** APIs are not stable yet.
 
-## Check an IFC file now
+## View, check, convert and federate IFC files now
 
-The first tools read and validate IFC files in every exchange format (STEP `.ifc`, `.ifcXML`, `.ifcZIP`, and IFC5 `.ifcx`, checked as IFC4.3), within a memory budget you choose, showing the progress of each step, and write a detailed report of everything read and checked:
+The tools read, validate, convert, federate and show IFC files in every exchange format (STEP `.ifc`, `.ifcXML`, `.ifcZIP`, and IFC5 `.ifcx`, checked as IFC4.3), within a memory budget you choose, showing the progress of each step, and write a detailed report of everything read and checked:
 
 - **Console application** for macOS, Windows and Linux: download it from the [latest release](https://github.com/dinopierro/ifcforge/releases/latest) and run `ifcforge check model.ifc`, or `ifcforge convert model.ifc model.ifcZIP` to convert between STEP, ifcXML, ifcZIP and IFC5 (IFCX), and between every IFC version from IFC 1.5.1 to IFC4.4 with a report of what changed (`--schema IFC4`), the result meeting what the target version requires, standard property sets included; `ifcforge federate` merges several models of one project into one. See [docs/console.md](docs/console.md).
-- **Web application** (WebAssembly): **[open it now](https://dinopierro.github.io/ifcforge/)**, on a computer, tablet or phone. The file is checked or converted in the browser and never uploaded. See [docs/web.md](docs/web.md).
+- **Web application** (WebAssembly): **[open it now](https://dinopierro.github.io/ifcforge/)**, on a computer, tablet or phone. A library of your models, kept in the browser and never uploaded: view each in 3D, check it with the report, save it in another format or IFC version, and federate the models of one project. The [viewer alone](https://dinopierro.github.io/ifcforge/embed.html) shows a model from a link and goes on any site with two lines of HTML. See [docs/web.md](docs/web.md).
 
 Both produce the same [report](docs/report.md) (HTML and JSON): the exact schema release, every check performed or not applicable and why, every rule of the schema, the problems with their lines, and the verdict. [docs/testing.md](docs/testing.md) explains how to check files on every platform and with different memory budgets; [docs/formats.md](docs/formats.md) how each format is read.
 

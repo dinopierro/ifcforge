@@ -5,14 +5,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ifcforge - put the IFC viewer on your site</title>
-<link rel="stylesheet" href="style.css">
+<title>ifcforge - the IFC viewer on any site</title>
+<link rel="icon" type="image/svg+xml" href="ifcforge.svg">
+<script src="theme.js?v=__BUILD__"></script>
+<link rel="stylesheet" href="style.css?v=__BUILD__">
 <style>
-pre.snippet{position:relative;margin:0;white-space:pre-wrap;overflow-wrap:anywhere;padding:14px 16px;background:var(--bg);border:1px solid var(--line);border-radius:8px;overflow-x:auto;font-size:13.5px;line-height:1.5}
+pre.snippet{position:relative;margin:0;white-space:pre-wrap;overflow-wrap:anywhere;padding:14px 16px;background:var(--bg);border:1px solid var(--line);border-radius:var(--radius);overflow-x:auto;font-size:13.5px;line-height:1.5}
 .snippet-bar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:12px 0}
 .snippet-bar input[type=color]{width:44px;height:32px;padding:0 2px;border:1px solid var(--line);border-radius:6px;background:var(--bg)}
 .snippet-bar input[type=text]{flex:1;min-width:200px;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);font:inherit}
-ifc-viewer{height:460px;margin-top:12px}
+ifc-viewer{height:520px;margin-top:16px;border-radius:var(--radius);overflow:hidden}
+a.button{display:inline-flex;align-items:center;min-height:32px;padding:5px 12px;border:1px solid var(--stroke);border-radius:var(--radius);background:var(--card);color:var(--fg);font-weight:600;text-decoration:none;white-space:nowrap}
+a.button:hover{background:var(--hover)}
+@media (max-width:700px){ifc-viewer{height:380px}.address-row{flex-wrap:wrap}}
 table.attrs{width:100%;border-collapse:collapse;font-size:14px}
 table.attrs th,table.attrs td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
 table.attrs th{font-weight:600;white-space:nowrap}
@@ -21,37 +26,51 @@ code{font-size:13px}
 <script src="embed.js?v=__BUILD__"></script>
 </head>
 <body>
+<header class="topbar">
+  <div class="topbar-in">
+    <a class="brand" href="index.html" aria-label="ifcforge, the library"><img src="ifcforge.svg" alt=""><span>ifcforge</span></a>
+    <nav class="topnav" aria-label="Pages">
+      <a href="index.html">Library</a>
+      <a href="view.html">Viewer</a>
+      <a href="embed.html" aria-current="page">Embed</a>
+      <a href="coverage.html">Coverage</a>
+    </nav>
+    <div class="actions"><button id="theme" class="icon-btn" type="button"></button></div>
+  </div>
+</header>
 <main>
-  <header>
-    <h1>Put the IFC viewer on your site</h1>
-    <p class="sub">Two lines of HTML show an IFC file in 3D on any web page: walls, openings, colours and textures, in the model's real-world position when it is georeferenced. The visitor's browser reads the file with WebAssembly; it is sent to no server.</p>
-  </header>
+  <div class="page-head">
+    <div>
+      <h1>The viewer, on any site</h1>
+      <p class="muted">Show an IFC file in 3D from its link, and put the same viewer on your own pages with two lines of HTML: walls, openings, colours and textures, in the model's real-world position when it is georeferenced. The visitor's browser reads the file with WebAssembly; it is sent to no server.</p>
+    </div>
+  </div>
 
-  <nav class="modes" aria-label="Pages">
-    <a class="mode-link page" href="index.html">Check and convert</a>
-    <a class="mode-link page" href="view.html">View in 3D</a>
-    <span class="mode-here" aria-current="page">Embed</span>
-    <a class="mode-link page" href="coverage.html">Coverage</a>
-  </nav>
+  <section class="panel" aria-labelledby="link-title">
+    <h2 id="link-title">A model from a link</h2>
+    <form id="link-form" class="address">
+      <label for="src">Address of an IFC file (STEP, ifcXML, ifcZIP or IFCX)</label>
+      <div class="address-row">
+        <input id="src" class="text" type="url" inputmode="url" autocomplete="url" spellcheck="false" placeholder="https://example.com/model.ifc" required>
+        <button type="submit" class="primary">Show</button>
+        <a id="full" class="button" href="view.html" target="_blank" rel="noopener">Open full screen</a>
+      </div>
+      <small>A file of another site loads only when that site allows it (CORS). The address goes in this page's link, so you can share it.</small>
+      <small>Try <a class="try" href="?model=demo.ifc">the office building</a> (1,157 products written with ifcforge's authoring API), or a larger one: <a class="try" href="?model=https%3A%2F%2Fraw.githubusercontent.com%2FThatOpen%2Fengine_web-ifc%2Fmain%2Ftests%2Fifcfiles%2Fpublic%2FViadotto%2520Acerno.ifc">the Acerno viaduct</a> (IFC4X3, 33 MB, from the public test files of <a href="https://github.com/ThatOpen/engine_web-ifc">web-ifc</a>).</small>
+    </form>
+    <ifc-viewer id="demo" src="demo.ifc" background="#ffffff"></ifc-viewer>
+  </section>
 
   <section class="panel" aria-labelledby="code-title">
-    <h2 id="code-title">The code</h2>
-    <p class="muted">Paste it where the viewer should appear, with the address of your IFC file (STEP, ifcXML, ifcZIP or IFCX).</p>
+    <h2 id="code-title">The code for your page</h2>
+    <p class="muted">Paste it where the viewer should appear. It shows the file above; on your site, a file next to your page can be named by its path alone (<code>models/house.ifc</code>).</p>
     <div class="snippet-bar">
-      <label class="field" style="flex:1"><span>IFC file</span>
-        <input id="src" type="text" value="models/house.ifc" spellcheck="false" aria-describedby="code-title">
-      </label>
       <label class="check"><input id="bg" type="color" value="#ffffff"> Background</label>
-      <button id="copy" type="button">Copy the code</button>
+      <span class="spacer" style="flex:1"></span>
+      <button id="copy" type="button" class="primary">Copy the code</button>
     </div>
     <pre class="snippet"><code id="code"></code></pre>
     <p class="muted small" id="copied" role="status" aria-live="polite"></p>
-  </section>
-
-  <section class="panel" aria-labelledby="demo-title">
-    <h2 id="demo-title">What it shows</h2>
-    <p class="muted">This is the element itself, showing a ten-storey office building written with ifcforge's authoring API: 1,157 products in an 800 KB file, from primitives, sweeps and mapped copies. While a file loads, a card in the middle shows the download, the reading and the meshing. Drag to orbit, scroll or pinch to zoom, click a product to select it. The background colour above changes it at once.</p>
-    <ifc-viewer id="demo" src="demo.ifc" background="#ffffff"></ifc-viewer>
   </section>
 
   <section class="panel" aria-labelledby="attrs-title">
@@ -74,22 +93,55 @@ code{font-size:13px}
     <p><b>Hosting it yourself.</b> The viewer is static files: serve them on your site and load <code>embed.js</code> from there. Nothing is then fetched from GitHub. See <a href="https://github.com/dinopierro/ifcforge/blob/main/docs/web.md#put-the-viewer-on-any-web-page">the documentation</a>.</p>
   </section>
 
-  <footer>ifcforge &middot; <a href="https://github.com/dinopierro/ifcforge">source code</a> &middot; AGPL-3.0-only</footer>
+  <footer>ifcforge &middot; <a href="coverage.html">coverage of the standard</a> &middot; <a href="https://github.com/dinopierro/ifcforge">source code</a> &middot; AGPL-3.0-only</footer>
 </main>
 <script>
 (() => {
   const $ = (id) => document.getElementById(id);
   const here = new URL("embed.js", location.href).href;
+  const viewer = $("demo");
   const esc = (s) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+  const absolute = (address) => {
+    try {
+      return new URL(address, location.href).href;
+    } catch {
+      return address;
+    }
+  };
   const code = () =>
     `<script src="${here}"></` + `script>\n<ifc-viewer src="${esc($("src").value.trim() || "models/house.ifc")}" background="${$("bg").value}" style="height: 480px"></ifc-viewer>`;
   const show = () => {
     $("code").textContent = code();
+    $("full").href = `view.html?src=${encodeURIComponent($("src").value.trim())}`;
   };
+  const load = (address, share) => {
+    $("src").value = absolute(address);
+    show();
+    if (share) {
+      const link = new URL(location.href);
+      link.searchParams.set("model", address);
+      history.replaceState(null, "", link);
+    }
+    viewer.removeAttribute("name");
+    // Set again even when unchanged, so that Show downloads the file anew.
+    viewer.removeAttribute("src");
+    viewer.setAttribute("src", address);
+  };
+  $("link-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const address = $("src").value.trim();
+    if (address) load(address, true);
+  });
+  for (const link of document.querySelectorAll("a.try")) {
+    link.addEventListener("click", (event) => {
+      event.preventDefault();
+      load(new URL(link.href).searchParams.get("model"), true);
+    });
+  }
   $("src").addEventListener("input", show);
   $("bg").addEventListener("input", () => {
     show();
-    $("demo").setAttribute("background", $("bg").value);
+    viewer.setAttribute("background", $("bg").value);
   });
   $("copy").addEventListener("click", async () => {
     try {
@@ -100,7 +152,12 @@ code{font-size:13px}
       $("copied").textContent = "Selected: copy it with Ctrl+C or Cmd+C.";
     }
   });
-  show();
+  const given = new URLSearchParams(location.search).get("model");
+  if (given) load(given, false);
+  else {
+    $("src").value = absolute(viewer.getAttribute("src"));
+    show();
+  }
 })();
 </script>
 </body>

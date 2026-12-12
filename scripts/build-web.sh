@@ -18,7 +18,7 @@ TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
 WASM="$TARGET_DIR/wasm32-unknown-unknown/release/ifcforge_web.wasm"
 FFI="$TARGET_DIR/wasm32-unknown-unknown/release/ifcforge.wasm"
 mkdir -p "$OUT"
-cp web/index.html web/view.html web/coverage.html web/style.css web/view.css web/demo.ifc "$WASM" "$FFI" "$OUT/"
+cp web/style.css web/view.css web/ifcforge.svg web/demo.ifc "$WASM" "$FFI" "$OUT/"
 # A build stamp in the URLs of the worker and the module, so that browsers
 # never mix a cached file of an older build with a newer one.
 if command -v sha256sum >/dev/null; then
@@ -26,13 +26,15 @@ if command -v sha256sum >/dev/null; then
 else
   STAMP=$(cat "$WASM" "$FFI" web/*.js bindings/javascript/ifcforge.mjs | shasum -a 256 | cut -c1-12)
 fi
-for f in app.js worker.js convert.js engine.js embed.js view.js view-worker.js describe.js render-gpu.js render-gl.js; do
+for f in app.js worker.js convert.js engine.js embed.js view.js view-worker.js describe.js render-gpu.js render-gl.js store.js settings.js theme.js; do
   sed "s/__BUILD__/$STAMP/g" "web/$f" > "$OUT/$f"
 done
 cp bindings/javascript/ifcforge.mjs "$OUT/"
-sed -i.bak -e "s/app.js\"/app.js?v=$STAMP\"/" -e "s/__BUILD__/$STAMP/g" "$OUT/index.html" && rm -f "$OUT/index.html.bak"
-sed -i.bak "s/view.js\"/view.js?v=$STAMP\"/" "$OUT/view.html" && rm -f "$OUT/view.html.bak"
-sed "s/__BUILD__/$STAMP/g" web/embed.html > "$OUT/embed.html"
+# The pages, with the build stamp in the addresses of their scripts and
+# styles.
+for f in index.html view.html embed.html coverage.html; do
+  sed -e "s/app.js\"/app.js?v=$STAMP\"/" -e "s/view.js\"/view.js?v=$STAMP\"/" -e "s/__BUILD__/$STAMP/g" "web/$f" > "$OUT/$f"
+done
 # The schema versions a conversion can target, from the registry
 # (crates/ifcforge-schema/schemas.tsv): current, earlier releases, and
 # candidates, previews and extensions.

@@ -6,8 +6,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>ifcforge - view IFC files</title>
-<link rel="stylesheet" href="style.css">
-<link rel="stylesheet" href="view.css">
+<link rel="icon" type="image/svg+xml" href="ifcforge.svg">
+<script src="theme.js?v=__BUILD__"></script>
+<link rel="stylesheet" href="style.css?v=__BUILD__">
+<link rel="stylesheet" href="view.css?v=__BUILD__">
 </head>
 <body class="viewer">
 <canvas id="scene" tabindex="0" aria-label="3D view of the model. Drag to orbit, right-drag or shift-drag to pan, scroll to zoom, click to select, double-click to centre on a point."></canvas>
@@ -15,7 +17,7 @@
 
 <div id="empty" class="empty">
   <div class="empty-card">
-    <h1>ifcforge viewer</h1>
+    <h1 class="empty-title"><img src="ifcforge.svg" alt="" width="32" height="32"> ifcforge viewer</h1>
     <p class="muted">Open an IFC file (STEP, ifcXML, ifcZIP or IFC5 IFCX) to see it in 3D, in its real-world position when it is georeferenced. Open several models of one project (architecture, structure, services) to federate them into one, which you can then save as a single IFC file. Files never leave your device: a WebAssembly module reads them here, a slice at a time.</p>
     <label class="drop" id="drop">
       <input id="file" type="file" multiple accept=".ifc,.ifcxml,.ifczip,.ifcx,.xml,.zip,.stp,.step,.p21">
@@ -41,15 +43,17 @@
         </div>
       </div>
     </details>
-    <p class="muted small"><a href="index.html">Check or convert a file</a> &middot; <a href="embed.html">Put this viewer on your site</a></p>
+    <p class="muted small"><a href="index.html">The library</a>: models kept in this browser, checked, converted and federated &middot; <a href="embed.html">Put this viewer on your site</a></p>
   </div>
 </div>
 
 <header class="bar" id="bar" hidden>
+  <a class="bar-brand" href="index.html" title="ifcforge: the library"><img src="ifcforge.svg" alt="ifcforge"></a>
   <button id="open" title="Open other files (O)">Open</button>
   <button id="add" title="Add models of the same project to the scene, federated with it">Add</button>
   <input id="add-file" type="file" multiple hidden accept=".ifc,.ifcxml,.ifczip,.ifcx,.xml,.zip,.stp,.step,.p21">
   <button id="save" title="Save the model shown in a format and IFC version of your choice" hidden>Save as…</button>
+  <button id="keep" title="Keep the federated model in the library" hidden>Keep in the library</button>
   <span id="title" class="title"></span>
   <span id="status" class="muted" role="status" aria-live="polite"></span>
   <span class="spacer"></span>

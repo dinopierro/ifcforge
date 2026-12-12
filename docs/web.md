@@ -1,6 +1,6 @@
 # ifcforge web application
 
-The web application reads, validates, converts and shows in 3D IFC files (STEP `.ifc`, `.ifcXML`, `.ifcZIP`, and IFC5 `.ifcx`) in the browser, with the same engine and the same reports as the [console application](console.md). The file never leaves the computer: a WebAssembly module reads it in the browser, a slice at a time, so files of several gigabytes can be checked without loading them whole.
+The web application views, checks, converts and federates IFC files (STEP `.ifc`, `.ifcXML`, `.ifcZIP`, and IFC5 `.ifcx`) in the browser, with the same engine and the same reports as the [console application](console.md). The files never leave the computer: they are kept in the browser's library, and a WebAssembly module reads them there, a slice at a time, so files of several gigabytes can be checked without loading them whole.
 
 ## Open it
 
@@ -17,43 +17,63 @@ The web application reads, validates, converts and shows in 3D IFC files (STEP `
 
 Supported browsers: current Chrome, Edge, Firefox and Safari (WebAssembly, Web Workers, `FileReaderSync`; the Origin Private File System for spilling to storage).
 
-## Use it
+## The library
 
-1. **File**: drop the file on the page, or choose it.
-2. **Options**:
-   - *Memory budget (MiB)*: memory for the structures that grow with the file; the rest is written to the browser's private storage (OPFS) and read back when needed. Leave it empty for no limit. A WebAssembly module cannot use more than 4 GiB, so for large files set a budget (for example 512).
-   - *Schema file*: an EXPRESS file to validate against instead of the schema the file declares (for STEP files of other schemas).
-   - *Evaluate the rules of the schema*: WHERE, UNIQUE, inverse, global rules and derived attributes. Clear it to only read the file and check the instances.
-   - *Run the buildingSMART rules*: the normative rules of the buildingSMART Validation Service, on IFC2x3, IFC4 and IFC4.3 files (see [the rules](rules.md)).
-   - *Mesh the geometry*: the body of every product, for the geometry section of the report (items not converted, open or inside-out solids, repairs; see [the report](report.md#geometry)).
-   - *Strict reading*: stop at the first deviation from ISO 10303-21.
-3. **Check the file**. Every step appears as it starts, and the page is never still while the check runs:
-   - a spinner and the total elapsed time next to the *Progress* title;
-   - for each step, a bar with the percentage, the amount done and the total, the elapsed time, the speed and the estimated time left when the total is known; an animated sliding bar when it is not;
-   - under the bar, what the step is doing right now (the ZIP entry, the pass of the transcoder or of the reference index, the global rule being evaluated, where the schema is downloaded from);
-   - the steps: loading and starting the engine, identifying the file, downloading the schema (or reading it from the browser cache), preparing browser storage, decompressing, compiling the schema, transcoding ifcXML, reading, checking instances, evaluating rules (with indexing references nested in it), comparing UNIQUE values, evaluating global rules, locating lines, running the buildingSMART rules, meshing the geometry, building the report, freeing browser storage.
+The first page is the library: the models kept in this browser, the federated models, and the settings, under a bar with the application's name, a search box and *Open files*.
 
-   The clocks tick in the page even while the engine is busy inside a step. With *reduce motion* set in the operating system, the bars and spinners pulse gently instead of moving.
-4. **Result**: the verdict, the full report in the page, and buttons to open it in a tab or download it as HTML and JSON (`<file name>.report.html`, `<file name>.report.json`), identical in content to the console's.
+- **Open files** (or drop them anywhere on the page) adds them to the library. Each one is stored in the browser's own storage (IndexedDB), for this site only, and stays there across visits until it is removed: nothing is uploaded. The browser is asked to keep this storage when space runs low. *Add a sample building*, on an empty library, adds the office building of the examples.
+- Each model shows its format, IFC version, size, when it was added, and the verdict of its last check. Its buttons:
+  - **View** opens it in the [viewer](#view-a-file-in-3d).
+  - **Check** checks it against its schema and the buildingSMART rules, with the report (see [Check a model](#check-a-model)).
+  - **Save as…** writes it in another format or IFC version (see [Save in another format or version](#save-in-another-format-or-version)).
+  - The bin removes it from the library, after asking; the file on the device it came from is not touched.
+- The search box filters the models by name, IFC version, or the models a federated one came from.
+- Select two models or more and **Federate selected** to merge them (see [Federated models](#federated-models)).
 
-## Convert a file
+## Check a model
 
-The *Convert* tab (or the page address ending in `#convert`) converts the file instead of checking it:
+*Check* opens a sheet on the side of the library and starts at once, with the options of the [settings](#settings). *Schema file* in the sheet validates against an EXPRESS file instead of the schema the file declares (for STEP files of other schemas), with *Check again*. Every step appears as it starts, and the sheet is never still while the check runs:
 
-- *Output format*: IFC (STEP), ifcXML, ifcZIP holding STEP or ifcXML, or IFC5 (IFCX, alpha), for which models of earlier versions are migrated to IFC4.3 first (see [IFC5 (IFCX)](ifcx.md)). An `.ifcx` file can be converted to any of them, and to any version.
-- *Schema version*: keep the file's, or migrate it to any registered version: the current ones (IFC2x3, IFC4, IFC4.3), the earlier releases back to IFC 1.5.1, and the candidates, previews (IFC4.4) and extensions. The schema is downloaded from buildingSMART the first time. Every instance is converted, and a report lists every change: what was renamed, what changed type, and what could not be carried over (see [the model runtime](model.md#migrating-between-schema-versions)).
+- a spinner and the total elapsed time next to the *Progress* title;
+- for each step, a bar with the percentage, the amount done and the total, the elapsed time, the speed and the estimated time left when the total is known; an animated sliding bar when it is not;
+- under the bar, what the step is doing right now (the ZIP entry, the pass of the transcoder or of the reference index, the global rule being evaluated, where the schema is downloaded from);
+- the steps: loading and starting the engine, identifying the file, downloading the schema (or reading it from the browser cache), preparing browser storage, decompressing, compiling the schema, transcoding ifcXML, reading, checking instances, evaluating rules (with indexing references nested in it), comparing UNIQUE values, evaluating global rules, locating lines, running the buildingSMART rules, meshing the geometry, building the report, freeing browser storage.
+
+The clocks tick in the page even while the engine is busy inside a step. With *reduce motion* set in the operating system, the bars and spinners pulse gently instead of moving.
+
+The result comes first: the verdict, the full report, and buttons to open it in a tab or download it as HTML and JSON (`<file name>.report.html`, `<file name>.report.json`), identical in content to the console's. The library remembers the verdict next to the model.
+
+## Save in another format or version
+
+*Save as…* opens the sheet to convert the model:
+
+- *Format*: IFC (STEP), ifcXML, ifcZIP holding STEP or ifcXML, or IFC5 (IFCX, alpha), for which models of earlier versions are migrated to IFC4.3 first (see [IFC5 (IFCX)](ifcx.md)). An `.ifcx` file can be converted to any of them, and to any version.
+- *IFC version*: keep the file's, or migrate it to any registered version: the current ones (IFC2x3, IFC4, IFC4.3), the earlier releases back to IFC 1.5.1, and the candidates, previews (IFC4.4) and extensions. The schema is downloaded from buildingSMART the first time. Every instance is converted, and a report lists every change: what was renamed, what changed type, and what could not be carried over (see [the model runtime](model.md#migrating-between-schema-versions)).
 - *Validate the result*: the schema and its rules, on the converted model.
-- *Memory budget*: as for checking; data beyond it is spilled to the browser's private storage.
 
-The progress shows every step as for a check (loading the engine, downloading the schemas, reading, converting instances, opening the converted model, validating, writing, saving the result). The result is written to a file of the browser's private storage, never held whole in memory, and the page offers it for download (`<name>.<schema>.<format>`), with the migration report in the page and as HTML and JSON downloads.
+The progress shows every step as for a check (loading the engine, downloading the schemas, reading, converting instances, opening the converted model, validating, writing, saving the result). The result is written to a file of the browser's private storage, never held whole in memory, and the sheet offers it for download (`<name>.<schema>.<format>`) and to keep it in the library, with the migration report in the sheet and as HTML and JSON downloads.
 
 The conversion runs the module of the JavaScript binding (`ifcforge.mjs`, `ifcforge.wasm`) in a module worker (`convert.js`).
 
 The first time a schema is needed, the page downloads it from its pinned buildingSMART URL on GitHub and keeps it in the browser cache; the module checks its SHA-256 before using it. Nothing else is sent anywhere.
 
+## Federated models
+
+The *Federated* tab lists the federated models of the library. *New federation* asks for two models or more (the first chosen is the base), and *Federate selected* in the library does the same with the models selected. The viewer then asks how to merge them (see [Federate several models](#federate-several-models)) and shows the result; **Keep in the library** in its bar writes the federated model (STEP, in the base's IFC version) to the *Federated* tab, with the names of its models and the options used. There it is viewed, checked and saved in another format or version like any model.
+
+## Settings
+
+The *Settings* tab keeps, in this browser, what the viewer, the check and the conversion start from:
+
+- *Appearance*: the theme, as the system's, light or dark; the button at the end of every page's bar goes through the three.
+- *Viewer*: map or project coordinates, cutting openings, spaces and zones, annotations, and the background (a colour, or following the theme). Changed in the viewer's own options, they are kept here too.
+- *Check*: the rules of the schema (WHERE, UNIQUE, inverse, global rules and derived attributes), the buildingSMART rules ([the rules](rules.md)), meshing the geometry (for the geometry section of [the report](report.md#geometry)), strict reading (stop at the first deviation from ISO 10303-21).
+- *Save in another format or version*: whether the result is validated.
+- *Memory and storage*: the memory budget, for the structures that grow with the file (the rest is written to the browser's private storage, OPFS, and read back when needed; empty for no limit; a WebAssembly module cannot use more than 4 GiB, so for large files set one, for example 512), and the space the library takes.
+
 ## View a file in 3D
 
-*View in 3D* (`view.html`) shows the model with the [geometry engine](geometry.md). Open a file with *Open*, or drop it on the page: STEP, ifcXML, ifcZIP or IFC5 (IFCX, read into an IFC4.3 model as described in [IFCX](ifcx.md)). Several files chosen or dropped together are [federated](#federate-several-models) into one model; several IFC5 (IFCX) files are layers of one model instead, the first the weakest. For an IFCX model, *Schema* gives IFC5 and the IFCX version, and *Read as* the IFC4.3 schema it was read into.
+The viewer (`view.html`, *Viewer* in the bar of every page, or *View* on a model of the library) shows the model with the [geometry engine](geometry.md); the mark at the start of its bar goes back to the library. Open a file with *Open*, or drop it on the page: STEP, ifcXML, ifcZIP or IFC5 (IFCX, read into an IFC4.3 model as described in [IFCX](ifcx.md)). Several files chosen or dropped together are [federated](#federate-several-models) into one model; several IFC5 (IFCX) files are layers of one model instead, the first the weakest. For an IFCX model, *Schema* gives IFC5 and the IFCX version, and *Read as* the IFC4.3 schema it was read into.
 
 The view uses map coordinates when the file is georeferenced: the conversion to its CRS (offsets, rotation, scale) is applied to every product. *Options* on the first screen offer:
 
@@ -149,6 +169,8 @@ What is the same in several models is shown and written once, with the data of e
 
 The viewer is also a component for any site: two lines of HTML show an IFC file in 3D on a page.
 
+The [*Embed* page](https://dinopierro.github.io/ifcforge/embed.html) is the viewer alone: give it the address of an IFC file and it shows the model (the address goes in the page's link, `embed.html?model=<address>`, to share it; *Open full screen* opens it in the viewer, `view.html?src=<address>`), and it writes the code to put that viewer on your own page, with the background you choose.
+
 ```html
 <script src="https://dinopierro.github.io/ifcforge/embed.js"></script>
 <ifc-viewer src="models/house.ifc" background="#ffffff" style="height: 480px"></ifc-viewer>
@@ -193,12 +215,12 @@ viewer.setAttribute("background", "#1e293b");
         allow="fullscreen" style="width: 100%; height: 480px; border: 0"></iframe>
 ```
 
-The building on the [home page](https://dinopierro.github.io/ifcforge/) and the [embedding page](https://dinopierro.github.io/ifcforge/embed.html) (`web/demo.ifc`) is written by `scripts/make-demo.py` with the [authoring API](authoring.md#geometry-from-primitives): ten storeys, 1,157 products in 800 KB, meshed in a fraction of a second, because windows, columns and trees are mapped copies of one definition each.
+The building of *Add a sample building* in the library and of the [embedding page](https://dinopierro.github.io/ifcforge/embed.html) (`web/demo.ifc`) is written by `scripts/make-demo.py` with the [authoring API](authoring.md#geometry-from-primitives): ten storeys, 1,157 products in 800 KB, meshed in a fraction of a second, because windows, columns and trees are mapped copies of one definition each.
 
 Under the viewer on the home page, *Address of an IFC file* shows any other model: type its address and choose *Load*. The address goes in the page's link as `?model=`, so `https://dinopierro.github.io/ifcforge/?model=https://example.com/model.ifc` opens straight on that model. A file of another site is shown only when that site allows it (CORS); GitHub's raw files do. A link under the field opens a larger model, the Acerno viaduct (IFC4X3, 33 MB) from the public test files of [web-ifc](https://github.com/ThatOpen/engine_web-ifc).
 
 ## How it works
 
-- `index.html`, `app.js` and `style.css` are the page; `worker.js` runs the module in a Web Worker so that the page stays responsive. `convert.js` (conversion) and `view-worker.js` (the viewer) share `engine.js`, which loads the module of the JavaScript binding and downloads the schemas.
+- `index.html`, `app.js` and `style.css` are the library; `store.js` keeps its files in IndexedDB, `settings.js` the settings in `localStorage`, `theme.js` sets the theme before a page is drawn (the colours, sizes and controls follow Fluent 2, in plain CSS); `worker.js` runs the module in a Web Worker so that the page stays responsive. `convert.js` (conversion) and `view-worker.js` (the viewer) share `engine.js`, which loads the module of the JavaScript binding and downloads the schemas.
 - `ifcforge_web.wasm` is built from `tools/ifcforge-web` for `wasm32-unknown-unknown`, without any binding generator. The worker gives it the file (read synchronously with `FileReaderSync`), a clock, a progress callback and, when the browser allows it, one OPFS file (`createSyncAccessHandle`) in which all spilled data lives; the file is deleted after each check.
 - The report is produced by the same code as the console application (`crates/ifcforge-check`); only the platform field differs (`web (WebAssembly)`).

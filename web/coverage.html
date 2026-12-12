@@ -6,21 +6,30 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>ifcforge - coverage of the IFC standard</title>
-<link rel="stylesheet" href="style.css">
+<link rel="icon" type="image/svg+xml" href="ifcforge.svg">
+<script src="theme.js?v=__BUILD__"></script>
+<link rel="stylesheet" href="style.css?v=__BUILD__">
 </head>
 <body>
+<header class="topbar">
+  <div class="topbar-in">
+    <a class="brand" href="index.html" aria-label="ifcforge, the library"><img src="ifcforge.svg" alt=""><span>ifcforge</span></a>
+    <nav class="topnav" aria-label="Pages">
+      <a href="index.html">Library</a>
+      <a href="view.html">Viewer</a>
+      <a href="embed.html">Embed</a>
+      <a href="coverage.html" aria-current="page">Coverage</a>
+    </nav>
+    <div class="actions"><button id="theme" class="icon-btn" type="button"></button></div>
+  </div>
+</header>
 <main>
-  <header>
-    <h1>ifcforge</h1>
-    <p class="sub">What ifcforge covers of the IFC standard, for each official version, and how each figure is checked. The figures come from the automated tests, which run on every change.</p>
-  </header>
-
-  <nav class="modes" aria-label="Pages">
-    <a class="mode-link page" href="index.html">Check and convert</a>
-    <a class="mode-link page" href="view.html">View in 3D</a>
-    <a class="mode-link page" href="embed.html">Embed</a>
-    <span class="mode-here" aria-current="page">Coverage</span>
-  </nav>
+  <div class="page-head">
+    <div>
+      <h1>Coverage of the IFC standard</h1>
+      <p class="muted">What ifcforge covers of the IFC standard, for each official version, and how each figure is checked. The figures come from the automated tests, which run on every change.</p>
+    </div>
+  </div>
 
   <section class="panel" aria-labelledby="std-title">
     <h2 id="std-title">The standard: reading, writing, validation, migration</h2>

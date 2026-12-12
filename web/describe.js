@@ -12,7 +12,8 @@
 // storey with 50,000 elements costs as much as one with 50.
 
 const LIST = 50; // items shown per list
-const RELATIONS = 300; // relationships read per product
+const RELATIONS = 300; // relationships listed per product
+const GATHER = 2000; // relationships read for what it holds and relates
 const DEPTH = 32; // levels of the spatial structure, and of nested sets
 
 const PREFIX = {
@@ -153,7 +154,7 @@ export function describer(model) {
     return x.toLocaleString("en-US", { maximumSignificantDigits: 6 });
   }
 
-  /** The references held by a value, for links. */
+  /** The references held by a value, for links (the first LIST). */
   function links(v) {
     const out = [];
     const walk = (x) => {
@@ -164,6 +165,15 @@ export function describer(model) {
     };
     walk(v);
     return out;
+  }
+
+  /** How many references a value holds. */
+  function countRefs(x) {
+    if (x === null || typeof x !== "object") return 0;
+    if (Array.isArray(x)) return x.reduce((n, y) => n + countRefs(y), 0);
+    if ("ref" in x) return 1;
+    if ("value" in x) return countRefs(x.value);
+    return 0;
   }
 
   // --- Property and quantity sets -------------------------------------------
@@ -241,42 +251,42 @@ export function describer(model) {
     const matName = (r) => (r === null ? "" : str(inst(r).a.Name));
     if ("ForLayerSet" in a) {
       const extra = [text(a.LayerSetDirection), text(a.DirectionSense), a.OffsetFromReferenceLine != null ? `offset ${text(a.OffsetFromReferenceLine, projectUnits().LENGTHUNIT)}` : ""].filter(Boolean).join(", ");
-      lines.push({ depth: pad, text: `Layer set usage${extra ? ` (${extra})` : ""}` });
+      lines.push({ depth: pad, text: `Layer set usage${extra ? ` (${extra})` : ""}`, material: id });
       material(ref(a.ForLayerSet), lines, depth + 1);
     } else if ("MaterialLayers" in a) {
       const layers = refs(a.MaterialLayers);
       let total = 0;
       for (const l of layers) total += Number(plain(inst(l).a.LayerThickness)) || 0;
       const len = projectUnits().LENGTHUNIT || "";
-      lines.push({ depth: pad, text: `${str(a.LayerSetName) || "Layer set"}: ${layers.length} layers, ${number(total)}${len ? ` ${len}` : ""}` });
+      lines.push({ depth: pad, text: `${str(a.LayerSetName) || "Layer set"}: ${layers.length} layers, ${number(total)}${len ? ` ${len}` : ""}`, material: id });
       for (const l of layers.slice(0, LIST)) {
         const la = inst(l).a;
         const parts = [matName(ref(la.Material)) || "no material", text(la.LayerThickness, len)];
         if (str(la.Name)) parts.unshift(str(la.Name));
         if (la.IsVentilated?.enum === "T") parts.push("ventilated");
-        lines.push({ depth: pad + 1, text: parts.filter(Boolean).join(" · "), material: ref(la.Material) });
+        lines.push({ depth: pad + 1, text: parts.filter(Boolean).join(" · "), material: l });
       }
     } else if ("ForProfileSet" in a) {
-      lines.push({ depth: pad, text: "Profile set usage" });
+      lines.push({ depth: pad, text: "Profile set usage", material: id });
       material(ref(a.ForProfileSet), lines, depth + 1);
     } else if ("MaterialProfiles" in a) {
-      lines.push({ depth: pad, text: str(a.Name) || "Profile set" });
+      lines.push({ depth: pad, text: str(a.Name) || "Profile set", material: id });
       for (const p of refs(a.MaterialProfiles).slice(0, LIST)) {
         const pa = inst(p).a;
         const profile = ref(pa.Profile);
         const parts = [str(pa.Name), matName(ref(pa.Material)) || "no material", profile !== null ? str(inst(profile).a.ProfileName) || inst(profile).entity : ""];
-        lines.push({ depth: pad + 1, text: parts.filter(Boolean).join(" · ") });
+        lines.push({ depth: pad + 1, text: parts.filter(Boolean).join(" · "), material: p });
       }
     } else if ("MaterialConstituents" in a) {
-      lines.push({ depth: pad, text: str(a.Name) || "Constituent set" });
+      lines.push({ depth: pad, text: str(a.Name) || "Constituent set", material: id });
       for (const c of refs(a.MaterialConstituents).slice(0, LIST)) {
         const ca = inst(c).a;
         const fraction = plain(ca.Fraction);
         const parts = [str(ca.Name), str(ca.Category), matName(ref(ca.Material)), typeof fraction === "number" ? `${number(fraction * 100)}%` : ""];
-        lines.push({ depth: pad + 1, text: parts.filter(Boolean).join(" · ") });
+        lines.push({ depth: pad + 1, text: parts.filter(Boolean).join(" · "), material: c });
       }
     } else if ("Materials" in a) {
-      lines.push({ depth: pad, text: "Material list" });
+      lines.push({ depth: pad, text: "Material list", material: id });
       for (const m of refs(a.Materials).slice(0, LIST)) material(m, lines, depth + 1);
     } else {
       const parts = [str(a.Name) || i.entity, str(a.Category), str(a.Description)];
@@ -357,6 +367,151 @@ export function describer(model) {
     return chain;
   }
 
+  // --- Appearance ----------------------------------------------------------------
+  //
+  // Where the colours of a product come from, as the geometry engine picks
+  // them: the style of each representation item (IfcStyledItem, or the
+  // face colours of a tessellation), then the colour of the material of the
+  // element or of its type for the items with none, then the default grey.
+  // Each colour comes with the chain of instances that leads to it.
+
+  const ITEMS = 200; // representation items visited per product
+
+  /** The colours a styled item gives, each with the way to it. */
+  function styleColours(styled, chain) {
+    const out = [];
+    const todo = refs(inst(styled).a.Styles).map((sid) => ({ id: sid, chain: [...chain, label(styled)] }));
+    let seen = 0;
+    while (todo.length && seen++ < 64) {
+      const { id: sid, chain: way } = todo.shift();
+      const sa = inst(sid).a;
+      const here = [...way, label(sid)];
+      if ("SurfaceColour" in sa) {
+        const c = ref(sa.SurfaceColour);
+        const ca = c !== null ? inst(c).a : {};
+        const ch = (n) => Number(plain(ca[n]));
+        const t = Number(plain(sa.Transparency));
+        out.push({
+          chain: c !== null ? [...here, label(c)] : here,
+          rgb: c !== null ? [ch("Red"), ch("Green"), ch("Blue")] : null,
+          transparency: Number.isFinite(t) ? t : 0,
+          kind: inst(sid).entity,
+        });
+      } else if ("CurveColour" in sa) {
+        const c = ref(sa.CurveColour);
+        const ca = c !== null ? inst(c).a : {};
+        out.push({ chain: c !== null ? [...here, label(c)] : here, rgb: c !== null && "Red" in ca ? [Number(plain(ca.Red)), Number(plain(ca.Green)), Number(plain(ca.Blue))] : null, transparency: 0, kind: inst(sid).entity, lines: true });
+      } else if ("Styles" in sa) {
+        for (const x of refs(sa.Styles)) todo.push({ id: x, chain: here });
+      } else if ("FillStyles" in sa) {
+        for (const x of refs(sa.FillStyles)) todo.push({ id: x, chain: here });
+      } else if ("Red" in sa) {
+        out.push({ chain: here, rgb: [Number(plain(sa.Red)), Number(plain(sa.Green)), Number(plain(sa.Blue))], transparency: 0, kind: inst(sid).entity });
+      } else {
+        out.push({ chain: here, rgb: null, transparency: 0, kind: inst(sid).entity });
+      }
+    }
+    return out;
+  }
+
+  /** The styles of the items of a representation, nested items included. */
+  function itemStyles(items, chain, out, budget, depth) {
+    for (const item of items) {
+      if (budget.left-- <= 0 || depth > 8) return;
+      const ia = inst(item).a;
+      const here = [...chain, label(item)];
+      let styled = false;
+      for (const r of usedIn(item)) {
+        const ra = inst(r).a;
+        if (ref(ra.Item) === item && "Styles" in ra) {
+          styled = true;
+          for (const c of styleColours(r, here)) out.push({ ...c, source: "item" });
+        } else if ("Colours" in ra && ref(ra.MappedTo) === item) {
+          styled = true;
+          const list = ref(ra.Colours);
+          const n = list !== null ? (inst(list).a.ColourList ?? []).length : 0;
+          out.push({ chain: [...here, label(r), ...(list !== null ? [label(list)] : [])], rgb: list !== null ? (inst(list).a.ColourList ?? [])[0]?.map((x) => Number(plain(x))) ?? null : null, transparency: Number.isFinite(Number(plain(ra.Opacity))) && ra.Opacity != null ? 1 - Number(plain(ra.Opacity)) : 0, kind: `${n} face colours`, source: "item" });
+        }
+      }
+      if (!styled) out.push({ chain: here, rgb: null, unstyled: true, source: "item" });
+      // Items inside: a mapped representation, the operands of a Boolean,
+      // the tree of a CSG solid.
+      const inner = [];
+      const map = ref(ia.MappingSource);
+      if (map !== null) {
+        const rep = ref(inst(map).a.MappedRepresentation);
+        if (rep !== null) itemStyles(refs(inst(rep).a.Items), [...here, label(map), label(rep)], out, budget, depth + 1);
+      }
+      for (const k of ["FirstOperand", "SecondOperand", "TreeRootExpression"]) {
+        const x = ref(ia[k]);
+        if (x !== null) inner.push(x);
+      }
+      if (inner.length) itemStyles(inner, here, out, budget, depth + 1);
+    }
+  }
+
+  /** The IfcMaterial instances of a material definition, for their colours. */
+  function leafMaterials(id, out, depth) {
+    if (depth > 6 || out.length > 20) return;
+    const i = inst(id);
+    const a = i.a;
+    if (kind(id, "IfcMaterial")) {
+      out.push(id);
+      return;
+    }
+    for (const k of ["ForLayerSet", "ForProfileSet", "ForProfileEndSet", "Material"]) {
+      const x = ref(a[k]);
+      if (x !== null) leafMaterials(x, out, depth + 1);
+    }
+    for (const k of ["MaterialLayers", "MaterialProfiles", "MaterialConstituents", "Materials"]) {
+      for (const x of refs(a[k]).slice(0, LIST)) leafMaterials(x, out, depth + 1);
+    }
+  }
+
+  function materialStyles(materialIds, out) {
+    for (const m of materialIds) {
+      let found = false;
+      for (const r of usedIn(m)) {
+        const ra = inst(r).a;
+        if (ref(ra.RepresentedMaterial) !== m) continue;
+        for (const rep of refs(ra.Representations)) {
+          for (const si of refs(inst(rep).a.Items)) {
+            if (!("Styles" in inst(si).a)) continue;
+            found = true;
+            for (const c of styleColours(si, [label(m), label(r), label(rep)])) out.push({ ...c, source: "material" });
+          }
+        }
+      }
+      if (!found) out.push({ chain: [label(m)], rgb: null, unstyled: true, source: "material" });
+    }
+  }
+
+  function appearance(id, materialRoots) {
+    const shape = ref(inst(id).a.Representation);
+    const reps = shape !== null ? refs(inst(shape).a.Representations) : [];
+    // The body, as the engine draws it: "Body", else every representation.
+    const body = reps.filter((r) => str(inst(r).a.RepresentationIdentifier) === "Body");
+    const out = [];
+    const budget = { left: ITEMS };
+    for (const rep of body.length ? body : reps) {
+      itemStyles(refs(inst(rep).a.Items), [label(shape), label(rep)], out, budget, 0);
+    }
+    const leaves = [];
+    for (const m of materialRoots) leafMaterials(m.id, leaves, 0);
+    const materials = [];
+    materialStyles([...new Set(leaves)], materials);
+    const itemColours = out.filter((c) => c.rgb);
+    const unstyled = out.filter((c) => c.unstyled).length;
+    const materialColours = materials.filter((c) => c.rgb);
+    let drawn;
+    if (!out.length) drawn = "No geometry in a body representation.";
+    else if (itemColours.length && !unstyled) drawn = "The viewer draws the items' own styles; a material colour would apply only to items without one.";
+    else if (itemColours.length) drawn = `The viewer draws the items' own styles, and ${materialColours.length ? "the material's colour" : "its default grey"} for the ${unstyled} item${unstyled === 1 ? "" : "s"} without one.`;
+    else if (materialColours.length) drawn = "No item has a style: the viewer draws the material's colour.";
+    else drawn = "No colour in the file for this product: the viewer draws its default grey.";
+    return { items: out.filter((c) => !c.unstyled || out.length <= 20), materials, drawn, partial: budget.left < 0 };
+  }
+
   // --- Everything ------------------------------------------------------------------
 
   function describe(id) {
@@ -365,7 +520,7 @@ export function describer(model) {
     const info = {
       id,
       entity: self.entity,
-      attributes: Object.entries(a).map(([k, v]) => ({ name: k, text: text(v), links: links(v) })),
+      attributes: Object.entries(a).map(([k, v]) => ({ name: k, text: text(v), links: links(v), count: countRefs(v) })),
       type: null,
       sets: [],
       materials: [],
@@ -380,6 +535,8 @@ export function describer(model) {
     info.moreRelations = Math.max(0, referrers.length - RELATIONS);
     const typeSets = [];
     const own = { materials: [], classifications: [], documents: [] };
+    const ownMaterialRoots = [];
+    const typeMaterialRoots = [];
 
     const associations = (rels, from, into) => {
       for (const rel of rels) {
@@ -387,16 +544,17 @@ export function describer(model) {
         if ("RelatingMaterial" in r) {
           const m = ref(r.RelatingMaterial);
           if (m !== null) {
+            (from === "type" ? typeMaterialRoots : ownMaterialRoots).push({ id: m });
             const lines = [];
             material(m, lines, 0);
             into.materials.push({ from, lines });
           }
         } else if ("RelatingClassification" in r) {
           const c = ref(r.RelatingClassification);
-          if (c !== null) into.classifications.push({ from, ...classification(c) });
+          if (c !== null) into.classifications.push({ from, id: c, ...classification(c) });
         } else if ("RelatingDocument" in r) {
           const d = ref(r.RelatingDocument);
-          if (d !== null) into.documents.push({ from, ...documentOf(d) });
+          if (d !== null) into.documents.push({ from, id: d, ...documentOf(d) });
         }
       }
     };
@@ -409,37 +567,70 @@ export function describer(model) {
           const ta = inst(t).a;
           info.type = { ...label(t), attributes: Object.entries(ta).map(([k, v]) => ({ name: k, text: text(v) })).filter((x) => x.text && !["HasPropertySets", "RepresentationMaps", "OwnerHistory"].includes(x.name)) };
           for (const s of refs(ta.HasPropertySets).slice(0, LIST)) typeSets.push(set(s, "type"));
-          const typeAssoc = usedIn(t).slice(0, RELATIONS).filter((x) => kind(x, "IfcRelAssociates"));
+          const typeAssoc = usedIn(t).slice(0, RELATIONS).filter((x) => kind(x, "IfcRelAssociates") && refs(inst(x).a.RelatedObjects).includes(t));
           associations(typeAssoc, "type", info);
         }
       } else if ("RelatingPropertyDefinition" in r && refs(r.RelatedObjects).includes(id)) {
         for (const s of definitions(rel).slice(0, LIST)) info.sets.push(set(s, "element"));
-      } else if (kind(rel, "IfcRelAssociates")) {
+      } else if (kind(rel, "IfcRelAssociates") && refs(r.RelatedObjects).includes(id)) {
         associations([rel], "element", own);
       }
+    }
+    // A type opened on its own: the sets it holds.
+    if (!info.sets.length && "HasPropertySets" in a) {
+      for (const s of refs(a.HasPropertySets).slice(0, LIST)) info.sets.push(set(s, "element"));
     }
     // The element's own sets first, then its type's not overridden by them.
     const names = new Set(info.sets.map((s) => s.title));
     info.sets.push(...typeSets.filter((s) => !names.has(s.title)));
     // Materials of the element replace the type's (IFC: the occurrence wins).
     if (own.materials.length) info.materials = own.materials;
+    if ("Representation" in a) info.appearance = appearance(id, ownMaterialRoots.length ? ownMaterialRoots : typeMaterialRoots);
+    // A material, or a set of materials, opened on its own: its structure.
+    if (!info.materials.length && (kind(id, "IfcMaterial") || ["ForLayerSet", "MaterialLayers", "ForProfileSet", "MaterialProfiles", "MaterialConstituents", "Materials"].some((k) => k in a))) {
+      const lines = [];
+      material(id, lines, 0);
+      info.materials.push({ from: "element", lines: lines.map((l) => (l.material === id ? { ...l, material: undefined } : l)) });
+    }
     info.classifications = [...own.classifications, ...info.classifications];
     info.documents = [...own.documents, ...info.documents];
 
-    for (const rel of referrers.slice(0, RELATIONS)) {
+    const used = new Map();
+    referrers.slice(0, GATHER).forEach((rel, n) => {
       const ri = inst(rel);
       const roles = [];
       const others = [];
-      for (const [k, v] of Object.entries(ri.a)) {
-        if (k === "OwnerHistory") continue;
+      for (const [name, v] of Object.entries(ri.a)) {
+        if (name === "OwnerHistory") continue;
         const rs = refs(v);
-        if (rs.includes(id)) roles.push(k);
-        else if (rs.length) {
-          others.push({ role: k, count: rs.length, items: rs.slice(0, LIST).map(label) });
+        if (rs.includes(id)) roles.push(name);
+        else if (rs.length) others.push({ role: name, count: rs.length, ids: rs.slice(0, LIST) });
+      }
+      if (n < RELATIONS) {
+        info.relations.push({
+          id: rel,
+          entity: ri.entity,
+          name: str(ri.a.Name),
+          roles,
+          others: others.map((o) => ({ role: o.role, count: o.count, items: o.ids.map(label) })),
+        });
+      }
+      // What this instance holds, groups, defines or is assigned: the other
+      // side of the relationships where it is the relating one, gathered
+      // (labels only for the items shown).
+      if (roles.some((r) => r.startsWith("Relating"))) {
+        for (const o of others) {
+          if (o.role.startsWith("Relating")) continue;
+          const key = `${ri.entity}.${o.role}`;
+          let g = used.get(key);
+          if (!g) used.set(key, (g = { entity: ri.entity, role: o.role, count: 0, items: [] }));
+          g.count += o.count;
+          for (const item of o.ids) if (g.items.length < LIST) g.items.push(label(item));
         }
       }
-      info.relations.push({ id: rel, entity: ri.entity, name: str(ri.a.Name), roles, others });
-    }
+    });
+    info.usedBy = [...used.values()];
+    info.usedByPartial = referrers.length > GATHER;
     return info;
   }
 

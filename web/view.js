@@ -374,17 +374,24 @@ async function pickAt(clientX, clientY) {
 
 // --- Selection and visibility --------------------------------------------
 
-function select(slot) {
+/**
+ * Selects a product of the scene (-1: none) and shows its details. `keep`:
+ * the details were reached by following a link, so the trail stays.
+ */
+function select(slot, keep = false) {
   if (selected >= 0 && states[selected] === SELECTED) states[selected] = SHOWN;
   selected = slot;
   if (slot >= 0) {
     if (states[slot] === HIDDEN) states[slot] = SHOWN;
     states[slot] = SELECTED;
-    describing = products[slot];
-    showSelection(null);
-    worker?.postMessage({ type: "describe", id: describing });
+    if (!keep) {
+      trail = [products[slot]];
+      describe(products[slot]);
+    }
+  } else if (!keep) {
+    trail = [];
   }
-  $("selection-box").hidden = slot < 0;
+  $("selection-box").hidden = trail.length === 0;
   $("hide").disabled = $("isolate").disabled = slot < 0;
   stateDirty = true;
   redraw();
@@ -721,6 +728,34 @@ function onMessage(event) {
 // --- The selected product ----------------------------------------------------
 
 let describing = -1;
+// The instances whose details were opened, from the selected product to the
+// one shown: following a link adds one, Back removes it.
+let trail = [];
+const titles = new Map();
+
+function describe(id) {
+  describing = id;
+  showSelection(null);
+  worker?.postMessage({ type: "describe", id });
+}
+
+/** Opens the details of any instance; a product of the scene is selected too. */
+function browse(id) {
+  if (id === trail[trail.length - 1]) return;
+  trail.push(id);
+  const slot = slotOf.get(id);
+  if (slot !== undefined) select(slot, true);
+  describe(id);
+}
+
+function back() {
+  if (trail.length < 2) return;
+  trail.pop();
+  const id = trail[trail.length - 1];
+  const slot = slotOf.get(id);
+  if (slot !== undefined) select(slot, true);
+  describe(id);
+}
 
 /** An element with text or children. */
 function el(tag, className, ...children) {
@@ -730,18 +765,23 @@ function el(tag, className, ...children) {
   return e;
 }
 
-/** A product as a link that selects it when it is in the scene, else as text. */
+/** An instance as a link that opens its details (and selects it in the scene). */
 function productLink(p) {
   const text = p.name ? `${p.name}` : `#${p.id}`;
-  const slot = slotOf.get(p.id);
-  if (slot === undefined) {
-    return el("span", "ref", text, el("small", "", ` ${p.entity}`));
-  }
   const b = el("button", "link", text);
   b.type = "button";
-  b.title = `${p.entity} #${p.id}: select it`;
-  b.addEventListener("click", () => select(slot));
+  b.title = `${p.entity} #${p.id}: open its details${slotOf.has(p.id) ? " and select it" : ""}`;
+  b.addEventListener("click", () => browse(p.id));
   return el("span", "ref", b, el("small", "", ` ${p.entity}`));
+}
+
+/** A link with any text to an instance's details. */
+function idLink(id, text) {
+  const b = el("button", "link", text);
+  b.type = "button";
+  b.title = `#${id}: open its details`;
+  b.addEventListener("click", () => browse(id));
+  return b;
 }
 
 /** Name and value rows; an empty value is left out. */
@@ -770,7 +810,30 @@ function showSelection(info) {
     return;
   }
   const attr = Object.fromEntries(info.attributes.map((a) => [a.name, a.text]));
-  box.append(el("div", "sel-name", attr.Name || attr.LongName || `#${info.id}`));
+  const title = attr.Name || attr.LongName || `${info.entity} #${info.id}`;
+  titles.set(info.id, title);
+  if (trail.length > 1) {
+    const nav = el("div", "trail");
+    const b = el("button", "", "← Back");
+    b.type = "button";
+    b.addEventListener("click", back);
+    const steps = el("span", "steps");
+    trail.slice(0, -1).forEach((id, k) => {
+      if (k) steps.append(" › ");
+      const step = el("button", "link", titles.get(id) || `#${id}`);
+      step.type = "button";
+      step.addEventListener("click", () => {
+        trail = trail.slice(0, k + 1);
+        const slot = slotOf.get(id);
+        if (slot !== undefined) select(slot, true);
+        describe(id);
+      });
+      steps.append(step);
+    });
+    nav.append(b, steps);
+    box.append(nav);
+  }
+  box.append(el("div", "sel-name", title));
   box.append(rows([
     ["Entity", `${info.entity} #${info.id}`],
     ["Type", info.type ? productLink(info.type) : ""],
@@ -789,8 +852,8 @@ function showSelection(info) {
 
   // The first sets open, the others closed: a Revit door has a dozen.
   const setGroup = (s, k) => {
-    const title = el("span", "", s.title);
-    const d = group(title, s.rows.length, k < 3, rows(s.rows));
+    const name = el("span", "", s.title);
+    const d = group(name, s.rows.length, k < 3, rows(s.rows.map(([n, v]) => [n, v === "" ? "—" : v])), el("div", "more", idLink(s.id, `${s.entity} #${s.id} ›`)));
     d.classList.add("set");
     if (s.from === "type") d.querySelector("summary").append(el("span", "tag", "type"));
     return d;
@@ -804,37 +867,93 @@ function showSelection(info) {
     const ul = el("ul", "lines");
     for (const m of info.materials) {
       for (const l of m.lines) {
-        const li = el("li", "", l.text, m.from === "type" && l.depth === 0 ? el("span", "tag", "type") : "");
+        const li = el("li", "", l.material !== undefined ? idLink(l.material, l.text) : l.text, m.from === "type" && l.depth === 0 ? el("span", "tag", "type") : "");
         li.style.paddingLeft = `${l.depth * 14}px`;
         ul.append(li);
       }
     }
     box.append(group("Materials", null, true, ul));
   }
+  if (info.appearance) {
+    const a = info.appearance;
+    const ul = el("ul", "appearance");
+    const colour = (c) => {
+      const li = el("li");
+      const head = el("div", "rel-head");
+      if (c.rgb && c.rgb.every(Number.isFinite)) {
+        const [r, g, b] = c.rgb.map((x) => Math.round(Math.min(1, Math.max(0, x)) * 255));
+        const sw = el("span", "swatch");
+        sw.style.background = `rgba(${r},${g},${b},${1 - (c.transparency || 0)})`;
+        head.append(sw, `rgb ${r} ${g} ${b}`);
+        if (c.transparency) head.append(el("small", "", ` · transparency ${Math.round(c.transparency * 100)}%`));
+      } else {
+        head.append(el("small", "", c.unstyled ? "no style" : "no colour"));
+      }
+      head.append(el("small", "", ` · ${c.source === "material" ? "from the material" : c.kind || "on the geometry"}`));
+      const way = el("div", "rel-line way");
+      c.chain.forEach((p, k) => {
+        if (k) way.append(" › ");
+        way.append(idLink(p.id, p.name ? `${p.name}` : `${p.entity} #${p.id}`));
+      });
+      li.append(head, way);
+      return li;
+    };
+    for (const c of a.items) ul.append(colour(c));
+    // Hatchings and curve styles of a material say nothing about its colour:
+    // left out when the material has one.
+    const mats = a.materials.some((c) => c.rgb) ? a.materials.filter((c) => c.rgb && !c.lines) : a.materials;
+    for (const c of mats) ul.append(colour(c));
+    const note = el("p", "note", a.drawn, a.partial ? " Only the first items were read." : "");
+    box.append(group("Appearance", a.items.filter((c) => c.rgb).length + a.materials.filter((c) => c.rgb).length, true, note, ul));
+  }
   if (info.classifications.length) {
     const ul = el("ul", "lines");
     for (const c of info.classifications) {
-      ul.append(el("li", "", [c.system, c.code, c.name].filter(Boolean).join(" · ") || "classification", c.from === "type" ? el("span", "tag", "type") : ""));
+      ul.append(el("li", "", idLink(c.id, [c.system, c.code, c.name].filter(Boolean).join(" · ") || "classification"), c.from === "type" ? el("span", "tag", "type") : ""));
     }
     box.append(group("Classification", info.classifications.length, true, ul));
   }
   if (info.documents.length) {
     const ul = el("ul", "lines");
     for (const d of info.documents) {
-      ul.append(el("li", "", [d.name, d.code, d.location].filter(Boolean).join(" · "), d.from === "type" ? el("span", "tag", "type") : ""));
+      ul.append(el("li", "", idLink(d.id, [d.name, d.code, d.location].filter(Boolean).join(" · ")), d.from === "type" ? el("span", "tag", "type") : ""));
     }
     box.append(group("Documents", info.documents.length, true, ul));
   }
 
-  box.append(group("Attributes", info.attributes.length, false, rows(info.attributes.map((a) => [a.name, a.text || "—"]))));
+  const value = (a) => {
+    if (!a.links || !a.links.length) return a.text || "—";
+    const span = el("span");
+    a.links.forEach((p, k) => {
+      if (k) span.append(", ");
+      span.append(productLink(p));
+    });
+    if (a.count > a.links.length) span.append(el("small", "", ` and ${(a.count - a.links.length).toLocaleString("en-US")} more`));
+    return span;
+  };
+  box.append(group("Attributes", info.attributes.length, !info.sets.length && !info.path.length, rows(info.attributes.map((a) => [a.name, value(a)]))));
   if (info.type) {
     box.append(group(`Type: ${info.type.name || info.type.entity}`, null, false, rows([["Entity", `${info.type.entity} #${info.type.id}`], ...info.type.attributes.map((a) => [a.name, a.text])])));
   }
 
+  if (info.usedBy?.length) {
+    const ul = el("ul", "relations");
+    for (const g of info.usedBy) {
+      const line = el("div", "rel-line");
+      g.items.forEach((p, k) => {
+        if (k) line.append(", ");
+        line.append(productLink(p));
+      });
+      if (g.count > g.items.length) line.append(el("small", "", ` and ${(g.count - g.items.length).toLocaleString("en-US")} more`));
+      ul.append(el("li", "", el("div", "rel-head", el("b", "", g.role), el("small", "", ` (${g.entity}) ${g.count.toLocaleString("en-US")}`)), line));
+    }
+    const total = info.usedBy.reduce((n, g) => n + g.count, 0);
+    box.append(group("Holds and relates", `${info.usedByPartial ? "at least " : ""}${total.toLocaleString("en-US")}`, true, ul));
+  }
   if (info.relations.length) {
     const ul = el("ul", "relations");
     for (const r of info.relations) {
-      const li = el("li", "", el("div", "rel-head", el("b", "", r.entity), r.name ? ` ${r.name}` : "", el("small", "", ` as ${r.roles.join(", ") || "—"}`)));
+      const li = el("li", "", el("div", "rel-head", idLink(r.id, r.entity), r.name ? ` ${r.name}` : "", el("small", "", ` as ${r.roles.join(", ") || "—"}`)));
       for (const o of r.others) {
         const line = el("div", "rel-line", el("span", "role", `${o.role}: `));
         o.items.forEach((p, k) => {
@@ -847,7 +966,7 @@ function showSelection(info) {
       ul.append(li);
     }
     const more = info.moreRelations ? el("p", "muted", `and ${info.moreRelations.toLocaleString("en-US")} more relationships`) : "";
-    box.append(group("Relationships", info.relations.length + info.moreRelations, false, ul, more));
+    box.append(group("Referenced by", info.relations.length + info.moreRelations, false, ul, more));
   }
   $("panel").scrollTop = 0;
 }

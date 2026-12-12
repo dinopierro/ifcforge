@@ -101,7 +101,11 @@ Products appear as they are meshed, with a status line counting them. Annotation
 - its properties and quantities, set by set, with the units of the project: its own sets and those of its type (marked *type*), the occurrence's winning over the type's of the same name. Single, enumerated, bounded, list, table, reference and complex properties are all shown;
 - its materials: a material, a list, a layer set with each layer's material and thickness, a profile set or a constituent set, from the element or else from its type;
 - its classifications and documents;
-- every attribute, the attributes of its type, and every relationship that refers to it, with the products on the other side. A product shown in the scene is a link that selects it.
+- its appearance: every colour and transparency the file gives it, each with the way to it — the style of a geometry item (`IfcStyledItem`, or the face colours of a tessellation, in mapped items and Boolean operands too) or the representation of its material — and which one the viewer draws;
+- what it holds and relates, gathered: the elements and spaces of a storey, the openings of a wall, the occurrences of a type, the elements made of a material;
+- every attribute, the attributes of its type, and every relationship that refers to it, with the instances on the other side.
+
+Every reference is a link: the type, a storey of the path, a material or a layer, a property set, a classification, a relationship, an attribute's value. Following it opens that instance's details in the same panel, selecting it in the scene when it is a product shown there; *Back* and the way followed, at the top, go back up. So a wall leads to its material, the material to every wall made of it, a wall to its storey, the storey to its spaces.
 
 Then:
 

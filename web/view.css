@@ -79,3 +79,17 @@ body.panel-open .loader{right:340px}
 /* A short frame on a narrow screen: the panel covers the scene under the
    bar; Details again shows the scene. */
 @media (max-width:700px) and (max-height:520px){body.embed .side{top:var(--bar,72px);height:auto}body.embed.panel-open #scene,body.embed.panel-open #labels{height:100vh;height:100dvh}body.embed.panel-open .loader{bottom:0}}
+/* Following links in Details: Back and the way here. */
+.side .trail{display:flex;align-items:baseline;gap:8px;margin:0 0 8px;font-size:12.5px}
+.side .trail>button{padding:2px 8px;font-size:12.5px;flex:none}
+.side .trail .steps{color:var(--mute);overflow-wrap:anywhere}
+.side .more{margin:2px 0 0;font-size:12px}
+/* The clicked point stays above the panel at the bottom of a narrow screen. */
+@media (max-width:700px){body.panel-open .point{bottom:calc(40vh + 8px)}body.embed.panel-open .point{bottom:calc(50vh + 8px)}}
+@media (max-width:700px) and (max-height:520px){body.embed.panel-open .point{display:none}}
+/* Appearance: each colour with the way to it. */
+.side .appearance{list-style:none;margin:4px 0 0;padding:0}
+.side .appearance>li{margin:0 0 8px}
+.side .swatch{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px;box-shadow:0 0 0 1px var(--line);background-image:none}
+.side .way{font-size:12px;overflow-wrap:anywhere}
+.side p.note{margin:2px 0 6px;font-size:12px;color:var(--mute)}

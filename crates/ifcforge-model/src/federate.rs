@@ -1179,12 +1179,47 @@ impl<'a> Federation<'a> {
                 .entry(p)
                 .or_default()
                 .push(("RelativePlacement".into(), Value::Ref(placement)));
+            self.release(k, p, o.reference("RelativePlacement"));
         }
         if !self.instances_of(k, "IfcLinearPlacement").is_empty() {
             self.warn(format!(
                 "{}: its linear placements follow their alignment curves, which are not moved to the base's coordinates",
                 name_of(self.options, k)
             ));
+        }
+    }
+
+    /// The axis placement `a` that placement `p` of model `k` no longer
+    /// uses (it was given a new one), with its point and directions, left
+    /// out when nothing else uses them: a resource nothing roots breaks
+    /// buildingSMART rule IFC106.
+    fn release(&mut self, k: usize, p: u64, a: Option<u64>) {
+        let mut todo: Vec<(u64, u64)> = a.into_iter().map(|a| (a, p)).collect();
+        while let Some((x, user)) = todo.pop() {
+            if self.plans[k].drop.contains(&x) || self.plans[k].set.contains_key(&x) {
+                continue;
+            }
+            let users = self.used_in(k, x);
+            // Users given a new placement in its place let it go too.
+            let gone = |f: &Self, u: &u64| {
+                *u == user
+                    || f.plans[k].drop.contains(u)
+                    || f.plans[k]
+                        .set
+                        .get(u)
+                        .is_some_and(|v| v.iter().any(|(n, _)| n == "RelativePlacement"))
+            };
+            if !users.iter().all(|u| gone(self, u)) {
+                continue;
+            }
+            self.plans[k].drop.insert(x);
+            if let Some(o) = self.obj(k, x) {
+                for name in ["Location", "Axis", "RefDirection"] {
+                    if let Some(c) = o.reference(name) {
+                        todo.push((c, x));
+                    }
+                }
+            }
         }
     }
 
@@ -1762,8 +1797,11 @@ impl<'a> Federation<'a> {
                         .find(|(c, ro, _, _)| *c == class && *ro == role)
                         .map(|x| x.3)
                 });
+                // One decomposition only: some entities allow only one
+                // (IFC2x3 IfcRoof WR1, IfcStair WR1, ...), and two of the
+                // same object say nothing more than one.
                 if let Some((ej, er)) = existing
-                    && self.relating_once(e, &class, &role)
+                    && (class == "IFCRELAGGREGATES" || self.relating_once(e, &class, &role))
                 {
                     self.fold(k, r, ej, er);
                 } else if let Some(st) = self.objects.get_mut(&e) {
@@ -2214,6 +2252,7 @@ impl<'a> Federation<'a> {
             let set = self.plans[k].set.entry(c).or_default();
             set.push(("PlacementRelTo".into(), Value::Ref(ge)));
             set.push(("RelativePlacement".into(), Value::Ref(placement)));
+            self.release(k, c, o.reference("RelativePlacement"));
         }
         if !self.placed_elsewhere.contains(&k) {
             self.placed_elsewhere.push(k);
@@ -2383,7 +2422,11 @@ impl<'a> Federation<'a> {
             self.report.files[k].instances_dropped = dropped;
             self.written += written;
         }
+        let unused = self.unused_news();
         for (gid, entity, params) in &self.news {
+            if unused.contains(gid) {
+                continue;
+            }
             let name = self
                 .ir
                 .entity_by_name(entity)
@@ -2397,6 +2440,79 @@ impl<'a> Federation<'a> {
         }
         w.end_data().map_err(io)?;
         w.finish().map_err(io)
+    }
+}
+
+impl Federation<'_> {
+    /// The placements made by the federation that end up used by nothing,
+    /// with their points and directions: a placement given a new one twice
+    /// (brought into the base's coordinates, then under a merged spatial
+    /// element) keeps the last, and one of an object left out is not
+    /// needed. Written, they would break buildingSMART rule IFC106.
+    fn unused_news(&self) -> HashSet<u64> {
+        const RESOURCES: [&str; 3] = ["IFCAXIS2PLACEMENT3D", "IFCCARTESIANPOINT", "IFCDIRECTION"];
+        let mut used: HashMap<u64, u32> = HashMap::new();
+        let mut out = Vec::new();
+        for plan in &self.plans {
+            for (id, sets) in &plan.set {
+                if plan.drop.contains(id) {
+                    continue;
+                }
+                // The last value of each attribute is the one written.
+                let mut last: HashMap<&str, &Value> = HashMap::new();
+                for (name, value) in sets {
+                    last.insert(name.as_str(), value);
+                }
+                for v in last.values() {
+                    refs(v, &mut out, 0);
+                }
+            }
+        }
+        for (_, _, params) in &self.news {
+            for v in params {
+                refs(v, &mut out, 0);
+            }
+        }
+        for r in out.drain(..) {
+            *used.entry(r).or_default() += 1;
+        }
+        let by_id: HashMap<u64, usize> = self
+            .news
+            .iter()
+            .enumerate()
+            .map(|(i, (gid, _, _))| (*gid, i))
+            .collect();
+        let mut unused = HashSet::new();
+        let mut todo: Vec<u64> = self
+            .news
+            .iter()
+            .filter(|(gid, entity, _)| {
+                RESOURCES.contains(&entity.as_str()) && !used.contains_key(gid)
+            })
+            .map(|(gid, _, _)| *gid)
+            .collect();
+        while let Some(gid) = todo.pop() {
+            if !unused.insert(gid) {
+                continue;
+            }
+            let Some(&i) = by_id.get(&gid) else { continue };
+            let (_, _, params) = &self.news[i];
+            for v in params {
+                refs(v, &mut out, 0);
+            }
+            for r in out.drain(..) {
+                if let Some(n) = used.get_mut(&r) {
+                    *n = n.saturating_sub(1);
+                    if *n == 0
+                        && let Some(&j) = by_id.get(&r)
+                        && RESOURCES.contains(&self.news[j].1.as_str())
+                    {
+                        todo.push(r);
+                    }
+                }
+            }
+        }
+        unused
     }
 }
 

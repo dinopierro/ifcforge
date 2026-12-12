@@ -478,3 +478,58 @@ fn an_element_typed_in_several_models_keeps_one_type() {
     let v = x.validate(true).unwrap();
     assert!(v.is_valid(), "{v:?}\n{}", report.to_json());
 }
+
+/// The ten models of the sample scene, federated with spatial elements by
+/// name: placements replaced twice (into the base's coordinates, then
+/// under a merged storey) leave nothing unused behind (buildingSMART rule
+/// IFC106), and an object decomposed in two models is decomposed once
+/// (IFC2x3 IfcRoof WR1).
+#[test]
+fn the_whole_scene_leaves_nothing_unused() {
+    let Some(mut lib) = setup() else { return };
+    for version in ["2.3.0.1", "4.0.2.1"] {
+        let mut files: Vec<String> = std::fs::read_dir(root().join("samples"))
+            .unwrap()
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .filter(|n| n.starts_with(&format!("{version}__Simple-Scene__")))
+            .collect();
+        files.sort_by_key(|n| !n.contains("Building-Architecture"));
+        assert_eq!(files.len(), 10, "{files:?}");
+        let models: Vec<Model> = files.iter().map(|n| open(&mut lib, n)).collect();
+        let refs: Vec<&Model> = models.iter().collect();
+        let (m, report) = run(&mut lib, &refs, SpatialMerge::Name, ElementMerge::GlobalId);
+        let unused: Vec<u64> = ["IfcAxis2Placement3D", "IfcCartesianPoint", "IfcDirection"]
+            .iter()
+            .flat_map(|e| m.instances_of(e, true).unwrap())
+            .filter(|&i| m.query().used_in(i, "").unwrap().is_empty())
+            .collect();
+        // The points and directions of the base's own unused resources,
+        // if any, were there before.
+        let before: usize = models
+            .iter()
+            .map(|s| {
+                ["IfcAxis2Placement3D", "IfcCartesianPoint", "IfcDirection"]
+                    .iter()
+                    .flat_map(|e| s.instances_of(e, true).unwrap())
+                    .filter(|&i| s.query().used_in(i, "").unwrap().is_empty())
+                    .count()
+            })
+            .sum();
+        assert!(
+            unused.len() <= before,
+            "{version}: {} unused resources, {before} in the models: {:?}\n{}",
+            unused.len(),
+            &unused[..unused.len().min(10)],
+            report.to_json()
+        );
+        let mut decomposed = HashSet::new();
+        for r in m.instances_of("IfcRelAggregates", true).unwrap() {
+            let Ok(Value::Ref(o)) = m.get(r, "RelatingObject") else {
+                continue;
+            };
+            assert!(decomposed.insert(o), "{version}: #{o} decomposed twice");
+        }
+        closed(&m);
+        no_new_failures(&m, &refs);
+    }
+}

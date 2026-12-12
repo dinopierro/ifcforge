@@ -597,6 +597,8 @@ function downloadProgress(name, done, total) {
     showLoader(name);
   }
   loading.downloaded = true;
+  // A page with an older embed.js may send the compressed size.
+  if (done > total) total = 0;
   const mib = (n) => (n / 1048576).toFixed(1);
   setLoader("Downloading", total > 0 ? (0.3 * done) / total : null, total > 0 ? `${mib(done)} of ${mib(total)} MiB` : `${mib(done)} MiB`);
 }
@@ -1592,7 +1594,10 @@ async function openAddress(src) {
   try {
     const response = await fetch(url);
     if (!response.ok) throw new Error(`the server answered ${response.status} ${response.statusText}`.trim());
-    const total = Number(response.headers.get("content-length")) || 0;
+    // A compressed transfer announces the compressed size: the size of
+    // the file is then unknown.
+    const encoded = (response.headers.get("content-encoding") || "identity") !== "identity";
+    let total = encoded ? 0 : Number(response.headers.get("content-length")) || 0;
     const parts = [];
     let done = 0;
     const reader = response.body.getReader();
@@ -1601,6 +1606,7 @@ async function openAddress(src) {
       if (end) break;
       parts.push(value);
       done += value.length;
+      if (done > total) total = 0;
       status(total > 0 ? `Downloading ${name}: ${Math.floor((100 * done) / total)}%` : `Downloading ${name}: ${(done / 1048576).toFixed(1)} MiB`);
       downloadProgress(name, done, total);
     }

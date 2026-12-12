@@ -178,7 +178,10 @@ iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
       try {
         const response = await fetch(url, { signal: controller.signal, credentials: "same-origin" });
         if (!response.ok) throw new Error(`the server answered ${response.status} ${response.statusText}`.trim());
-        const total = Number(response.headers.get("content-length")) || 0;
+        // A compressed transfer announces the compressed size (and its
+        // encoding is hidden from another site): the size is then unknown.
+        const encoded = (response.headers.get("content-encoding") || "identity") !== "identity";
+        let total = encoded ? 0 : Number(response.headers.get("content-length")) || 0;
         const parts = [];
         let done = 0;
         if (response.body) {
@@ -188,6 +191,7 @@ iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
             if (end) break;
             parts.push(value);
             done += value.length;
+            if (done > total) total = 0;
             this.progress(name, done, total);
           }
         } else {

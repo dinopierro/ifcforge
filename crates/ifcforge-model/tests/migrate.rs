@@ -720,8 +720,19 @@ DATA;
 #7=IFCBUILDING('0Oe0QKD3j2ZRGZhCsrLqJ3',#40,'Building',$,$,#8,$,$,.ELEMENT.,$,$,$);
 #8=IFCLOCALPLACEMENT($,#5);
 #10=IFCRELAGGREGATES('2bOXJpNTnEaeVo6rdURZy2',#40,$,$,#1,(#7));
-#11=IFCPIPESEGMENT('3HfLJ8Ffj5Gx8Ud3cPCuCh',#40,'Pipe',$,$,#8,$,$,.RIGIDSEGMENT.);
-#12=IFCDISTRIBUTIONPORT('1kQq$1GZr7qOFTpmZqZCpU',#40,'Inlet',$,$,#8,$,.SINK.,.PIPE.,.DOMESTICCOLDWATER.);
+#11=IFCPIPESEGMENT('3HfLJ8Ffj5Gx8Ud3cPCuCh',#40,'Pipe',$,$,#36,$,$,.RIGIDSEGMENT.);
+#12=IFCDISTRIBUTIONPORT('1kQq$1GZr7qOFTpmZqZCpU',#40,'Inlet',$,$,#36,$,.SINK.,.PIPE.,.DOMESTICCOLDWATER.);
+#30=IFCCARTESIANPOINT((0.,0.));
+#31=IFCCARTESIANPOINT((10.,0.));
+#32=IFCCARTESIANPOINT((0.,10.));
+#33=IFCGRIDAXIS('A',#45,.T.);
+#34=IFCGRIDAXIS('1',#46,.T.);
+#35=IFCVIRTUALGRIDINTERSECTION((#33,#34),(0.,0.));
+#36=IFCGRIDPLACEMENT(#35,$);
+#37=IFCGRID('3vUYK$x2v8yhGL0bxxzV9W',#40,'Grid',$,$,#8,$,(#33),(#34),$,$);
+#38=IFCRELCONTAINEDINSPATIALSTRUCTURE('2C7oAfa7r1VBhBYgGrJS_m',#40,$,$,(#37),#7);
+#45=IFCPOLYLINE((#30,#31));
+#46=IFCPOLYLINE((#30,#32));
 #13=IFCRELNESTS('0dq5xWTqT7cvdVWPWkAh7u',#40,$,$,#11,(#12));
 #14=IFCRELCONTAINEDINSPATIALSTRUCTURE('1Jd3YdFhb4gemDjI2O8Hj1',#40,$,$,(#11),#7);
 #20=IFCCOLOURRGB($,1.,0.,0.);
@@ -785,4 +796,15 @@ fn ifc4_comes_down_to_what_ifc2x3_requires() {
         Value::Ref(11)
     );
     assert!(out.instances_of("IfcRelNests", false).unwrap().is_empty());
+    // Products sharing a placement, local or on a grid, get one each.
+    let placement = |id: u64| match out.get(id, "ObjectPlacement").unwrap() {
+        Value::Ref(p) => p,
+        x => panic!("{x:?}"),
+    };
+    assert_eq!(placement(7), 8);
+    assert_ne!(placement(37), 8);
+    assert_eq!(placement(11), 36);
+    assert_ne!(placement(12), 36);
+    let grid = |id: u64| out.get(placement(id), "PlacementLocation").unwrap();
+    assert_eq!(grid(12), grid(11));
 }

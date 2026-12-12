@@ -909,6 +909,27 @@ impl<'a> Migrator<'a> {
 
     /// A new instance of target entity `entity` with the attributes given
     /// by name (the others `$`); returns its id.
+    /// A new instance converted from source instance `#id` as `#id`
+    /// itself is (a copy for another user of it).
+    pub(crate) fn copy_converted(&mut self, id: u64) -> Option<u64> {
+        let inst = self.src.instance(id).ok()?;
+        let current = self.current;
+        let body = self.instance(id, &inst.body);
+        self.current = current;
+        let body = body?;
+        let new = self.next_id;
+        self.next_id += 1;
+        let mut text = String::new();
+        ifcforge_step::encode_instance(new, &body, &mut text).ok()?;
+        text.push('\n');
+        if self.pending_len == 0 {
+            self.pending = SpillBytes::new(self.budget, self.spill.clone());
+        }
+        self.pending.write_all(text.as_bytes()).ok()?;
+        self.pending_len += 1;
+        Some(new)
+    }
+
     pub(crate) fn make(&mut self, entity: &str, values: &[(&str, Value)]) -> Option<u64> {
         let e = self.d.entity_by_name(entity)?;
         let mut params: Vec<Value> = e

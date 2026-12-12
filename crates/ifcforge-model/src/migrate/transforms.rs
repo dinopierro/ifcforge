@@ -2265,8 +2265,8 @@ fn ports_connected(
     params[ok] = Value::List(others);
 }
 
-/// The local placements several products use (IFC4 allows it), each with
-/// the first of them (which keeps it), worked out once.
+/// The placements several products use (IFC4 allows it), each with the
+/// first of them (which keeps it), worked out once.
 pub(crate) fn shared_placements(m: &Migrator<'_>) -> std::collections::HashMap<u64, u64> {
     let mut first: std::collections::HashMap<u64, (u64, bool)> = std::collections::HashMap::new();
     for prod in m.src.instances_of("IfcProduct", true).unwrap_or_default() {
@@ -2289,18 +2289,14 @@ pub(crate) fn shared_placements(m: &Migrator<'_>) -> std::collections::HashMap<u
     }
     first
         .into_iter()
-        .filter(|(p, (_, shared))| {
-            *shared
-                && m.entity_name_of(*p)
-                    .is_some_and(|n| n.eq_ignore_ascii_case("IfcLocalPlacement"))
-        })
+        .filter(|(_, (_, shared))| *shared)
         .map(|(p, (f, _))| (p, f))
         .collect()
 }
 
 /// `own-placement`: a product placed by a placement other products use too
-/// (IFC4 allows it) gets a copy of its own (IFC2x3: a placement places one
-/// product), all but the first of them.
+/// (IFC4 allows it) gets a copy of its own, converted as the placement is
+/// (IFC2x3: a placement places one product), all but the first of them.
 fn own_placement(
     m: &mut Migrator<'_>,
     id: u64,
@@ -2321,12 +2317,9 @@ fn own_placement(
     if first.is_none_or(|f| f == id) {
         return;
     }
-    let get = |a: &str| m.src.get(p, a).unwrap_or(Value::Null);
-    let values = [
-        ("PlacementRelTo", get("PlacementRelTo")),
-        ("RelativePlacement", get("RelativePlacement")),
-    ];
-    if let Some(copy) = m.make("IfcLocalPlacement", &values) {
+    // Converted as the placement is (a local or a grid placement, or any
+    // other), so the copy is what the original becomes.
+    if let Some(copy) = m.copy_converted(p) {
         params[k] = Value::Ref(copy);
         m.note(
             ChangeKind::Transformed,

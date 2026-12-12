@@ -753,6 +753,14 @@ pub(crate) struct Migrator<'a> {
     /// `property-name`, `property-type`): property → (new name, (old
     /// type, new type)), computed on first use.
     pub(crate) standard: Option<HashMap<u64, transforms::StandardChange>>,
+    /// While an aggregate is converted: its elements a wrapper takes.
+    wrapped: Option<Vec<Value>>,
+    /// The table corrections of each target entity: its own and those of
+    /// its supertypes, without those the file does not need.
+    adjusts: HashMap<EntityId, Rc<[String]>>,
+    /// Local placements several products use → the first product (table
+    /// correction `own-placement`), computed on first use.
+    shared: Option<Rc<HashMap<u64, u64>>>,
     /// The target schema's rules evaluated on values (made on first use).
     type_check: Option<ifcforge_eval::Model<'a, Model>>,
     /// Instances created while converting the current one, as Part 21
@@ -771,6 +779,43 @@ pub(crate) struct Migrator<'a> {
 }
 
 impl<'a> Migrator<'a> {
+    /// The table corrections (`adjust`) of target entity `te`: those
+    /// written for it and for its supertypes, in that order.
+    fn adjusts_of(&mut self, te: EntityId) -> Rc<[String]> {
+        if let Some(a) = self.adjusts.get(&te) {
+            return a.clone();
+        }
+        let d = self.d;
+        let mut all: Vec<String> = Vec::new();
+        let mut chain = vec![te];
+        chain.extend(ancestors(d, te));
+        for e in chain {
+            if let Some(rules) = self.table.adjust.get(&up(&d.entity(e).name)) {
+                for r in rules {
+                    // A correction this file does not need keeps the
+                    // instances on the fast path.
+                    if r == "own-placement" && self.shared_placements().is_empty() {
+                        continue;
+                    }
+                    if !all.contains(r) {
+                        all.push(r.clone());
+                    }
+                }
+            }
+        }
+        let all: Rc<[String]> = all.into();
+        self.adjusts.insert(te, all.clone());
+        all
+    }
+
+    /// Local placements several products use → the first of them.
+    pub(crate) fn shared_placements(&mut self) -> Rc<HashMap<u64, u64>> {
+        if self.shared.is_none() {
+            self.shared = Some(Rc::new(transforms::shared_placements(self)));
+        }
+        self.shared.clone().unwrap_or_default()
+    }
+
     /// Whether `value` meets the WHERE rules of defined type `t` of the
     /// target schema.
     pub(crate) fn meets_type_rules(&mut self, t: u32, value: &ifcforge_eval::Val) -> bool {
@@ -802,6 +847,9 @@ impl<'a> Migrator<'a> {
             pending_props: HashMap::new(),
             decompositions: None,
             standard: None,
+            wrapped: None,
+            adjusts: HashMap::new(),
+            shared: None,
             type_check: None,
             pending: SpillBytes::new(None, None),
             pending_len: 0,
@@ -1305,7 +1353,7 @@ impl<'a> Migrator<'a> {
         let (Some(se), Some(te), How::Same) = (p.src, p.target, &p.how) else {
             return None;
         };
-        if self.specializable(se) || self.table.adjust.contains_key(&up(&d.entity(te).name)) {
+        if self.specializable(se) || !self.adjusts_of(te).is_empty() {
             return None;
         }
         let (sl, dl) = (&s.entity(se).layout, &d.entity(te).layout);
@@ -1561,10 +1609,9 @@ impl<'a> Migrator<'a> {
             "compound-angles",
         ];
         if self
-            .table
-            .adjust
-            .get(&up(&de.name))
-            .is_some_and(|all| all.iter().any(|w| FILLING.contains(&w.as_str())))
+            .adjusts_of(de.id)
+            .iter()
+            .any(|w| FILLING.contains(&w.as_str()))
         {
             return false;
         }
@@ -2245,14 +2292,8 @@ impl<'a> Migrator<'a> {
                 );
             }
         }
-        for what in self
-            .table
-            .adjust
-            .get(&up(&de.name))
-            .cloned()
-            .unwrap_or_default()
-        {
-            transforms::adjust(self, id, &what, &de.name, &de.layout, &mut params);
+        for what in self.adjusts_of(target).iter() {
+            transforms::adjust(self, id, what, &de.name, &de.layout, &mut params);
         }
         // Mandatory attributes whose value converted to nothing: the
         // table default.
@@ -2429,8 +2470,26 @@ impl<'a> Migrator<'a> {
                 TypeRef::Aggregation(a) => {
                     let se = st.and_then(|t| element(self.s, t));
                     let mut out = Vec::with_capacity(items.len());
+                    // The elements a wrapper takes go into one wrapper (one
+                    // style assignment for the styles of an item).
+                    let outer = self.wrapped.replace(Vec::new());
                     for it in items {
                         out.extend(self.conv_many(it, se, &a.element, site));
+                    }
+                    let wrapped = std::mem::replace(&mut self.wrapped, outer).unwrap_or_default();
+                    if let (Some((w, k)), false) = (site.wrap, wrapped.is_empty()) {
+                        let we = self.d.entity(w);
+                        let (name, inner) = (we.name.clone(), we.layout[k].name.clone());
+                        if let Some(new) = self.make(&name, &[(&inner, Value::List(wrapped))]) {
+                            self.note(
+                                ChangeKind::Wrapped,
+                                &site.entity,
+                                Some(&site.attribute),
+                                None,
+                                Some(&name),
+                            );
+                            out.push(Value::Ref(new));
+                        }
                     }
                     Some(Value::List(out))
                 }
@@ -2460,6 +2519,25 @@ impl<'a> Migrator<'a> {
             },
             Value::String(text) => match du {
                 TypeRef::String { .. } => Some(v.clone()),
+                // A label that was an enumeration (the currency of a
+                // monetary unit, IFC2x3 `.EUR.`, IFC4 'EUR') becomes the
+                // item it names.
+                TypeRef::Defined { id, .. }
+                    if matches!(
+                        &self.d.defined_type(*id).underlying,
+                        Underlying::Enumeration { all_items, .. }
+                            if all_items.iter().any(|i| i.eq_ignore_ascii_case(text.trim()))
+                    ) =>
+                {
+                    self.note(
+                        ChangeKind::ValueConverted,
+                        &site.entity,
+                        Some(&site.attribute),
+                        Some(&st.map_or("STRING".into(), label)),
+                        Some(&label(dt)),
+                    );
+                    Some(Value::Enumeration(text.trim().to_ascii_uppercase()))
+                }
                 _ => match transforms::date_entity(self, text, st, dt) {
                     Some(id) => {
                         self.note(
@@ -2546,6 +2624,11 @@ impl<'a> Migrator<'a> {
                         && element(d, &we.layout[k].ty)
                             .is_some_and(|et| targets.iter().any(|&t| fits(d, t, et)))
                     {
+                        // Within an aggregate: wrapped with the others.
+                        if let Some(w) = self.wrapped.as_mut() {
+                            w.push(Value::Ref(id));
+                            return Vec::new();
+                        }
                         let name = we.name.clone();
                         let inner = we.layout[k].name.clone();
                         if let Some(new) =

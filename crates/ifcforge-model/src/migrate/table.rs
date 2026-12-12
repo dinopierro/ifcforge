@@ -32,7 +32,8 @@
 //! wider     IfcType IfcWider                 a string too long for IfcType (a width the target
 //!                                            adds) becomes IfcWider where a SELECT allows it
 //! adjust    IfcEntity NAME                   a built-in correction of the converted
-//!                                            instances (see transforms.rs); several may apply
+//!                                            instances of IfcEntity and its subtypes (see
+//!                                            transforms.rs); several may apply
 //! attribute-into IfcEntity.Attr Pset.Prop IfcType  a deprecated attribute whose value goes
 //!                                            into a property of a property set of the
 //!                                            instance (with `adjust` attribute-moves on

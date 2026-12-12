@@ -66,6 +66,13 @@ string IfcShapeRepresentation.RepresentationType Tessellation Brep
 # Styles: IFC2x3 assigns them through IfcPresentationStyleAssignment.
 wrap IfcStyledItem.Styles IfcPresentationStyleAssignment Styles
 
+# The ports an element nests are connected to it (IFC2x3 requires it of a
+# port, and its nests group objects of one type).
+adjust IfcRelNests ports-connected
+
+# A placement places one product (IFC4 lets several share it).
+adjust IfcProduct own-placement
+
 # Constituent sets as material lists.
 transform IfcMaterialConstituentSet material-list
 

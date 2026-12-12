@@ -145,6 +145,8 @@ fn built_in_tables_name_what_exists() {
                     "attribute-moves",
                     "address-pset",
                     "material-elements",
+                    "ports-connected",
+                    "own-placement",
                     "single-decomposition",
                     "boundaries-2d-composite",
                     "compound-angles",
@@ -697,4 +699,90 @@ fn standard_properties_follow_ifc4x3() {
         out.get(r, "RelatingPropertyDefinition").unwrap() == Value::Ref(moved)
             && out.get(r, "RelatedObjects").unwrap() == Value::List(vec![Value::Ref(7)])
     }));
+}
+
+/// An IFC4 file with what IFC2x3 writes otherwise: a currency as text, an
+/// item with two styles, a port nested in its element.
+const IFC4_DOWN: &str = "ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');
+FILE_NAME('down.ifc','2026-12-12T00:00:00',(''),(''),'ifcforge','ifcforge','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('2u$7jFyl1EYQ8iv9kpXBYm',#40,'Project',$,$,$,$,(#4),#2);
+#2=IFCUNITASSIGNMENT((#3,#9));
+#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#9=IFCMONETARYUNIT('EUR');
+#4=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#5,$);
+#5=IFCAXIS2PLACEMENT3D(#6,$,$);
+#6=IFCCARTESIANPOINT((0.,0.,0.));
+#7=IFCBUILDING('0Oe0QKD3j2ZRGZhCsrLqJ3',#40,'Building',$,$,#8,$,$,.ELEMENT.,$,$,$);
+#8=IFCLOCALPLACEMENT($,#5);
+#10=IFCRELAGGREGATES('2bOXJpNTnEaeVo6rdURZy2',#40,$,$,#1,(#7));
+#11=IFCPIPESEGMENT('3HfLJ8Ffj5Gx8Ud3cPCuCh',#40,'Pipe',$,$,#8,$,$,.RIGIDSEGMENT.);
+#12=IFCDISTRIBUTIONPORT('1kQq$1GZr7qOFTpmZqZCpU',#40,'Inlet',$,$,#8,$,.SINK.,.PIPE.,.DOMESTICCOLDWATER.);
+#13=IFCRELNESTS('0dq5xWTqT7cvdVWPWkAh7u',#40,$,$,#11,(#12));
+#14=IFCRELCONTAINEDINSPATIALSTRUCTURE('1Jd3YdFhb4gemDjI2O8Hj1',#40,$,$,(#11),#7);
+#20=IFCCOLOURRGB($,1.,0.,0.);
+#21=IFCSURFACESTYLESHADING(#20,$);
+#22=IFCSURFACESTYLE('Red',.BOTH.,(#21));
+#23=IFCCURVESTYLE('Edge',$,$,#20,$);
+#24=IFCSTYLEDITEM($,(#22,#23),$);
+#40=IFCOWNERHISTORY(#41,#44,$,.NOCHANGE.,$,$,$,0);
+#41=IFCPERSONANDORGANIZATION(#42,#43,$);
+#42=IFCPERSON($,'Doe',$,$,$,$,$,$);
+#43=IFCORGANIZATION($,'Org',$,$,$);
+#44=IFCAPPLICATION(#43,'1','App','App');
+ENDSEC;
+END-ISO-10303-21;
+";
+
+#[test]
+fn ifc4_comes_down_to_what_ifc2x3_requires() {
+    use ifcforge_step::Value;
+    let Some(mut lib) = library() else { return };
+    let model = Model::open_source(
+        Box::new(IFC4_DOWN.as_bytes().to_vec()),
+        &mut lib,
+        OpenOptions::default(),
+    )
+    .unwrap();
+    let v = model.validate(true).unwrap();
+    assert!(v.is_valid(), "{v:?}");
+    let lib = std::cell::RefCell::new(lib);
+    let mut provide = |id: &str| -> Result<Rc<SchemaIr>, ModelError> { lib.borrow_mut().by_id(id) };
+    let (out, report) =
+        migrate::migrate(&model, "IFC2X3_TC1", &mut provide, &MigrateOptions::new()).unwrap();
+    let v = out.validate(true).unwrap();
+    assert!(v.is_valid(), "{v:?}\n{}", report.to_json());
+    // The currency is the enumeration item again.
+    assert_eq!(
+        out.get(9, "Currency").unwrap(),
+        Value::Enumeration("EUR".into())
+    );
+    // Both styles in one assignment (IfcStyledItem WR11).
+    let Value::List(styles) = out.get(24, "Styles").unwrap() else {
+        panic!()
+    };
+    assert_eq!(styles.len(), 1);
+    let Value::Ref(a) = styles[0] else { panic!() };
+    let Value::List(inner) = out.get(a, "Styles").unwrap() else {
+        panic!()
+    };
+    assert_eq!(inner.len(), 2);
+    // The nested port is connected to its element; the emptied nest is gone.
+    let connects = out
+        .instances_of("IfcRelConnectsPortToElement", false)
+        .unwrap();
+    assert_eq!(connects.len(), 1);
+    assert_eq!(
+        out.get(connects[0], "RelatingPort").unwrap(),
+        Value::Ref(12)
+    );
+    assert_eq!(
+        out.get(connects[0], "RelatedElement").unwrap(),
+        Value::Ref(11)
+    );
+    assert!(out.instances_of("IfcRelNests", false).unwrap().is_empty());
 }

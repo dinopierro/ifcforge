@@ -832,6 +832,8 @@ pub(super) fn adjust(
         "attribute-moves" => attribute_moves(m, id, entity, layout, params),
         "address-pset" => address_pset(m, id, entity, layout, params),
         "material-elements" => material_elements(m, entity, layout, params),
+        "ports-connected" => ports_connected(m, id, entity, layout, params),
+        "own-placement" => own_placement(m, id, entity, layout, params),
         "single-decomposition" => single_decomposition(m, id, entity, layout, params),
         _ => {}
     }
@@ -2199,4 +2201,139 @@ fn standard_properties(
         Some(&old),
         Some(&new),
     );
+}
+
+/// `ports-connected`: the ports an element nests (IFC4) are connected to it
+/// by an IfcRelConnectsPortToElement each (IFC2x3, whose ports must be so
+/// connected and whose nests group objects of one type); the other nested
+/// objects stay, the relationship being dropped when none does.
+fn ports_connected(
+    m: &mut Migrator<'_>,
+    id: u64,
+    entity: &str,
+    layout: &[ifcforge_schema::ir::Slot],
+    params: &mut [Value],
+) {
+    let at = |n: &str| layout.iter().position(|s| s.name.eq_ignore_ascii_case(n));
+    let (Some(rk), Some(ok)) = (at("RelatingObject"), at("RelatedObjects")) else {
+        return;
+    };
+    let d = m.d;
+    let (Some(element), Some(port)) = (
+        d.entity_by_name("IfcElement").map(|e| e.id),
+        d.entity_by_name("IfcPort").map(|e| e.id),
+    ) else {
+        return;
+    };
+    let is = |m: &mut Migrator<'_>, v: &Value, e: u32| {
+        reff(v).is_some_and(|o| {
+            m.targets_of(o)
+                .is_ok_and(|t| t.iter().any(|&x| x == e || d.is_subtype_of(x, e)))
+        })
+    };
+    let relating = params[rk].clone();
+    if !is(m, &relating, element) {
+        return;
+    }
+    let Value::List(items) = params[ok].clone() else {
+        return;
+    };
+    let (ports, others): (Vec<Value>, Vec<Value>) =
+        items.into_iter().partition(|v| is(&mut *m, v, port));
+    if ports.is_empty() {
+        return;
+    }
+    for p in &ports {
+        let Some(pid) = reff(p) else { continue };
+        m.new_instance(
+            "IfcRelConnectsPortToElement",
+            id,
+            salt_of(&format!("port #{pid}")),
+            &[
+                ("RelatingPort", p.clone()),
+                ("RelatedElement", relating.clone()),
+            ],
+        );
+    }
+    m.note(
+        ChangeKind::Transformed,
+        entity,
+        Some("RelatedObjects"),
+        Some(&format!("{} nested port(s)", ports.len())),
+        Some("IfcRelConnectsPortToElement"),
+    );
+    params[ok] = Value::List(others);
+}
+
+/// The local placements several products use (IFC4 allows it), each with
+/// the first of them (which keeps it), worked out once.
+pub(crate) fn shared_placements(m: &Migrator<'_>) -> std::collections::HashMap<u64, u64> {
+    let mut first: std::collections::HashMap<u64, (u64, bool)> = std::collections::HashMap::new();
+    for prod in m.src.instances_of("IfcProduct", true).unwrap_or_default() {
+        let Some(p) = m
+            .src
+            .get(prod, "ObjectPlacement")
+            .ok()
+            .as_ref()
+            .and_then(reff)
+        else {
+            continue;
+        };
+        first
+            .entry(p)
+            .and_modify(|(f, shared)| {
+                *shared = true;
+                *f = (*f).min(prod);
+            })
+            .or_insert((prod, false));
+    }
+    first
+        .into_iter()
+        .filter(|(p, (_, shared))| {
+            *shared
+                && m.entity_name_of(*p)
+                    .is_some_and(|n| n.eq_ignore_ascii_case("IfcLocalPlacement"))
+        })
+        .map(|(p, (f, _))| (p, f))
+        .collect()
+}
+
+/// `own-placement`: a product placed by a placement other products use too
+/// (IFC4 allows it) gets a copy of its own (IFC2x3: a placement places one
+/// product), all but the first of them.
+fn own_placement(
+    m: &mut Migrator<'_>,
+    id: u64,
+    entity: &str,
+    layout: &[ifcforge_schema::ir::Slot],
+    params: &mut [Value],
+) {
+    let Some(k) = layout
+        .iter()
+        .position(|s| s.name.eq_ignore_ascii_case("ObjectPlacement"))
+    else {
+        return;
+    };
+    let Some(p) = reff(&params[k]) else {
+        return;
+    };
+    let first = m.shared_placements().get(&p).copied();
+    if first.is_none_or(|f| f == id) {
+        return;
+    }
+    let get = |a: &str| m.src.get(p, a).unwrap_or(Value::Null);
+    let values = [
+        ("PlacementRelTo", get("PlacementRelTo")),
+        ("RelativePlacement", get("RelativePlacement")),
+    ];
+    if let Some(copy) = m.make("IfcLocalPlacement", &values) {
+        params[k] = Value::Ref(copy);
+        m.note(
+            ChangeKind::Transformed,
+            entity,
+            Some("ObjectPlacement"),
+            Some("a placement of several products"),
+            Some("a copy of its own"),
+        );
+    }
 }

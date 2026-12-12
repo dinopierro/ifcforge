@@ -231,7 +231,12 @@ function frame() {
   const u = cross(r, f);
   const view = [r[0], u[0], -f[0], 0, r[1], u[1], -f[1], 0, r[2], u[2], -f[2], 0, -dot(r, e), -dot(u, e), dot(f, e), 1];
   const s = size();
-  const near = Math.max(camera.distance - s * 2, camera.distance * 0.001, 0.01);
+  // Zooming brings the eye up to 2 mm from a surface (zoomTo): the near
+  // plane stays closer, or the surface would be cut away. `nearest` is for
+  // the reversed float depth of WebGPU, precise at any distance; `near`
+  // keeps WebGL's fixed-point depth precise far away.
+  const near = Math.max(camera.distance - s * 2, camera.distance * 0.001, 0.001);
+  const nearest = Math.max(Math.min(near, camera.distance * 1e-4), 1e-4);
   const far = camera.distance + s * 2;
   const dark = matchMedia("(prefers-color-scheme: dark)").matches;
   return {
@@ -239,6 +244,7 @@ function frame() {
     fov: FOV,
     aspect: canvas.width / canvas.height || 1,
     near,
+    nearest,
     far,
     eye: e,
     right: r,

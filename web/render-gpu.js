@@ -84,7 +84,7 @@ struct Picked {
 /// near / distance, from 1 at the near plane to 0 at infinity.
 function projection(f) {
   const t = 1 / Math.tan(f.fov / 2);
-  return [t / f.aspect, 0, 0, 0, 0, t, 0, 0, 0, 0, 0, -1, 0, 0, f.near, 0];
+  return [t / f.aspect, 0, 0, 0, 0, t, 0, 0, 0, 0, 0, -1, 0, 0, f.nearest ?? f.near, 0];
 }
 
 function multiply(a, b) {

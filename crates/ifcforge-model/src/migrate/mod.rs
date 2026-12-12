@@ -761,6 +761,11 @@ pub(crate) struct Migrator<'a> {
     /// Local placements several products use → the first product (table
     /// correction `own-placement`), computed on first use.
     shared: Option<Rc<HashMap<u64, u64>>>,
+    /// Items of CSG representations to wrap in IfcCsgSolid (table
+    /// correction `csg-solids`), computed on first use, and the wrappers
+    /// made so far.
+    csg: Option<Rc<std::collections::HashSet<u64>>>,
+    csg_wrappers: HashMap<u64, u64>,
     /// The target schema's rules evaluated on values (made on first use).
     type_check: Option<ifcforge_eval::Model<'a, Model>>,
     /// Instances created while converting the current one, as Part 21
@@ -797,6 +802,9 @@ impl<'a> Migrator<'a> {
                     if r == "own-placement" && self.shared_placements().is_empty() {
                         continue;
                     }
+                    if r == "csg-solids" && self.csg_items().is_empty() {
+                        continue;
+                    }
                     if !all.contains(r) {
                         all.push(r.clone());
                     }
@@ -814,6 +822,24 @@ impl<'a> Migrator<'a> {
             self.shared = Some(Rc::new(transforms::shared_placements(self)));
         }
         self.shared.clone().unwrap_or_default()
+    }
+
+    /// Items of CSG representations the target wraps in IfcCsgSolid.
+    pub(crate) fn csg_items(&mut self) -> Rc<std::collections::HashSet<u64>> {
+        if self.csg.is_none() {
+            self.csg = Some(Rc::new(transforms::csg_items(self)));
+        }
+        self.csg.clone().unwrap_or_default()
+    }
+
+    /// The IfcCsgSolid wrapping item `#item` (made on first use).
+    pub(crate) fn csg_wrapper(&mut self, item: u64) -> Option<u64> {
+        if let Some(w) = self.csg_wrappers.get(&item) {
+            return Some(*w);
+        }
+        let w = self.make("IfcCsgSolid", &[("TreeRootExpression", Value::Ref(item))])?;
+        self.csg_wrappers.insert(item, w);
+        Some(w)
     }
 
     /// Whether `value` meets the WHERE rules of defined type `t` of the
@@ -850,6 +876,8 @@ impl<'a> Migrator<'a> {
             wrapped: None,
             adjusts: HashMap::new(),
             shared: None,
+            csg: None,
+            csg_wrappers: HashMap::new(),
             type_check: None,
             pending: SpillBytes::new(None, None),
             pending_len: 0,

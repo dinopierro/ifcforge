@@ -62,6 +62,13 @@ transform IfcTriangulatedFaceSet faceted-brep
 transform IfcPolygonalFaceSet faceted-brep
 transform IfcIndexedPolyCurve polyline
 string IfcShapeRepresentation.RepresentationType Tessellation Brep
+# A CSG representation takes only Boolean results in IFC2x3: primitives
+# become IfcCsgSolid items of a SolidModel representation (styles follow).
+adjust IfcShapeRepresentation csg-solids
+adjust IfcStyledItem csg-solids
+# The parameters of a swept disk are mandatory in IFC2x3: the whole
+# directrix.
+adjust IfcSweptDiskSolid directrix-range
 
 # Styles: IFC2x3 assigns them through IfcPresentationStyleAssignment.
 wrap IfcStyledItem.Styles IfcPresentationStyleAssignment Styles
@@ -72,6 +79,10 @@ adjust IfcRelNests ports-connected
 
 # A placement places one product (IFC4 lets several share it).
 adjust IfcProduct own-placement
+
+# A transparent shading as a rendering (IFC2x3 shadings have no
+# transparency).
+transform IfcSurfaceStyleShading shading-transparency
 
 # Constituent sets as material lists.
 transform IfcMaterialConstituentSet material-list

@@ -150,6 +150,8 @@ fn built_in_tables_name_what_exists() {
                     "single-decomposition",
                     "boundaries-2d-composite",
                     "compound-angles",
+                    "csg-solids",
+                    "directrix-range",
                 ];
                 if !dst(e) || !known.contains(&what.as_str()) {
                     bad.push(format!("adjust {e} {what}"));
@@ -720,7 +722,7 @@ DATA;
 #7=IFCBUILDING('0Oe0QKD3j2ZRGZhCsrLqJ3',#40,'Building',$,$,#8,$,$,.ELEMENT.,$,$,$);
 #8=IFCLOCALPLACEMENT($,#5);
 #10=IFCRELAGGREGATES('2bOXJpNTnEaeVo6rdURZy2',#40,$,$,#1,(#7));
-#11=IFCPIPESEGMENT('3HfLJ8Ffj5Gx8Ud3cPCuCh',#40,'Pipe',$,$,#36,$,$,.RIGIDSEGMENT.);
+#11=IFCPIPESEGMENT('3HfLJ8Ffj5Gx8Ud3cPCuCh',#40,'Pipe',$,$,#36,#61,$,.RIGIDSEGMENT.);
 #12=IFCDISTRIBUTIONPORT('1kQq$1GZr7qOFTpmZqZCpU',#40,'Inlet',$,$,#36,$,.SINK.,.PIPE.,.DOMESTICCOLDWATER.);
 #30=IFCCARTESIANPOINT((0.,0.));
 #31=IFCCARTESIANPOINT((10.,0.));
@@ -740,6 +742,18 @@ DATA;
 #22=IFCSURFACESTYLE('Red',.BOTH.,(#21));
 #23=IFCCURVESTYLE('Edge',$,$,#20,$);
 #24=IFCSTYLEDITEM($,(#22,#23),$);
+#50=IFCBLOCK(#5,1.,1.,1.);
+#51=IFCCOLOURRGB($,0.,0.,1.);
+#52=IFCSURFACESTYLESHADING(#51,0.5);
+#53=IFCSURFACESTYLE('Glass',.BOTH.,(#52));
+#54=IFCSTYLEDITEM(#50,(#53),$);
+#55=IFCSHAPEREPRESENTATION(#4,'Body','CSG',(#50));
+#56=IFCPOLYLINE((#6,#57,#58));
+#57=IFCCARTESIANPOINT((0.,0.,1.));
+#58=IFCCARTESIANPOINT((1.,0.,1.));
+#59=IFCSWEPTDISKSOLID(#56,0.1,$,$,$);
+#60=IFCSHAPEREPRESENTATION(#4,'Body','AdvancedSweptSolid',(#59));
+#61=IFCPRODUCTDEFINITIONSHAPE($,$,(#55,#60));
 #40=IFCOWNERHISTORY(#41,#44,$,.NOCHANGE.,$,$,$,0);
 #41=IFCPERSONANDORGANIZATION(#42,#43,$);
 #42=IFCPERSON($,'Doe',$,$,$,$,$,$);
@@ -807,4 +821,29 @@ fn ifc4_comes_down_to_what_ifc2x3_requires() {
     assert_ne!(placement(12), 36);
     let grid = |id: u64| out.get(placement(id), "PlacementLocation").unwrap();
     assert_eq!(grid(12), grid(11));
+    // A CSG primitive as an IfcCsgSolid of a SolidModel representation
+    // (IfcShapeRepresentation WR24), its style following it.
+    assert_eq!(
+        out.get(55, "RepresentationType").unwrap(),
+        Value::String("SolidModel".into())
+    );
+    let Value::List(items) = out.get(55, "Items").unwrap() else {
+        panic!()
+    };
+    let Value::Ref(solid) = items[0] else {
+        panic!()
+    };
+    assert_eq!(out.entity_name(solid).unwrap(), "IfcCsgSolid");
+    assert_eq!(
+        out.get(solid, "TreeRootExpression").unwrap(),
+        Value::Ref(50)
+    );
+    assert_eq!(out.get(54, "Item").unwrap(), Value::Ref(solid));
+    // A transparent shading as a rendering; an opaque one stays.
+    assert_eq!(out.entity_name(52).unwrap(), "IfcSurfaceStyleRendering");
+    assert_eq!(out.get(52, "Transparency").unwrap(), Value::Real(0.5));
+    assert_eq!(out.entity_name(21).unwrap(), "IfcSurfaceStyleShading");
+    // The swept disk along the whole of its directrix.
+    assert_eq!(out.get(59, "StartParam").unwrap(), Value::Real(0.0));
+    assert_eq!(out.get(59, "EndParam").unwrap(), Value::Real(2.0));
 }

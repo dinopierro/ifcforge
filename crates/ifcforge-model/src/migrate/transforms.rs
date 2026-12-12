@@ -27,6 +27,7 @@ pub(super) fn output(what: &str) -> Option<&'static str> {
         "pset-from-attributes" => Some("IfcPropertySet"),
         "port-nests" => Some("IfcRelNests"),
         "connects-ports-2x" => Some("IfcRelConnectsPorts"),
+        "shading-transparency" => Some("IfcSurfaceStyleShading"),
         _ => None,
     }
 }
@@ -164,6 +165,7 @@ pub(super) fn apply(m: &mut Migrator<'_>, id: u64, r: &Record, what: &str) -> Op
         "pset-from-attributes" => pset_from_attributes(m, r, &name),
         "port-nests" => port_nests(m, id, &name),
         "connects-ports-2x" => connects_ports_2x(m, id, &name),
+        "shading-transparency" => shading_transparency(m, id, &name),
         _ => None,
     };
     if out.is_none() {
@@ -835,6 +837,8 @@ pub(super) fn adjust(
         "ports-connected" => ports_connected(m, id, entity, layout, params),
         "own-placement" => own_placement(m, id, entity, layout, params),
         "single-decomposition" => single_decomposition(m, id, entity, layout, params),
+        "csg-solids" => csg_solids(m, entity, layout, params),
+        "directrix-range" => directrix_range(m, id, entity, layout, params),
         _ => {}
     }
 }
@@ -2329,4 +2333,217 @@ fn own_placement(
             Some("a copy of its own"),
         );
     }
+}
+
+/// The text of a string value.
+fn text(v: &Value) -> Option<&str> {
+    match v {
+        Value::String(s) => Some(s),
+        _ => None,
+    }
+}
+
+/// The CSG primitives and Boolean results that are items of a `CSG`
+/// representation holding anything but Boolean results: IFC2x3 takes only
+/// Boolean results there, so they become IfcCsgSolid items of a
+/// `SolidModel` representation (`csg-solids`).
+pub(crate) fn csg_items(m: &Migrator<'_>) -> std::collections::HashSet<u64> {
+    let src = m.src;
+    let mut out = std::collections::HashSet::new();
+    for rep in src
+        .instances_of("IfcShapeRepresentation", true)
+        .unwrap_or_default()
+    {
+        let csg = src
+            .get(rep, "RepresentationType")
+            .ok()
+            .as_ref()
+            .and_then(|v| text(v).map(|t| t == "CSG"))
+            .unwrap_or(false);
+        if !csg {
+            continue;
+        }
+        let items: Vec<u64> = list(src.get(rep, "Items").unwrap_or(Value::Null))
+            .iter()
+            .filter_map(reff)
+            .collect();
+        let boolean = |i: u64| src.is_kind_of(i, "IfcBooleanResult").unwrap_or(false);
+        if items.iter().all(|&i| boolean(i)) {
+            continue;
+        }
+        for i in items {
+            if boolean(i) || src.is_kind_of(i, "IfcCsgPrimitive3D").unwrap_or(false) {
+                out.insert(i);
+            }
+        }
+    }
+    out
+}
+
+/// `csg-solids`: see [`csg_items`]. On a representation, its items are
+/// wrapped and its type becomes `SolidModel`; on any other instance (a
+/// styled item), a reference to a wrapped item goes to its wrapper.
+fn csg_solids(
+    m: &mut Migrator<'_>,
+    entity: &str,
+    layout: &[ifcforge_schema::ir::Slot],
+    params: &mut [Value],
+) {
+    let wrap = m.csg_items();
+    let mut changed = false;
+    let mut swap = |m: &mut Migrator<'_>, v: &mut Value| {
+        if let Some(i) = reff(v)
+            && wrap.contains(&i)
+            && let Some(w) = m.csg_wrapper(i)
+        {
+            *v = Value::Ref(w);
+            changed = true;
+        }
+    };
+    for (k, slot) in layout.iter().enumerate() {
+        if slot.derived {
+            continue;
+        }
+        match &mut params[k] {
+            Value::List(items) => {
+                for v in items.iter_mut() {
+                    swap(m, v);
+                }
+            }
+            v => swap(m, v),
+        }
+    }
+    if !changed {
+        return;
+    }
+    if let Some(t) = layout
+        .iter()
+        .position(|s| s.name.eq_ignore_ascii_case("RepresentationType"))
+        && text(&params[t]) == Some("CSG")
+    {
+        params[t] = Value::String("SolidModel".into());
+        m.note(
+            ChangeKind::Transformed,
+            entity,
+            Some("Items"),
+            Some("CSG primitives"),
+            Some("IfcCsgSolid items of a SolidModel representation"),
+        );
+    }
+}
+
+/// The range of file parameters of the whole of curve `#c`, when it is
+/// bounded and known: a polyline (0 to its segments), a curve trimmed by
+/// parameters, and a composite curve of those (the sum of its segments).
+fn file_range(m: &Migrator<'_>, c: u64, depth: u32) -> Option<(f64, f64)> {
+    let src = m.src;
+    if depth > 16 {
+        return None;
+    }
+    if src.is_kind_of(c, "IfcPolyline").ok()? {
+        let n = list(src.get(c, "Points").ok()?).len();
+        return (n >= 2).then(|| (0.0, (n - 1) as f64));
+    }
+    if src.is_kind_of(c, "IfcTrimmedCurve").ok()? {
+        let trim = |a: &str| -> Option<f64> {
+            list(src.get(c, a).ok()?).iter().find_map(|v| match v {
+                Value::Typed(_, inner) => num(inner),
+                _ => None,
+            })
+        };
+        let (a, b) = (trim("Trim1")?, trim("Trim2")?);
+        return Some((0.0, (b - a).abs()));
+    }
+    if src.is_kind_of(c, "IfcCompositeCurve").ok()? {
+        let mut total = 0.0;
+        for s in list(src.get(c, "Segments").ok()?) {
+            let parent = reff(&src.get(reff(&s)?, "ParentCurve").ok()?)?;
+            let (a, b) = file_range(m, parent, depth + 1)?;
+            total += (b - a).abs();
+        }
+        return (total > 0.0).then_some((0.0, total));
+    }
+    None
+}
+
+/// `directrix-range`: a swept disk solid with no StartParam or EndParam
+/// (optional since IFC4, the whole directrix) gets the range of its
+/// directrix where the target requires them.
+fn directrix_range(
+    m: &mut Migrator<'_>,
+    id: u64,
+    entity: &str,
+    layout: &[ifcforge_schema::ir::Slot],
+    params: &mut [Value],
+) {
+    let at = |n: &str| layout.iter().position(|s| s.name.eq_ignore_ascii_case(n));
+    let (Some(sk), Some(ek)) = (at("StartParam"), at("EndParam")) else {
+        return;
+    };
+    let need = |k: usize, params: &[Value]| !layout[k].optional && matches!(params[k], Value::Null);
+    let (ns, ne) = (need(sk, params), need(ek, params));
+    if !ns && !ne {
+        return;
+    }
+    let Some(range) = m
+        .src
+        .get(id, "Directrix")
+        .ok()
+        .as_ref()
+        .and_then(reff)
+        .and_then(|c| file_range(m, c, 0))
+    else {
+        return;
+    };
+    for (k, v, name, n) in [
+        (sk, range.0, "StartParam", ns),
+        (ek, range.1, "EndParam", ne),
+    ] {
+        if n {
+            params[k] = Value::Real(v);
+            m.note(
+                ChangeKind::DefaultApplied,
+                entity,
+                Some(name),
+                None,
+                Some("the whole directrix"),
+            );
+        }
+    }
+}
+
+/// `shading-transparency`: IfcSurfaceStyleShading has a Transparency since
+/// IFC4; where the target has none, a transparent shading becomes an
+/// IfcSurfaceStyleRendering, which has one (the other shadings stay).
+fn shading_transparency(m: &mut Migrator<'_>, id: u64, name: &str) -> Option<Record> {
+    let colour = m.src.get(id, "SurfaceColour").ok()?;
+    let t = m
+        .src
+        .get(id, "Transparency")
+        .ok()
+        .as_ref()
+        .and_then(|v| match v {
+            Value::Typed(_, inner) => num(inner),
+            v => num(v),
+        })
+        .filter(|t| *t > 0.0);
+    let Some(t) = t else {
+        return build(m, name, &[("SurfaceColour", colour)]);
+    };
+    m.note(
+        ChangeKind::Transformed,
+        name,
+        Some("Transparency"),
+        Some("a transparent shading"),
+        Some("IfcSurfaceStyleRendering"),
+    );
+    build(
+        m,
+        "IfcSurfaceStyleRendering",
+        &[
+            ("SurfaceColour", colour),
+            ("Transparency", Value::Real(t)),
+            ("ReflectanceMethod", Value::Enumeration("NOTDEFINED".into())),
+        ],
+    )
 }

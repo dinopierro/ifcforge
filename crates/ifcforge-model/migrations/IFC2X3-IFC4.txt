@@ -54,6 +54,51 @@ specialize IfcDistributionElement
 # A space boundary with no building element (a virtual boundary) needs one
 # in IFC4: an IfcVirtualElement, contained in the space.
 adjust IfcRelSpaceBoundary virtual-element
+# IFC4 requires the property sets of an object, and the properties of a set,
+# to have different names (UniquePropertySetNames, UniquePropertyNames).
+adjust IfcPropertySet unique-names
+
+# The coverings of a space moved from Pset_SpaceCommon to a property set of
+# their own in IFC4.
+adjust IfcPropertySet property-moves
+property Pset_SpaceCommon.FloorCovering Pset_SpaceCoveringRequirements
+property Pset_SpaceCommon.FloorCoveringThickness Pset_SpaceCoveringRequirements
+property Pset_SpaceCommon.WallCovering Pset_SpaceCoveringRequirements
+property Pset_SpaceCommon.WallCoveringThickness Pset_SpaceCoveringRequirements
+property Pset_SpaceCommon.CeilingCovering Pset_SpaceCoveringRequirements
+property Pset_SpaceCommon.CeilingCoveringThickness Pset_SpaceCoveringRequirements
+property Pset_SpaceCommon.SkirtingBoard Pset_SpaceCoveringRequirements
+property Pset_SpaceCommon.SkirtingBoardHeight Pset_SpaceCoveringRequirements
+property Pset_SpaceCommon.Molding Pset_SpaceCoveringRequirements
+property Pset_SpaceCommon.MoldingHeight Pset_SpaceCoveringRequirements
+property Pset_SpaceCommon.ConcealedFlooring Pset_SpaceCoveringRequirements
+property Pset_SpaceCommon.ConcealedFlooringOffset Pset_SpaceCoveringRequirements
+property Pset_SpaceCommon.ConcealedCeiling Pset_SpaceCoveringRequirements
+property Pset_SpaceCommon.ConcealedCeilingOffset Pset_SpaceCoveringRequirements
+
+# Deprecated in IFC4 (rule IFC102): the counts and sizes of a stair flight
+# are properties of Pset_StairFlightCommon.
+adjust IfcStairFlight attribute-moves
+adjust IfcPropertySet attribute-moves
+attribute-into IfcStairFlight.NumberOfRisers Pset_StairFlightCommon.NumberOfRiser IfcCountMeasure
+attribute-into IfcStairFlight.NumberOfTreads Pset_StairFlightCommon.NumberOfTreads IfcCountMeasure
+attribute-into IfcStairFlight.RiserHeight Pset_StairFlightCommon.RiserHeight IfcPositiveLengthMeasure
+attribute-into IfcStairFlight.TreadLength Pset_StairFlightCommon.TreadLength IfcPositiveLengthMeasure
+
+# Deprecated in IFC4: a material list is a constituent set, a face based
+# surface model a shell based one (its connected face sets open shells),
+# a standard case wall a wall.
+transform IfcMaterialList constituent-set
+entity IfcFaceBasedSurfaceModel IfcShellBasedSurfaceModel
+attribute IfcFaceBasedSurfaceModel.FbsmFaces SbsmBoundary
+entity IfcConnectedFaceSet IfcOpenShell
+entity IfcWallStandardCase IfcWall
+
+# Plan symbols, stair walking lines and outlines are a foot print and an
+# axis in IFC4 (the identifiers it knows).
+string IfcShapeRepresentation.RepresentationIdentifier Plan FootPrint
+string IfcShapeRepresentation.RepresentationIdentifier WalkingLine Axis
+string IfcShapeRepresentation.RepresentationIdentifier Boundary FootPrint
 
 # A label is at most 255 characters in IFC4: a longer one, a text.
 wider IfcLabel IfcText

@@ -36,7 +36,10 @@ pub fn section(
     max_items: usize,
     progress: &mut dyn FnMut(u64, u64, &str),
 ) -> BsRules {
-    let results = rules.run_with(model, progress);
+    // Each rule keeps what the report can list; the rest is counted.
+    let results = rules.run_keeping(model, max_items, progress);
+    // What runs next (the geometry) does not need the inverse references.
+    model.release_reverse_index();
     let mut out = BsRules {
         source: SOURCE.into(),
         ..BsRules::default()
@@ -112,6 +115,8 @@ fn rule(
             });
         }
     }
+    errors += r.more_errors;
+    warnings += r.more_warnings;
     totals.errors += errors;
     totals.warnings += warnings;
     let status = if errors > 0 {

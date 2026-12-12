@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (C) 2026 Dino Pierro and ifcforge contributors
+#
+# Migration table IFC2X2-IFC2X (format: crates/ifcforge-model/src/migrate/table.rs).
+#
+# From IFC2x2 (ADD1) to IFC2X (IFC2X_FINAL): what the schemas alone cannot
+# convert. Applied after the migration to IFC2x2 when the target is IFC2X.
+
+# A surface style of IFC2X holds rendering properties and is applied to
+# shape representations by an IfcSurfaceStyleUsage (styled items do not
+# exist yet): the colour and transparency of the style become its
+# properties, and a usage is created for the representations whose items
+# it styled.
+transform IfcSurfaceStyle surface-style-2x
+
+# Ports connect elements in IFC2X: a connection of two ports becomes the
+# connection of the elements they belong to, with the flow direction of the
+# first port.
+transform IfcRelConnectsPorts connects-ports-2x
+
+# The boundaries of a curve bounded plane are 2D composite curves in IFC2X:
+# another curve becomes the one segment of a new one.
+adjust IfcCurveBoundedPlane boundaries-2d-composite
+
+# A compound plane angle is degrees, minutes and seconds, each positive, in
+# IFC2X: a latitude or longitude with millionths of a second, or negative,
+# becomes the same angle in that form (south and west as 360 minus).
+adjust IfcSite compound-angles
+# IFC2x associates materials with elements only (types have none).
+adjust IfcRelAssociatesMaterial material-elements
+# IFC2x allows one decomposition per object (IsDecomposedBy [0:1]): those
+# of one entity are merged.
+adjust IfcRelAggregates single-decomposition
+adjust IfcRelNests single-decomposition

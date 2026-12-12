@@ -60,6 +60,25 @@ pub enum InstanceBody {
 }
 
 impl InstanceBody {
+    /// The values the instance holds, nested ones included (to about eight
+    /// levels): a measure of the memory it takes once decoded.
+    pub fn value_count(&self) -> usize {
+        fn values(v: &Value, depth: u32) -> usize {
+            match v {
+                Value::List(items) if depth < 8 => {
+                    1 + items.iter().map(|x| values(x, depth + 1)).sum::<usize>()
+                }
+                Value::List(items) => 1 + items.len(),
+                Value::Typed(_, inner) => 1 + values(inner, depth + 1),
+                _ => 1,
+            }
+        }
+        self.records()
+            .iter()
+            .map(|r| 1 + r.params.iter().map(|p| values(p, 0)).sum::<usize>())
+            .sum()
+    }
+
     /// The records, one for a simple instance.
     pub fn records(&self) -> &[Record] {
         match self {

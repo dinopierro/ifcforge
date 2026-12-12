@@ -55,10 +55,22 @@ fn built_in_tables_name_what_exists() {
     for t in migrate::table::builtin_tables() {
         t.expect("a built-in table that parses");
     }
-    for (from, to) in pairs {
-        let t = migrate::table::builtin(from, to).expect("a built-in table");
-        let s = lib.by_id(from.canonical()).unwrap();
-        let d = lib.by_id(to.canonical()).unwrap();
+    let mut tables: Vec<_> = pairs
+        .iter()
+        .map(|&(from, to)| {
+            let t = migrate::table::builtin(from, to).expect("a built-in table");
+            (t, from.canonical(), to.canonical())
+        })
+        .collect();
+    // The table below a generation: IFC2x2 down to IFC2x.
+    tables.push((
+        migrate::table::builtin_named("IFC2X2-IFC2X").expect("a built-in table"),
+        "IFC2X2_ADD1",
+        "IFC2X_ADD1",
+    ));
+    for (t, from, to) in tables {
+        let s = lib.by_id(from).unwrap();
+        let d = lib.by_id(to).unwrap();
         let mut bad = Vec::new();
         let src = |n: &str| s.entity_by_name(n).is_some();
         let dst = |n: &str| d.entity_by_name(n).is_some();
@@ -122,9 +134,34 @@ fn built_in_tables_name_what_exists() {
                 bad.push(format!("specialize {e}"));
             }
         }
-        for (e, what) in &t.adjust {
-            if !dst(e) || !["true-north-2d", "virtual-element"].contains(&what.as_str()) {
-                bad.push(format!("adjust {e} {what}"));
+        for (e, all) in &t.adjust {
+            for what in all {
+                let known = [
+                    "true-north-2d",
+                    "virtual-element",
+                    "unique-names",
+                    "property-moves",
+                    "attribute-moves",
+                    "address-pset",
+                    "material-elements",
+                    "single-decomposition",
+                    "boundaries-2d-composite",
+                    "compound-angles",
+                ];
+                if !dst(e) || !known.contains(&what.as_str()) {
+                    bad.push(format!("adjust {e} {what}"));
+                }
+            }
+        }
+        // Deprecated attributes are named as in the target.
+        for (e, a) in &t.unsets {
+            if !has_attribute(&d, e, a) {
+                bad.push(format!("unset {e}.{a}"));
+            }
+        }
+        for (e, a, _, _, ty) in &t.into_psets {
+            if !has_attribute(&d, e, a) || d.type_by_name(ty).is_none() {
+                bad.push(format!("attribute-into {e}.{a} {ty}"));
             }
         }
         for (a, b) in &t.wider {
@@ -182,6 +219,7 @@ fn every_sample_migrates_to_every_generation() {
         )
         .unwrap();
         for target in [
+            "IFC2X_ADD1",
             "IFC2X2_ADD1",
             "IFC2X3_TC1",
             "IFC4_ADD2_TC1",
@@ -325,9 +363,9 @@ DATA;
 #14=IFCLOCALPLACEMENT($,#10);
 #15=IFCSITE('0YvctVUKr0kugbFTf53O9L',#5,'Site',$,$,#14,$,$,.ELEMENT.,$,$,$,$,$);
 #16=IFCLOCALPLACEMENT(#14,#10);
-#17=IFCBUILDING('2FCZDorxHDT8NI01kdXi8P',#5,'Building',$,$,#16,$,$,.ELEMENT.,$,$,$);
+#17=IFCBUILDING('2FCZDorxHDT8NI01kdXi8P',#5,'Building',$,$,#16,$,$,.ELEMENT.,$,$,#58);
 #18=IFCLOCALPLACEMENT(#16,#10);
-#19=IFCBUILDINGSTOREY('0DWgwt6o1FOx7466fPk$jl',#5,'Storey',$,$,#18,$,$,.ELEMENT.,0.);
+#19=IFCBUILDINGSTOREY('0DWgwt6o1FOx7466fPk$jl',#5,'Storey',$,$,#18,$,$,.ELEMENT.,3.);
 #20=IFCRELAGGREGATES('1Kx8n4Szj7QhqqnRV7YQXz',#5,$,$,#13,(#15));
 #21=IFCRELAGGREGATES('2Kx8n4Szj7QhqqnRV7YQXz',#5,$,$,#15,(#17));
 #22=IFCRELAGGREGATES('3Kx8n4Szj7QhqqnRV7YQXz',#5,$,$,#17,(#19));
@@ -335,7 +373,7 @@ DATA;
 #24=IFCSPACE('1Q8y5S6lz3d9ijkW$yMTJw',#5,'Space',$,$,#23,$,$,.ELEMENT.,.INTERNAL.,$);
 #25=IFCRELAGGREGATES('0Lx8n4Szj7QhqqnRV7YQXz',#5,$,$,#19,(#24));
 #26=IFCRELSPACEBOUNDARY('3Ym$v9Re95Ixz7nZVHC5Vo',#5,$,$,#24,$,$,.VIRTUAL.,.INTERNAL.);
-#27=IFCDOORSTYLE('2Rm$v9Re95Ixz7nZVHC5Vo',#5,'Door style',$,$,$,$,$,.SINGLE_SWING_LEFT.,.WOOD.,.F.,.F.);
+#27=IFCDOORSTYLE('2Rm$v9Re95Ixz7nZVHC5Vo',#5,'Door style',$,$,(#62,#63),$,$,.SINGLE_SWING_LEFT.,.WOOD.,.F.,.F.);
 #28=IFCLOCALPLACEMENT(#18,#10);
 #29=IFCDOOR('1Rm$v9Re95Ixz7nZVHC5Vo',#5,'Door',$,$,#28,$,$,1.,1.);
 #30=IFCRELDEFINESBYTYPE('0Rm$v9Re95Ixz7nZVHC5Vo',#5,$,$,(#29),#27);
@@ -343,7 +381,7 @@ DATA;
 #32=IFCLOCALPLACEMENT(#18,#10);
 #33=IFCFLOWSEGMENT('1Sm$v9Re95Ixz7nZVHC5Vo',#5,'Pipe run',$,$,#32,$,$);
 #34=IFCRELDEFINESBYTYPE('0Sm$v9Re95Ixz7nZVHC5Vo',#5,$,$,(#33),#31);
-#35=IFCRELCONTAINEDINSPATIALSTRUCTURE('2Sm$v9Re95Ixz7nZVHC5Vo',#5,$,$,(#29,#33),#19);
+#35=IFCRELCONTAINEDINSPATIALSTRUCTURE('2Sm$v9Re95Ixz7nZVHC5Vo',#5,$,$,(#29,#33,#53),#19);
 #36=IFCCOLOURRGB($,1.,0.,0.);
 #37=IFCSURFACESTYLESHADING(#36);
 #38=IFCSURFACESTYLE('Red',.BOTH.,(#37));
@@ -352,13 +390,62 @@ DATA;
 #41=IFCPROPERTYSINGLEVALUE('Note',$,IFCLABEL('LONG'),$);
 #42=IFCPROPERTYSET('3Sm$v9Re95Ixz7nZVHC5Vo',#5,'Notes',$,(#41));
 #43=IFCRELDEFINESBYPROPERTIES('1Tm$v9Re95Ixz7nZVHC5Vo',#5,$,$,(#29),#42);
+#44=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('1'),$);
+#45=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('2'),$);
+#46=IFCPROPERTYSET('0Um$v9Re95Ixz7nZVHC5Vo',#5,'Notes',$,(#44,#45));
+#47=IFCRELDEFINESBYPROPERTIES('1Um$v9Re95Ixz7nZVHC5Vo',#5,$,$,(#29),#46);
+#48=IFCPROPERTYSINGLEVALUE('FloorCovering',$,IFCLABEL('Tiles'),$);
+#49=IFCPROPERTYSINGLEVALUE('Reference',$,IFCIDENTIFIER('S1'),$);
+#50=IFCPROPERTYSET('2Um$v9Re95Ixz7nZVHC5Vo',#5,'Pset_SpaceCommon',$,(#48,#49));
+#51=IFCRELDEFINESBYPROPERTIES('3Um$v9Re95Ixz7nZVHC5Vo',#5,$,$,(#24),#50);
+#52=IFCLOCALPLACEMENT(#18,#10);
+#53=IFCSTAIRFLIGHT('0Vm$v9Re95Ixz7nZVHC5Vo',#5,'Flight',$,$,#52,$,$,16,15,0.18,0.28);
+#54=IFCMATERIAL('Steel');
+#55=IFCMATERIAL('Wood');
+#56=IFCMATERIALLIST((#54,#55));
+#57=IFCRELASSOCIATESMATERIAL('1Vm$v9Re95Ixz7nZVHC5Vo',#5,$,$,(#29),#56);
+#58=IFCPOSTALADDRESS($,$,$,$,('Main street 1'),$,'Turin',$,'10100','IT');
+#59=IFCDISTRIBUTIONPORT('2Vm$v9Re95Ixz7nZVHC5Vo',#5,'Port',$,$,$,$,.SOURCE.);
+#60=IFCRELCONNECTSPORTTOELEMENT('3Vm$v9Re95Ixz7nZVHC5Vo',#5,$,$,#59,#33);
+#61=IFCPROPERTYSET('0Wm$v9Re95Ixz7nZVHC5Vo',#5,'Pset_DoorCommon',$,(#49));
+#62=IFCDOORLININGPROPERTIES('1Wm$v9Re95Ixz7nZVHC5Vo',#5,'Lining',$,0.1,0.05,$,$,$,$,$,$,$,$,$);
+#65=IFCLOCALPLACEMENT(#18,#10);
+#66=IFCSPACE('3Xm$v9Re95Ixz7nZVHC5Vo',#5,'Second space',$,$,#65,$,$,.ELEMENT.,.INTERNAL.,$);
+#67=IFCRELAGGREGATES('2Xm$v9Re95Ixz7nZVHC5Vo',#5,$,$,#19,(#66));
+#63=IFCDOORLININGPROPERTIES('2Wm$v9Re95Ixz7nZVHC5Vo',#5,'Empty lining',$,$,$,$,$,$,$,$,$,$,$,$);
 ENDSEC;
 END-ISO-10303-21;
 "#;
 
-#[test]
-fn ifc2x3_becomes_what_ifc4_requires() {
-    let Some(mut lib) = library() else { return };
+/// The property sets named `name` of `out`, with their property names.
+fn psets(out: &Model, name: &str) -> Vec<(u64, Vec<String>)> {
+    use ifcforge_step::Value;
+    let mut v = Vec::new();
+    for p in out.instances_of("IfcPropertySet", false).unwrap() {
+        if out.get(p, "Name").unwrap() != Value::String(name.into()) {
+            continue;
+        }
+        let Value::List(props) = out.get(p, "HasProperties").unwrap() else {
+            panic!()
+        };
+        let names = props
+            .iter()
+            .map(|r| match r {
+                Value::Ref(r) => match out.get(*r, "Name").unwrap() {
+                    Value::String(s) => s,
+                    x => panic!("{x:?}"),
+                },
+                x => panic!("{x:?}"),
+            })
+            .collect();
+        v.push((p, names));
+    }
+    v
+}
+
+/// IFC2X3_CHANGES converted to `target`, checked against its schema.
+fn changes_to(target: &str) -> Option<Model> {
+    let mut lib = library()?;
     let text = IFC2X3_CHANGES.replace("'LONG'", &format!("'{}'", "L".repeat(300)));
     let model = Model::open_source(
         Box::new(text.into_bytes()),
@@ -368,17 +455,12 @@ fn ifc2x3_becomes_what_ifc4_requires() {
     .unwrap();
     let lib = std::cell::RefCell::new(lib);
     let mut provide = |id: &str| -> Result<Rc<SchemaIr>, ModelError> { lib.borrow_mut().by_id(id) };
-    let (out, report) = migrate::migrate(
-        &model,
-        "IFC4_ADD2_TC1",
-        &mut provide,
-        &MigrateOptions::new(),
-    )
-    .unwrap();
+    let (out, report) =
+        migrate::migrate(&model, target, &mut provide, &MigrateOptions::new()).unwrap();
     let v = out.validate(true).unwrap();
     assert!(
         v.is_valid(),
-        "{:?}\n{}",
+        "{target}: {v:?}\n{:?}\n{}",
         v.instances
             .diagnostics
             .list
@@ -387,9 +469,42 @@ fn ifc2x3_becomes_what_ifc4_requires() {
             .collect::<Vec<_>>(),
         report.to_json()
     );
+    Some(out)
+}
+
+#[test]
+fn ifc2x3_becomes_what_ifc4_requires() {
+    use ifcforge_step::Value;
+    let Some(out) = changes_to("IFC4_ADD2_TC1") else {
+        return;
+    };
+    // One property set of a name per object, one property of a name per set.
+    let notes = psets(&out, "Notes");
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert_eq!(psets(&out, "Notes (2)")[0].1, ["A"]);
+    // Coverings moved out of Pset_SpaceCommon.
+    assert_eq!(psets(&out, "Pset_SpaceCommon")[0].1, ["Reference"]);
+    assert_eq!(
+        psets(&out, "Pset_SpaceCoveringRequirements")[0].1,
+        ["FloorCovering"]
+    );
+    // Stair counts and sizes are properties.
+    let flight = out.instances_of("IfcStairFlight", false).unwrap()[0];
+    assert_eq!(out.get(flight, "NumberOfRisers").unwrap(), Value::Null);
+    assert_eq!(
+        psets(&out, "Pset_StairFlightCommon")[0].1,
+        [
+            "NumberOfRiser",
+            "NumberOfTreads",
+            "RiserHeight",
+            "TreadLength"
+        ]
+    );
     let n = |e: &str| out.instances_of(e, false).unwrap().len();
     // Styles became types, generic elements what their type names.
     assert_eq!(n("IfcDoorType"), 1);
+    assert_eq!(n("IfcMaterialList"), 0);
+    assert_eq!(n("IfcMaterialConstituentSet"), 1);
     assert_eq!(n("IfcDoorStyle"), 0);
     assert_eq!(n("IfcPipeSegment"), 1);
     assert_eq!(n("IfcFlowSegment"), 0);
@@ -418,4 +533,74 @@ fn ifc2x3_becomes_what_ifc4_requires() {
         panic!()
     };
     assert_eq!(r.len(), 2);
+}
+
+#[test]
+fn ifc2x3_becomes_what_ifc4x3_requires() {
+    use ifcforge_step::Value;
+    let Some(out) = changes_to("IFC4X3_ADD2") else {
+        return;
+    };
+    let n = |e: &str| out.instances_of(e, false).unwrap().len();
+    // Deprecated entities replaced (rule IFC102).
+    for e in [
+        "IfcPostalAddress",
+        "IfcRelConnectsPortToElement",
+        "IfcDoorLiningProperties",
+        "IfcMaterialList",
+    ] {
+        assert_eq!(n(e), 0, "{e}");
+    }
+    assert_eq!(
+        psets(&out, "Pset_Address")[0].1,
+        ["Town", "PostalCode", "Country", "AddressLines"]
+    );
+    let nests = out.instances_of("IfcRelNests", false).unwrap();
+    assert!(
+        nests
+            .iter()
+            .any(|&r| out.get(r, "RelatingObject").unwrap() == Value::Ref(33))
+    );
+    // The lining with values became a property set, the empty one is no
+    // longer one of the type.
+    assert_eq!(
+        psets(&out, "Pset_DoorLiningProperties")[0].1,
+        ["LiningDepth", "LiningThickness"]
+    );
+    let ty = out.instances_of("IfcDoorType", false).unwrap()[0];
+    let Value::List(sets) = out.get(ty, "HasPropertySets").unwrap() else {
+        panic!()
+    };
+    assert_eq!(sets.len(), 1);
+    assert_eq!(n("IfcRelDefinesByProperties"), 7);
+    // Deprecated attributes moved.
+    assert_eq!(out.get(19, "Elevation").unwrap(), Value::Null);
+    assert_eq!(
+        psets(&out, "Pset_BuildingStoreyCommon")[0].1,
+        ["ElevationOfFFLRelative"]
+    );
+    assert_eq!(out.get(17, "BuildingAddress").unwrap(), Value::Null);
+}
+
+#[test]
+fn ifc2x3_becomes_what_ifc2x_requires() {
+    use ifcforge_step::Value;
+    let Some(out) = changes_to("IFC2X_ADD1") else {
+        return;
+    };
+    // The storey had two aggregations: one, with both spaces.
+    let q = out.query();
+    let rels = q.used_in(19, "IfcRelDecomposes.RelatingObject").unwrap();
+    assert_eq!(rels.len(), 1);
+    let Value::List(spaces) = out.get(rels[0], "RelatedObjects").unwrap() else {
+        panic!()
+    };
+    assert_eq!(spaces.len(), 2);
+    // Materials are for elements only.
+    assert_eq!(
+        out.instances_of("IfcRelAssociatesMaterial", false)
+            .unwrap()
+            .len(),
+        1
+    );
 }

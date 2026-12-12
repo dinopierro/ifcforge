@@ -20,27 +20,15 @@ use crate::val::{Agg, AggKind, Val};
 /// Decoded instances kept at most.
 const CACHE_LIMIT: usize = 1 << 14;
 
-/// Values the cache of typed instances holds at most, about (a value
-/// takes some tens of bytes, twice once evaluated); an instance holding
-/// more than a sixteenth of it (a large point list) is not cached.
+/// Values the cache of typed instances holds at most, about, without a
+/// budget (a value takes about 128 bytes once decoded and evaluated); an
+/// instance holding more than a sixteenth of it (a large point list) is not
+/// cached. Within a budget, the cache takes about a quarter of it.
 const CACHE_WEIGHT: usize = 1 << 20;
 
-/// The values a decoded instance holds, about.
-fn weight(body: &InstanceBody) -> usize {
-    fn values(v: &Value, depth: u32) -> usize {
-        match v {
-            Value::List(items) if depth < 8 => {
-                1 + items.iter().map(|x| values(x, depth + 1)).sum::<usize>()
-            }
-            Value::List(items) => 1 + items.len(),
-            Value::Typed(_, inner) => 1 + values(inner, depth + 1),
-            _ => 1,
-        }
-    }
-    body.records()
-        .iter()
-        .map(|r| 1 + r.params.iter().map(|p| values(p, 0)).sum::<usize>())
-        .sum()
+/// The weight the cache holds within `budget` bytes.
+fn cache_weight(budget: Option<usize>) -> usize {
+    budget.map_or(CACHE_WEIGHT, |b| (b / 4 / 128).clamp(1 << 15, CACHE_WEIGHT))
 }
 
 /// Where an explicit attribute value comes from.
@@ -294,7 +282,7 @@ impl<'a, S: Population + ?Sized> Model<'a, S> {
     ) -> Result<Rc<Resolved>, String> {
         let ir = self.ir;
         let id = inst.id;
-        let w = weight(&inst.body);
+        let w = inst.body.value_count();
         let mut entities = Vec::new();
         let mut attrs = Vec::new();
         match inst.body {
@@ -353,13 +341,14 @@ impl<'a, S: Population + ?Sized> Model<'a, S> {
             all,
             attrs,
         });
-        if w <= CACHE_WEIGHT / 16 {
+        let cap = cache_weight(self.budget);
+        if w <= cap / 16 {
             let mut cache = self.cache.borrow_mut();
             let n = cache.len();
             let slot = &mut cache[pos % n];
             let freed = slot.as_ref().map_or(0, |s| s.2);
             let total = self.cached.get() - freed;
-            if total + w <= CACHE_WEIGHT {
+            if total + w <= cap {
                 *slot = Some((pos, r.clone(), w));
                 self.cached.set(total + w);
             }

@@ -101,6 +101,17 @@ impl Rules {
         model: &Model,
         progress: &mut dyn FnMut(u64, u64, &str),
     ) -> Vec<RuleResult> {
+        self.run_keeping(model, usize::MAX, progress)
+    }
+
+    /// [`Rules::run_with`], keeping the first `keep` errors and warnings of
+    /// each rule and counting the others (`RuleResult::more_errors`).
+    pub fn run_keeping(
+        &self,
+        model: &Model,
+        keep: usize,
+        progress: &mut dyn FnMut(u64, u64, &str),
+    ) -> Vec<RuleResult> {
         let enabled: Vec<&Feature> = self
             .features
             .iter()
@@ -113,7 +124,7 @@ impl Rules {
             // A fresh access per rule: its caches, bounded each, do not add
             // up over the rules.
             let ifc = ifc::Ifc::new(model);
-            out.push(runner::run_feature(&ifc, f, &self.registry));
+            out.push(runner::run_feature(&ifc, f, &self.registry, keep));
         }
         progress(total, total, "");
         out
@@ -122,6 +133,6 @@ impl Rules {
     /// Runs one rule on a model.
     pub fn run_one(&self, model: &Model, feature: &Feature) -> RuleResult {
         let ifc = ifc::Ifc::new(model);
-        runner::run_feature(&ifc, feature, &self.registry)
+        runner::run_feature(&ifc, feature, &self.registry, usize::MAX)
     }
 }

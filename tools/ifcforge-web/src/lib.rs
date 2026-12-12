@@ -205,10 +205,14 @@ mod web {
             .map_or(32 << 20, |b| (b / 4).clamp(1 << 20, 32 << 20));
         // IFC5 (IFCX) is not based on EXPRESS: converted to IFC4.3, which is
         // checked, the report saying so.
-        let mut built: Option<ifcforge_model::Model> = None;
+        // The IFC4.3 file an IFCX file became, opened again for the
+        // buildingSMART rules and the geometry (the model built is dropped
+        // first: the two would take the budget twice).
+        let mut built: Option<ifcforge_model::migrate::SpillBytes> = None;
         let mut report = if ifcforge_ifcx::is_ifcx_source(&HostFile) && !o.user_schema {
             match convert_ifcx(&schema_text, &opts, cache) {
                 Ok((bytes, model, summary)) => {
+                    drop(model);
                     let mut r = check(&bytes, &opts, &mut provider);
                     r.input.size = HostFile.len();
                     r.input.format = match &summary.version {
@@ -216,7 +220,7 @@ mod web {
                         None => "IFC5 (IFCX)".into(),
                     };
                     r.input.converted = Some(ifcforge_ifcx::check_note(&summary));
-                    built = Some(model);
+                    built = Some(bytes);
                     r
                 }
                 Err(e) => {
@@ -270,7 +274,9 @@ mod web {
             };
             let source = ifcforge_step::CachedSource::new(HostFile, cache);
             let opened = match built.take() {
-                Some(model) => Ok(model),
+                Some(bytes) => {
+                    ifcforge_model::Model::open_with(Box::new(bytes), options, &mut resolve)
+                }
                 None => ifcforge_model::Model::open_with(Box::new(source), options, &mut resolve),
             };
             match opened {

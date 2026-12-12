@@ -32,7 +32,16 @@
 //! wider     IfcType IfcWider                 a string too long for IfcType (a width the target
 //!                                            adds) becomes IfcWider where a SELECT allows it
 //! adjust    IfcEntity NAME                   a built-in correction of the converted
-//!                                            instances (see transforms.rs)
+//!                                            instances (see transforms.rs); several may apply
+//! attribute-into IfcEntity.Attr Pset.Prop IfcType  a deprecated attribute whose value goes
+//!                                            into a property of a property set of the
+//!                                            instance (with `adjust` attribute-moves on
+//!                                            IfcEntity and IfcPropertySet)
+//! unset     IfcEntity.Attr                   a deprecated attribute (of IfcEntity and its
+//!                                            subtypes) left unset
+//! property  Pset_Old.Prop Pset_New           a property of a standard property set that moved
+//!                                            to another one (with `adjust IfcPropertySet
+//!                                            property-moves`)
 //! ```
 //!
 //! Names are case-insensitive; `#` starts a comment.
@@ -63,8 +72,16 @@ pub struct Table {
     pub specialize: Vec<String>,
     /// Defined type → the wider one for strings that do not fit.
     pub wider: HashMap<String, String>,
-    /// Entity → built-in correction.
-    pub adjust: HashMap<String, String>,
+    /// Entity → built-in corrections, in order.
+    pub adjust: HashMap<String, Vec<String>>,
+    /// (property set, property, property set it moved to), names as
+    /// written.
+    pub moves: Vec<(String, String, String)>,
+    /// (entity, attribute) left unset.
+    pub unsets: Vec<(String, String)>,
+    /// (entity, attribute, property set, property, value type): values of
+    /// deprecated attributes that become properties.
+    pub into_psets: Vec<(String, String, String, String, String)>,
 }
 
 /// A default value.
@@ -181,8 +198,40 @@ impl Table {
                 ["wider", a, b] => {
                     t.wider.insert(up(a), up(b));
                 }
+                ["attribute-into", from, to, ty] => {
+                    let (Some((e, a)), Some((pset, prop))) =
+                        (from.split_once('.'), to.split_once('.'))
+                    else {
+                        return Err(format!(
+                            "{name}:{n}: expected IfcEntity.Attr Pset.Prop IfcType"
+                        ));
+                    };
+                    t.into_psets.push((
+                        up(e),
+                        a.to_string(),
+                        pset.to_string(),
+                        prop.to_string(),
+                        up(ty),
+                    ));
+                }
+                ["unset", from] => {
+                    let Some((e, a)) = from.split_once('.') else {
+                        return Err(format!("{name}:{n}: expected IfcEntity.Attr"));
+                    };
+                    t.unsets.push((e.to_string(), a.to_string()));
+                }
+                ["property", from, to] => {
+                    let Some((pset, prop)) = from.split_once('.') else {
+                        return Err(format!("{name}:{n}: expected Pset.Property"));
+                    };
+                    t.moves
+                        .push((pset.to_string(), prop.to_string(), to.to_string()));
+                }
                 ["adjust", e, what] => {
-                    t.adjust.insert(up(e), what.to_ascii_lowercase());
+                    t.adjust
+                        .entry(up(e))
+                        .or_default()
+                        .push(what.to_ascii_lowercase());
                 }
                 _ => return Err(bad()),
             }
@@ -254,7 +303,23 @@ impl Generation {
     }
 }
 
+/// Tables from the canonical schema of a generation down to an earlier
+/// version of it that differs from it otherwise than by what the schemas
+/// say: (generation, registry ids, table name).
+pub(crate) const BELOW: &[(Generation, &[&str], &str)] =
+    &[(Generation::Ifc2x2, &["IFC2X", "IFC2X_ADD1"], "IFC2X2-IFC2X")];
+
+/// The built-in table named `name` (`IFC2X2-IFC2X`).
+pub fn builtin_named(name: &str) -> Option<Table> {
+    let (name, text) = TABLES.iter().find(|(n, _)| *n == name)?;
+    Table::parse(name, text).ok()
+}
+
 const TABLES: &[(&str, &str)] = &[
+    (
+        "IFC2X2-IFC2X",
+        include_str!("../../migrations/IFC2X2-IFC2X.txt"),
+    ),
     (
         "IFC2X2-IFC2X3",
         include_str!("../../migrations/IFC2X2-IFC2X3.txt"),

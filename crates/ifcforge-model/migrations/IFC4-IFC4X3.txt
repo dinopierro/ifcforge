@@ -55,3 +55,40 @@ inline IfcPresentationStyleAssignment Styles
 
 fallback IfcProxy IfcBuildingElementProxy
 name-into IfcObject ObjectType
+
+# Deprecated in IFC4.3 (rule IFC102). Attributes whose values have a
+# standard property: they move into it.
+adjust IfcPropertySet attribute-moves
+adjust IfcStairFlight attribute-moves
+attribute-into IfcStairFlight.NumberOfRisers Pset_StairFlightCommon.NumberOfRiser IfcCountMeasure
+attribute-into IfcStairFlight.NumberOfTreads Pset_StairFlightCommon.NumberOfTreads IfcCountMeasure
+attribute-into IfcStairFlight.RiserHeight Pset_StairFlightCommon.RiserHeight IfcPositiveLengthMeasure
+attribute-into IfcStairFlight.TreadLength Pset_StairFlightCommon.TreadLength IfcPositiveLengthMeasure
+adjust IfcBuilding attribute-moves
+attribute-into IfcBuilding.ElevationOfRefHeight Pset_BuildingCommon.ElevationOfRefHeight IfcLengthMeasure
+attribute-into IfcBuilding.ElevationOfTerrain Pset_BuildingCommon.ElevationOfTerrain IfcLengthMeasure
+# The elevation of a storey is the one of its finished floor.
+adjust IfcBuildingStorey attribute-moves
+attribute-into IfcBuildingStorey.Elevation Pset_BuildingStoreyCommon.ElevationOfFFLRelative IfcLengthMeasure
+adjust IfcSite attribute-moves
+attribute-into IfcSite.LandTitleNumber Pset_LandRegistration.LandTitleID IfcIdentifier
+# Postal addresses of buildings and sites become their Pset_Address.
+adjust IfcBuilding address-pset
+adjust IfcSite address-pset
+
+# Deprecated entities with a replacement.
+transform IfcDoorLiningProperties pset-from-attributes
+transform IfcDoorPanelProperties pset-from-attributes
+transform IfcWindowLiningProperties pset-from-attributes
+transform IfcWindowPanelProperties pset-from-attributes
+transform IfcRelConnectsPortToElement port-nests
+transform IfcMaterialList constituent-set
+entity IfcFaceBasedSurfaceModel IfcShellBasedSurfaceModel
+attribute IfcFaceBasedSurfaceModel.FbsmFaces SbsmBoundary
+entity IfcConnectedFaceSet IfcOpenShell
+
+# Deprecated attributes with no replacement.
+unset IfcRelAssigns.RelatedObjectsType
+unset IfcSurfaceStyleRendering.DiffuseTransmissionColour
+unset IfcSurfaceStyleRendering.ReflectionColour
+unset IfcSurfaceStyleRendering.TransmissionColour

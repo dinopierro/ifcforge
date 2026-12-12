@@ -28,7 +28,7 @@ Errors of the rules make the file invalid, as they do in the validation service;
 
 ## Speed and memory
 
-The rules read the model lazily within the memory budget of the check. Lookups of attributes, types and references are cached, within a fixed size. On an Apple silicon laptop, the 97 enabled rules take 0.1 to 0.2 s on the buildingSMART sample files, and 10 s on a 49 MB file of 785,000 instances. A few rules walk the whole model (references from every product, the topology of every face), so their memory grows with the number of instances: a peak of about 300 MB on that file, whatever the budget.
+The rules read the model lazily within the memory budget of the check. Lookups of attributes, types and references are cached, within a fixed size. On an Apple silicon laptop, the 97 enabled rules take 0.1 to 0.2 s on the buildingSMART sample files, and 10 s on a 49 MB file of 785,000 instances. A few rules walk the whole model (references from every product, the topology of every face), so their memory grows with the number of instances (about 32 bytes each). What the rules keep is bounded otherwise: decoded instances by the number of values they hold, within an eighth of the budget, each rule with its own caches, and only the errors the report lists (`--max`), the others counted. A 51 MB IFC4 file of 945,000 instances is checked against them in 23 s with a peak of 174 MB at `--memory 64` and 209 MB at `--memory 256`.
 
 ## Conformance
 

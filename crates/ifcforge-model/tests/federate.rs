@@ -380,3 +380,101 @@ fn an_element_in_both_gets_the_data_of_both() {
     closed(&m);
     no_new_failures(&m, &[&a, &b]);
 }
+
+/// `text` with other `GlobalId`s for its type objects and for the first
+/// element they type (ending with `own`), which shares its type with the
+/// second one.
+fn other_types(text: &str, own: &str) -> String {
+    let rels: Vec<&str> = text
+        .lines()
+        .filter(|l| l.contains("IFCRELDEFINESBYTYPE("))
+        .take(2)
+        .collect();
+    let element = |l: &str| {
+        l.split("(#")
+            .nth(1)
+            .and_then(|r| r.split([',', ')']).next())
+            .unwrap()
+            .to_string()
+    };
+    let (e1, e2) = (element(rels[0]), element(rels[1]));
+    let first = format!("#{e1}=");
+    let mut out = String::with_capacity(text.len());
+    for line in text.lines() {
+        if line == rels[1] {
+            continue;
+        }
+        let line = if line == rels[0] {
+            line.replacen(&format!("(#{e1})"), &format!("(#{e1},#{e2})"), 1)
+        } else {
+            line.to_string()
+        };
+        let name = line
+            .split_once('=')
+            .map(|(_, r)| r.split('(').next().unwrap_or("").trim())
+            .unwrap_or("");
+        let ty = name.ends_with("TYPE") && name != "IFCRELDEFINESBYTYPE";
+        let mine = line.starts_with(&first);
+        match line.find("('") {
+            Some(i) if ty || mine => {
+                let last = i + 2 + 21;
+                let c = if mine {
+                    own
+                } else if &line[last..=last] == "A" {
+                    "B"
+                } else {
+                    "A"
+                };
+                out.push_str(&line[..last]);
+                out.push_str(c);
+                out.push_str(&line[last + 1..]);
+            }
+            _ => out.push_str(&line),
+        }
+        out.push('\n');
+    }
+    out
+}
+
+#[test]
+fn an_element_typed_in_several_models_keeps_one_type() {
+    let Some(mut lib) = setup() else { return };
+    let a = open(&mut lib, ARC);
+    // The same elements typed by other types, twice, one of them with an
+    // element of each model's own: the third model's types merge into the
+    // second's, whose other elements are typed in the first.
+    let text = std::fs::read_to_string(sample(ARC)).unwrap();
+    let b = open_text(&mut lib, other_types(&text, "x"));
+    let c = open_text(&mut lib, other_types(&text, "y"));
+    let (m, _) = run(
+        &mut lib,
+        &[&a, &b, &c],
+        SpatialMerge::GlobalId,
+        ElementMerge::GlobalId,
+    );
+    let q = m.query();
+    let mut typed = 0;
+    for e in m.instances_of("IfcObject", true).unwrap() {
+        let n = q
+            .used_in(e, "IfcRelDefinesByType.RelatedObjects")
+            .unwrap()
+            .len();
+        assert!(n <= 1, "#{e} has {n} types");
+        typed += n;
+    }
+    assert!(typed > 0);
+    closed(&m);
+    no_new_failures(&m, &[&a, &b, &c]);
+    // IFC2x allows one type per object: the federation, converted, is
+    // valid.
+    let mut provide = |id: &str| lib.by_id(id);
+    let (x, report) = ifcforge_model::migrate::migrate(
+        &m,
+        "IFC2X_ADD1",
+        &mut provide,
+        &ifcforge_model::migrate::MigrateOptions::new(),
+    )
+    .unwrap();
+    let v = x.validate(true).unwrap();
+    assert!(v.is_valid(), "{v:?}\n{}", report.to_json());
+}

@@ -38,7 +38,24 @@ impl Val {
     }
 
     pub fn list(v: Vec<Val>) -> Val {
+        // Empty lists (an unused inverse of each of a million instances)
+        // share one allocation.
+        thread_local! {
+            static EMPTY: Rc<Vec<Val>> = Rc::new(Vec::new());
+        }
+        if v.is_empty() {
+            return Val::List(EMPTY.with(Rc::clone));
+        }
         Val::List(Rc::new(v))
+    }
+
+    /// Whether `f` holds for a value of the flattened list, without
+    /// building it.
+    pub fn any_leaf(&self, f: impl Fn(&Val) -> bool + Copy) -> bool {
+        match self {
+            Val::List(items) => items.iter().any(|v| v.any_leaf(f)),
+            other => f(other),
+        }
     }
 
     pub fn empty() -> Val {

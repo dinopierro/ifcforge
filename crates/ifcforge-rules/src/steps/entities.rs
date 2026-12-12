@@ -97,7 +97,8 @@ fn all_of(ctx: &mut Ctx<'_, '_>, _: Option<&Val>, a: &Args) -> StepResult {
     if instances.is_empty() {
         ctx.applicable = false;
     }
-    Ok(instances.into_iter().map(|i| pass(Val::Inst(i))).collect())
+    ctx.selected = Some(instances.into_iter().map(Val::Inst).collect());
+    Ok(Vec::new())
 }
 
 pub(super) fn selection(d: &mut Defs) {
@@ -132,7 +133,8 @@ fn an_entity(ctx: &mut Ctx<'_, '_>, _: Option<&Val>, a: &Args) -> StepResult {
     if instances.is_empty() {
         ctx.applicable = false;
     }
-    Ok(instances.into_iter().map(|i| pass(Val::Inst(i))).collect())
+    ctx.selected = Some(instances.into_iter().map(Val::Inst).collect());
+    Ok(Vec::new())
 }
 
 const RESOURCE_LEVEL_INVERSES: &[&str] = &[

@@ -1164,6 +1164,17 @@ impl Model {
         self.deleted_count += 1;
     }
 
+    /// The memory budget the model was opened with, in bytes.
+    pub fn memory_budget(&self) -> Option<usize> {
+        self.options.memory_budget
+    }
+
+    /// Drops the reverse reference index kept between queries, freeing its
+    /// memory for what comes next (the next query builds it again).
+    pub fn release_reverse_index(&self) {
+        self.reverse.borrow_mut().take();
+    }
+
     /// The evaluator over the model, for derived and inverse attributes and
     /// USEDIN; it keeps the reverse reference index between calls, so use
     /// one query for many lookups (it borrows the model: edits wait).

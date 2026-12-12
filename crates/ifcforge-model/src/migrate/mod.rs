@@ -107,6 +107,26 @@ pub fn route(source: &str, target_id: &str, tables: bool) -> Vec<(String, Option
     let (Some(from), Some(to)) = (Generation::of(source), Generation::of(target_id)) else {
         return vec![(target_id.to_string(), None)];
     };
+    // A version below the canonical schema of its generation (IFC2X below
+    // IFC2X2) with a table of its own: reached through the canonical one.
+    let below = table::BELOW.iter().find(|(g, ids, _)| {
+        *g == to
+            && ids.iter().any(|i| i.eq_ignore_ascii_case(target_id))
+            && !ids.iter().any(|i| {
+                i.eq_ignore_ascii_case(source)
+                    || ifcforge_schema::registry::by_id(i)
+                        .is_some_and(|e| e.express.eq_ignore_ascii_case(source))
+            })
+    });
+    if let (true, Some((g, _, name))) = (tables, below) {
+        let mut steps = if from == to {
+            Vec::new()
+        } else {
+            route(source, g.canonical(), true)
+        };
+        steps.push((target_id.to_string(), table::builtin_named(name)));
+        return steps;
+    }
     if !tables || from == to {
         return vec![(target_id.to_string(), None)];
     }
@@ -192,6 +212,7 @@ pub fn migrate_step<W: Write>(
 ) -> Result<(W, MigrationStep), ModelError> {
     let mut m = Migrator::new(model, target, table, options, step);
     m.find_orphans();
+    m.find_dependents();
     let mut w = StepWriter::new(out);
     let io = |e: io::Error| ModelError::Io(format!("writing the migrated model: {e}"));
     w.header(&target_header(&model.header, &target.name))
@@ -225,7 +246,10 @@ pub fn migrate_step<W: Write>(
                     if identity[t].is_none() {
                         identity[t] = Some(m.identity(&names[t]));
                     }
-                    if let Some(Some(raw)) = &identity[t] {
+                    if let Some(Some(raw)) = identity[t].as_ref().filter(|r| {
+                        !matches!(r, Some(r) if r.uniques
+                                || (r.empties && bytes.windows(2).any(|w| w == b"()")))
+                    }) {
                         let close = bytes.iter().rposition(|&b| b == b')');
                         if let (0, _) | (_, Some(_)) = (raw.extra, close) {
                             m.read += 1;
@@ -622,6 +646,8 @@ struct Plan {
     predefined: Option<usize>,
     /// (slot, old, new) string replacements.
     strings: Vec<(usize, String, String)>,
+    /// (slot, source slot) of deprecated attributes left unset.
+    unsets: Vec<(usize, usize)>,
     /// (slot, wrapper entity, wrapper slot).
     wraps: Vec<(usize, EntityId, usize)>,
     /// Defaults of mandatory slots whose value may convert to nothing.
@@ -642,6 +668,12 @@ struct Raw {
     /// Attributes whose type changes (values written the same way):
     /// (position, name, from, to), for the report.
     retyped: Vec<(usize, String, String, String)>,
+    /// Whether an optional aggregate that cannot be empty may be written
+    /// `()` (then decoded, to be written `$`).
+    empties: bool,
+    /// Whether a LIST OF UNIQUE references may repeat one (decoded, to be
+    /// written without the repetition).
+    uniques: bool,
 }
 
 /// Whether top-level parameter `k` of a Part 21 instance statement has a
@@ -708,6 +740,15 @@ pub(crate) struct Migrator<'a> {
     /// of the target (table `specialize`): object → that entity. Built on
     /// first use.
     typed: Option<HashMap<u64, EntityId>>,
+    /// Property sets renamed so that no object has two of one name (table
+    /// correction `unique-names`), computed on first use.
+    pub(crate) pset_renames: Option<HashMap<u64, String>>,
+    /// Properties to add to a property set when it is written (table
+    /// `attribute-into`): from the attributes of the instance it belongs to.
+    pub(crate) pending_props: HashMap<u64, Vec<(String, Value)>>,
+    /// Objects decomposed by several relationships of one entity: the
+    /// relationships, by id (table correction `single-decomposition`).
+    pub(crate) decompositions: Option<HashMap<u64, Vec<u64>>>,
     /// Instances created while converting the current one, as Part 21
     /// lines (spilled beyond the budget: a large mesh makes many).
     pending: SpillBytes,
@@ -741,6 +782,9 @@ impl<'a> Migrator<'a> {
             firsts: HashMap::new(),
             orphans: Default::default(),
             typed: None,
+            pset_renames: None,
+            pending_props: HashMap::new(),
+            decompositions: None,
             pending: SpillBytes::new(None, None),
             pending_len: 0,
             budget: options.open.memory_budget.map(|b| (b / 8).max(1 << 16)),
@@ -900,15 +944,17 @@ impl<'a> Migrator<'a> {
         if let Some(a) = t.inline.get(key) {
             return (How::Inline(a.clone()), None);
         }
-        if let Some(e) = self.instantiable(key) {
-            return (How::Same, Some(e.id));
-        }
+        // Converted even when the target has an entity of that name (whose
+        // attributes mean something else there).
         if let Some(what) = t.transforms.get(key) {
             let out = transforms::output(what);
             return (
                 How::Transform(what.clone()),
                 out.and_then(|o| self.d.entity_by_name(o)).map(|e| e.id),
             );
+        }
+        if let Some(e) = self.instantiable(key) {
+            return (How::Same, Some(e.id));
         }
         if let Some(a) = t.inline.get(key) {
             return (How::Inline(a.clone()), None);
@@ -1043,6 +1089,7 @@ impl<'a> Migrator<'a> {
             name_slot: None,
             predefined: None,
             strings: Vec::new(),
+            unsets: Vec::new(),
             wraps: Vec::new(),
             backup: Vec::new(),
             relationship: target.is_some_and(|x| {
@@ -1113,6 +1160,17 @@ impl<'a> Migrator<'a> {
                         },
                     }
                 }
+            };
+            let from = match from {
+                From::Src(j)
+                    if t.unsets.iter().any(|(e, a)| {
+                        a.eq_ignore_ascii_case(&slot.name) && below(d, target, e)
+                    }) =>
+                {
+                    plan.unsets.push((i, j));
+                    From::Unset
+                }
+                f => f,
             };
             if !slot.optional && matches!(from, From::Src(_) | From::Derived(_)) {
                 if let Some((_, _, v)) = t
@@ -1229,7 +1287,7 @@ impl<'a> Migrator<'a> {
         let (Some(se), Some(te), How::Same) = (p.src, p.target, &p.how) else {
             return None;
         };
-        if self.specializable(se) {
+        if self.specializable(se) || self.table.adjust.contains_key(&up(&d.entity(te).name)) {
             return None;
         }
         let (sl, dl) = (&s.entity(se).layout, &d.entity(te).layout);
@@ -1237,6 +1295,7 @@ impl<'a> Migrator<'a> {
             || sl.is_empty()
             || sl.len() > dl.len()
             || !p.strings.is_empty()
+            || !p.unsets.is_empty()
             || !p.wraps.is_empty()
             || p.name_slot.is_some()
         {
@@ -1274,11 +1333,21 @@ impl<'a> Migrator<'a> {
             .filter(|(_, (a, b))| !a.derived && type_changes(s, &a.ty, d, &b.ty))
             .map(|(i, (a, b))| (i, b.name.clone(), label(&a.ty), label(&b.ty)))
             .collect();
+        let empties = dl.iter().any(|b| {
+            b.optional
+                && matches!(ultimate(d, &b.ty), TypeRef::Aggregation(a)
+                    if matches!(a.lower, ifcforge_schema::ir::Bound::Fixed(n) if n >= 1))
+        });
+        let uniques = dl
+            .iter()
+            .any(|b| matches!(ultimate(d, &b.ty), TypeRef::Aggregation(a) if a.unique));
         kept.then_some(Raw {
             extra: dl.len() - sl.len(),
             entity,
             renamed,
             retyped,
+            empties,
+            uniques,
         })
     }
 
@@ -1384,6 +1453,7 @@ impl<'a> Migrator<'a> {
     /// cannot hold, when nothing else uses them: removed too, since the
     /// target requires each to belong to a product.
     fn find_orphans(&mut self) {
+        transforms::find_empty(self);
         let s = self.s;
         let Some(product) = s.entity_by_name("IfcProduct").map(|e| e.id) else {
             return;
@@ -1430,6 +1500,262 @@ impl<'a> Migrator<'a> {
                 }
             }
         }
+    }
+
+    /// Whether instance `#id` is not written: its entity is dropped, or it
+    /// was removed with what it depended on.
+    fn removed(&mut self, id: u64) -> bool {
+        if self.orphans.contains(&id) {
+            return true;
+        }
+        match self.entity_name_of(id) {
+            Some(n) => matches!(self.plan(&n).how, How::Dropped),
+            None => false,
+        }
+    }
+
+    /// Whether `#id` would lose a mandatory value: a reference to a removed
+    /// instance or to one the target type refuses, or an aggregate of
+    /// references that would all go. Entities with a conversion or a
+    /// correction of the table are left to it.
+    fn loses_mandatory(&mut self, id: u64) -> bool {
+        let Some(name) = self.entity_name_of(id) else {
+            return false;
+        };
+        let p = self.plan(&name);
+        let (Some(target), Some(_)) = (p.target, p.src) else {
+            return false;
+        };
+        if !matches!(
+            p.how,
+            How::Same | How::Renamed | How::Generalized(_) | How::Fallback(_) | How::Specialized
+        ) {
+            return false;
+        }
+        let d = self.d;
+        let de = d.entity(target);
+        // Corrections that may give a mandatory value (the others only
+        // change or remove values).
+        const FILLING: &[&str] = &[
+            "virtual-element",
+            "boundaries-2d-composite",
+            "true-north-2d",
+            "compound-angles",
+        ];
+        if self
+            .table
+            .adjust
+            .get(&up(&de.name))
+            .is_some_and(|all| all.iter().any(|w| FILLING.contains(&w.as_str())))
+        {
+            return false;
+        }
+        let Ok(inst) = self.src.instance(id) else {
+            return false;
+        };
+        let ifcforge_step::InstanceBody::Simple(r) = &inst.body else {
+            return false;
+        };
+        for (i, (slot, from)) in de.layout.iter().zip(&p.slots).enumerate() {
+            if slot.optional
+                || slot.derived
+                || p.backup.iter().any(|(k, _)| *k == i)
+                || p.wraps.iter().any(|(k, _, _)| *k == i)
+            {
+                continue;
+            }
+            let From::Src(j) = from else { continue };
+            match r.params.get(*j) {
+                Some(Value::Ref(x)) => {
+                    if self.refused(*x, &slot.ty) {
+                        return true;
+                    }
+                }
+                Some(Value::List(items)) if !items.is_empty() => {
+                    let lower = match ultimate(d, &slot.ty) {
+                        TypeRef::Aggregation(a) => match a.lower {
+                            ifcforge_schema::ir::Bound::Fixed(n) => n.max(0) as usize,
+                            _ => 0,
+                        },
+                        _ => 0,
+                    };
+                    let Some(et) = element(d, &slot.ty) else {
+                        continue;
+                    };
+                    if lower == 0 || items.iter().any(|v| !matches!(v, Value::Ref(_))) {
+                        continue;
+                    }
+                    let kept = items
+                        .iter()
+                        .filter(|v| matches!(v, Value::Ref(x) if !self.refused(*x, et)))
+                        .count();
+                    if kept < lower {
+                        return true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
+    /// Whether a reference to `#x` where the target expects `ty` goes: `#x`
+    /// is removed, or becomes nothing `ty` accepts (an inlined or converted
+    /// instance is taken as accepted).
+    fn refused(&mut self, x: u64, ty: &TypeRef) -> bool {
+        if self.removed(x) {
+            return true;
+        }
+        if let Some(n) = self.entity_name_of(x) {
+            if !matches!(
+                self.plan(&n).how,
+                How::Same
+                    | How::Renamed
+                    | How::Generalized(_)
+                    | How::Fallback(_)
+                    | How::Specialized
+            ) {
+                return false;
+            }
+        }
+        let d = self.d;
+        match self.targets_of(x) {
+            Ok(ts) => !ts.iter().any(|&t| fits(d, t, ty)),
+            Err(_) => true,
+        }
+    }
+
+    /// Instances removed because they depend on removed ones, in turn: a
+    /// representation whose items are all dropped, a relationship whose
+    /// related object is removed or refused (a void of a furnishing
+    /// element in IFC2X), an opening whose only void goes.
+    fn find_dependents(&mut self) {
+        let src = self.src;
+        let names: Vec<String> = Population::type_names(src).to_vec();
+        let dropped: Vec<bool> = names
+            .iter()
+            .map(|n| matches!(self.plan(n).how, How::Dropped))
+            .collect();
+        // Entities with a mandatory reference that the target may refuse.
+        let narrowing: Vec<bool> = names
+            .iter()
+            .map(|n| {
+                let p = self.plan(n);
+                let (Some(t), Some(se)) = (p.target, p.src) else {
+                    return false;
+                };
+                let (s, d) = (self.s, self.d);
+                let sl = &s.entity(se).layout;
+                // A reference (or aggregate of references) whose type is
+                // another one in the target.
+                let refs = |ir: &SchemaIr, t: &TypeRef| {
+                    let t = match ultimate(ir, t) {
+                        TypeRef::Aggregation(a) => ultimate(ir, &a.element),
+                        t => t,
+                    };
+                    match t {
+                        TypeRef::Entity { .. } => true,
+                        TypeRef::Defined { id, .. } => {
+                            matches!(ir.defined_type(*id).underlying, Underlying::Select { .. })
+                        }
+                        _ => false,
+                    }
+                };
+                d.entity(t).layout.iter().zip(&p.slots).any(|(slot, f)| {
+                    !slot.optional
+                        && !slot.derived
+                        && matches!(f, From::Src(j)
+                            if refs(d, &slot.ty)
+                                && !label(&sl[*j].ty).eq_ignore_ascii_case(&label(&slot.ty)))
+                })
+            })
+            .collect();
+        if !dropped.iter().any(|x| *x) && self.orphans.is_empty() && !narrowing.iter().any(|x| *x) {
+            return;
+        }
+        let mut work: Vec<u64> = self.orphans.iter().copied().collect();
+        for pos in 0..Population::len(src) {
+            let t = Population::type_index(src, pos);
+            if t == DELETED || t == COMPLEX {
+                continue;
+            }
+            let id = Population::id(src, pos);
+            if dropped[t as usize] {
+                work.push(id);
+            } else if narrowing[t as usize] && self.loses_mandatory(id) {
+                self.orphans.insert(id);
+                work.push(id);
+            }
+        }
+        if work.is_empty() {
+            return;
+        }
+        let q = src.query();
+        let mut seen = std::collections::HashSet::new();
+        while let Some(x) = work.pop() {
+            if !seen.insert(x) {
+                continue;
+            }
+            for u in q.used_in(x, "").unwrap_or_default() {
+                if !self.removed(u) && self.loses_mandatory(u) {
+                    self.orphans.insert(u);
+                    work.push(u);
+                }
+            }
+            // What `#x` referenced and needs it (a mandatory inverse).
+            let Ok(inst) = src.instance(x) else { continue };
+            let ifcforge_step::InstanceBody::Simple(r) = &inst.body else {
+                continue;
+            };
+            let Some(xe) = self.s.entity_by_name(&r.name).map(|e| e.id) else {
+                continue;
+            };
+            let layout = &self.s.entity(xe).layout;
+            for (slot, v) in layout.iter().zip(&r.params) {
+                let Value::Ref(y) = v else { continue };
+                if self.removed(*y) || !self.needs(*y, xe, &slot.name, &q) {
+                    continue;
+                }
+                self.orphans.insert(*y);
+                work.push(*y);
+            }
+        }
+    }
+
+    /// Whether `#y` has, in the target, a mandatory inverse attribute
+    /// through `attr` of `holder` (an entity of the source) that no other
+    /// kept instance satisfies.
+    fn needs(&mut self, y: u64, holder: EntityId, attr: &str, q: &crate::model::Query<'_>) -> bool {
+        let Some(n) = self.entity_name_of(y) else {
+            return false;
+        };
+        let Some(target) = self.plan(&n).target else {
+            return false;
+        };
+        let (s, d) = (self.s, self.d);
+        let holder_name = &s.entity(holder).name;
+        let mut chain = vec![target];
+        chain.extend(ancestors(d, target));
+        let mandatory = chain.iter().any(|&e| {
+            d.entity(e).inverse.iter().any(|inv| {
+                inv.for_attribute.eq_ignore_ascii_case(attr)
+                    && s.entity_by_name(&inv.entity.name)
+                        .is_some_and(|ie| ie.id == holder || s.is_subtype_of(holder, ie.id))
+                    && match &inv.aggregate {
+                        None => true,
+                        Some(a) => {
+                            matches!(a.lower, ifcforge_schema::ir::Bound::Fixed(k) if k >= 1)
+                        }
+                    }
+            })
+        });
+        if !mandatory {
+            return false;
+        }
+        let others = q
+            .used_in(y, &format!("{holder_name}.{attr}"))
+            .unwrap_or_default();
+        !others.iter().any(|&o| !self.removed(o))
     }
 
     fn entity_name_of(&self, id: u64) -> Option<String> {
@@ -1890,7 +2216,24 @@ impl<'a> Migrator<'a> {
                 }
             }
         }
-        if let Some(what) = self.table.adjust.get(&up(&de.name)).cloned() {
+        for &(i, j) in &p.unsets {
+            if !matches!(r.params.get(j), None | Some(Value::Null)) {
+                self.note(
+                    ChangeKind::ValueDropped,
+                    &de.name,
+                    Some(&de.layout[i].name),
+                    Some("a deprecated attribute"),
+                    None,
+                );
+            }
+        }
+        for what in self
+            .table
+            .adjust
+            .get(&up(&de.name))
+            .cloned()
+            .unwrap_or_default()
+        {
             transforms::adjust(self, id, &what, &de.name, &de.layout, &mut params);
         }
         // Mandatory attributes whose value converted to nothing: the
@@ -1925,6 +2268,58 @@ impl<'a> Migrator<'a> {
                     None,
                     Some(".NOTDEFINED."),
                 );
+            }
+        }
+        // A LIST OF UNIQUE references that repeats one (a polyloop through
+        // the same point twice): the repetitions go, when enough remain.
+        for (slot, v) in de.layout.iter().zip(params.iter_mut()) {
+            let (Value::List(items), TypeRef::Aggregation(a)) = (&*v, ultimate(d, &slot.ty)) else {
+                continue;
+            };
+            if !a.unique || !items.iter().all(|x| matches!(x, Value::Ref(_))) {
+                continue;
+            }
+            let mut seen = std::collections::HashSet::new();
+            let kept: Vec<Value> = items
+                .iter()
+                .filter(|x| matches!(x, Value::Ref(r) if seen.insert(*r)))
+                .cloned()
+                .collect();
+            let lower = match a.lower {
+                ifcforge_schema::ir::Bound::Fixed(n) => n.max(0) as usize,
+                _ => 0,
+            };
+            if kept.len() < items.len() && kept.len() >= lower {
+                let n = items.len() - kept.len();
+                *v = Value::List(kept);
+                self.note(
+                    ChangeKind::ValueConverted,
+                    &de.name,
+                    Some(&slot.name),
+                    Some(&format!("{n} repeated element(s)")),
+                    Some("removed (the list is UNIQUE)"),
+                );
+            }
+        }
+        // An optional aggregate left with fewer elements than it may hold
+        // (or empty in the source): unset.
+        for (slot, v) in de.layout.iter().zip(params.iter_mut()) {
+            if !slot.optional {
+                continue;
+            }
+            if let (Value::List(items), TypeRef::Aggregation(a)) = (&*v, ultimate(d, &slot.ty)) {
+                if items.is_empty()
+                    && matches!(a.lower, ifcforge_schema::ir::Bound::Fixed(n) if n >= 1)
+                {
+                    *v = Value::Null;
+                    self.note(
+                        ChangeKind::ValueConverted,
+                        &de.name,
+                        Some(&slot.name),
+                        Some("an empty list"),
+                        Some("unset"),
+                    );
+                }
             }
         }
         // Mandatory attributes left without a value, and relationships

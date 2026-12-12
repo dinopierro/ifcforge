@@ -51,7 +51,12 @@ pub struct RuleResult {
     /// The name of the feature, `ALB001 - Alignment layout`.
     pub name: String,
     pub version: Option<u32>,
+    /// The outcomes kept: the executed steps, and the first errors and
+    /// warnings (all of them unless the rule was run keeping fewer).
     pub outcomes: Vec<Outcome>,
+    /// Errors and warnings found beyond those kept.
+    pub more_errors: u64,
+    pub more_warnings: u64,
     /// Steps that could not be run: a step no implementation matches, or
     /// one that failed on the data. The rule may then be incomplete.
     pub problems: Vec<String>,
@@ -68,6 +73,24 @@ impl RuleResult {
         self.outcomes
             .iter()
             .filter(|o| o.severity >= Severity::Warning)
+    }
+
+    /// Errors and warnings found, kept or not.
+    pub fn failures(&self) -> u64 {
+        self.errors().count() as u64 + self.more_errors + self.more_warnings
+    }
+
+    /// Keeps an outcome, or only counts it beyond `keep` failures.
+    fn push(&mut self, o: Outcome, keep: usize, kept: &mut usize) {
+        match o.severity {
+            Severity::Executed => self.outcomes.push(o),
+            _ if *kept < keep => {
+                *kept += 1;
+                self.outcomes.push(o);
+            }
+            Severity::Error => self.more_errors += 1,
+            Severity::Warning => self.more_warnings += 1,
+        }
     }
 }
 
@@ -88,6 +111,9 @@ pub struct Ctx<'a, 'm> {
     pub npath: Vec<usize>,
     /// The instances a traversal from the roots reached.
     pub visited: Option<Visited>,
+    /// What a selecting step selected, when it gives it directly rather
+    /// than as results (a million instances take less so).
+    pub selected: Option<Vec<Val>>,
     /// The steps of the scenario, for steps that look at the one before.
     pub steps: &'a [Step],
 }
@@ -139,14 +165,24 @@ enum StepEnd {
     Stop,
 }
 
-pub(crate) fn run_feature(ifc: &Ifc<'_>, feature: &Feature, registry: &[StepDef]) -> RuleResult {
+/// Runs a rule, keeping its first `keep` errors and warnings (the others
+/// are counted: a rule may fail on each of a million instances).
+pub(crate) fn run_feature(
+    ifc: &Ifc<'_>,
+    feature: &Feature,
+    registry: &[StepDef],
+    keep: usize,
+) -> RuleResult {
     let mut result = RuleResult {
         code: feature.code().to_string(),
         name: feature.name.clone(),
         version: feature.version(),
         outcomes: Vec::new(),
+        more_errors: 0,
+        more_warnings: 0,
         problems: Vec::new(),
     };
+    let mut kept = 0;
     for scenario in &feature.scenarios {
         let steps: Vec<Step> = feature
             .background
@@ -183,11 +219,19 @@ pub(crate) fn run_feature(ifc: &Ifc<'_>, feature: &Feature, registry: &[StepDef]
                 path: Vec::new(),
                 npath: Vec::new(),
                 visited: visited.take(),
+                selected: None,
                 steps: &steps,
             };
             let end = match step.kind {
                 StepKind::Given | StepKind::When => given(&mut ctx, def, &args),
-                StepKind::Then => then(&mut ctx, def, &args, &scenario.name, &mut result.outcomes),
+                StepKind::Then => then(
+                    &mut ctx,
+                    def,
+                    &args,
+                    &scenario.name,
+                    &mut result,
+                    (keep, &mut kept),
+                ),
             };
             applicable = ctx.applicable;
             layers = ctx.layers;
@@ -217,11 +261,14 @@ fn given(ctx: &mut Ctx<'_, '_>, def: &StepDef, args: &Args) -> Result<StepEnd, S
     if !def.inst {
         let results = (def.f)(ctx, None, args)?;
         if def.selects {
-            let insts: Vec<Val> = results
-                .into_iter()
-                .filter(|r| r.sev == Sev::Passed)
-                .map(|r| r.inst)
-                .collect();
+            let insts: Vec<Val> = match ctx.selected.take() {
+                Some(v) => v,
+                None => results
+                    .into_iter()
+                    .filter(|r| r.sev == Sev::Passed)
+                    .map(|r| r.inst)
+                    .collect(),
+            };
             set_instances(ctx, Val::list(insts));
         }
         return Ok(StepEnd::Continue);
@@ -280,7 +327,11 @@ fn map_given(
         let r = (def.f)(ctx, Some(values), args)?;
         return Ok(first_passed(r));
     }
-    let items = values.as_list().unwrap_or(&[]).to_vec();
+    // The list is shared, not copied: it may hold a million instances.
+    let items = match values {
+        Val::List(items) => items.clone(),
+        _ => std::rc::Rc::new(Vec::new()),
+    };
     let mut out = Vec::with_capacity(items.len());
     for (i, v) in items.iter().enumerate() {
         path.push(i);
@@ -296,7 +347,8 @@ fn then(
     def: &StepDef,
     args: &Args,
     scenario: &str,
-    outcomes: &mut Vec<Outcome>,
+    result: &mut RuleResult,
+    (keep, kept): (usize, &mut usize),
 ) -> Result<StepEnd, String> {
     let instances = match ctx.instances() {
         Some(v) if v.truthy() => v.clone(),
@@ -314,26 +366,30 @@ fn then(
     let tree = ctx.stack_tree();
     let activation = tree.first().cloned().unwrap_or_else(|| instances.clone());
     let activated = if instances.truthy() {
-        instances.flatten().iter().any(|v| v.truthy())
+        instances.any_leaf(Val::truthy)
     } else {
         ctx.applicable
     };
     if activated && !ctx.has_tag("no-activation") {
-        outcomes.push(Outcome {
-            severity: Severity::Executed,
-            scenario: scenario.to_string(),
-            step: ctx.step.text.clone(),
-            instance: None,
-            expected: None,
-            observed: None,
-        });
+        result.push(
+            Outcome {
+                severity: Severity::Executed,
+                scenario: scenario.to_string(),
+                step: ctx.step.text.clone(),
+                instance: None,
+                expected: None,
+                observed: None,
+            },
+            keep,
+            kept,
+        );
     }
     let severity = if ctx.has_tag("industry-practice") {
         Severity::Warning
     } else {
         Severity::Error
     };
-    let before = outcomes.len();
+    let before = result.failures();
     let depth = depth_of(&ctx.step.text);
     let mut emit =
         |ctx: &mut Ctx<'_, '_>, inst: &Val, path: Option<&[usize]>| -> Result<(), String> {
@@ -360,14 +416,18 @@ fn then(
                 .contains("and display entity instance");
             for r in results.into_iter().filter(|r| r.sev == Sev::Error) {
                 let target = if display_inst { inst } else { &shown };
-                outcomes.push(Outcome {
-                    severity,
-                    scenario: scenario.to_string(),
-                    step: ctx.step.text.clone(),
-                    instance: target.as_inst().or_else(|| r.inst.as_inst()),
-                    expected: r.expected,
-                    observed: r.observed,
-                });
+                result.push(
+                    Outcome {
+                        severity,
+                        scenario: scenario.to_string(),
+                        step: ctx.step.text.clone(),
+                        instance: target.as_inst().or_else(|| r.inst.as_inst()),
+                        expected: r.expected,
+                        observed: r.observed,
+                    },
+                    keep,
+                    kept,
+                );
             }
             Ok(())
         };
@@ -376,10 +436,7 @@ fn then(
     } else {
         map_then(ctx, &instances, depth, 0, &mut Vec::new(), &mut emit)?;
     }
-    if outcomes[before..]
-        .iter()
-        .any(|o| o.severity >= Severity::Warning)
-    {
+    if result.failures() > before {
         Ok(StepEnd::Stop)
     } else {
         Ok(StepEnd::Continue)
@@ -401,8 +458,10 @@ fn map_then<'a, 'm>(
         return emit(ctx, items, Some(path));
     }
     if depth.is_none() || depth.is_some_and(|d| d > current) {
-        if let Some(list) = items.as_list() {
-            for (i, v) in list.to_vec().iter().enumerate() {
+        if let Val::List(list) = items {
+            // Shared, not copied: it may hold a million instances.
+            let list = list.clone();
+            for (i, v) in list.iter().enumerate() {
                 path.push(i);
                 let r = map_then(ctx, v, depth, current + 1, path, emit);
                 path.pop();

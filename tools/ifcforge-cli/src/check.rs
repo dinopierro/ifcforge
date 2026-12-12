@@ -314,7 +314,10 @@ pub(crate) fn run(raw: &[&str]) -> Result<ExitCode, Failure> {
     };
     // IFC5 (IFCX) is not based on EXPRESS: converted to IFC4.3, which is
     // checked, the report saying so.
-    let mut built: Option<ifcforge_model::Model> = None;
+    // The IFC4.3 file an IFCX file became, opened again for the
+    // buildingSMART rules and the geometry (the model built is dropped
+    // first: the two would take the budget twice).
+    let mut built: Option<ifcforge_model::migrate::SpillBytes> = None;
     let mut report = if ifcforge_ifcx::is_ifcx_source(&source) {
         if a.schema.is_some() {
             return Err(Failure::Message(
@@ -337,6 +340,7 @@ pub(crate) fn run(raw: &[&str]) -> Result<ExitCode, Failure> {
                     live.finish();
                     Failure::Message(format!("{}: {e}", a.file))
                 })?;
+        drop(model);
         let mut r = check(&bytes, &options, &mut provider);
         r.input.size = ifcforge_step::ByteSource::len(&source);
         r.input.format = match &summary.version {
@@ -344,7 +348,7 @@ pub(crate) fn run(raw: &[&str]) -> Result<ExitCode, Failure> {
             None => "IFC5 (IFCX)".into(),
         };
         r.input.converted = Some(ifcforge_ifcx::check_note(&summary));
-        built = Some(model);
+        built = Some(bytes);
         r
     } else {
         check(source, &options, &mut provider)
@@ -382,16 +386,17 @@ pub(crate) fn run(raw: &[&str]) -> Result<ExitCode, Failure> {
                 ifcforge_check::compile_schema(&text.text, lenient)?.0,
             ))
         };
+        let options = ifcforge_model::OpenOptions {
+            memory_budget: a.memory,
+            read_only: true,
+            ..ifcforge_model::OpenOptions::default()
+        };
         let opened = match built.take() {
-            Some(model) => Ok(model),
+            Some(bytes) => ifcforge_model::Model::open_with(Box::new(bytes), options, &mut resolve)
+                .map_err(|e| e.to_string()),
             None => FileSource::open(&a.file)
                 .map_err(|e| e.to_string())
                 .and_then(|f| {
-                    let options = ifcforge_model::OpenOptions {
-                        memory_budget: a.memory,
-                        read_only: true,
-                        ..ifcforge_model::OpenOptions::default()
-                    };
                     ifcforge_model::Model::open_with(Box::new(f), options, &mut resolve)
                         .map_err(|e| e.to_string())
                 }),

@@ -27,27 +27,9 @@ enum Access {
 /// fast on repeated lookups without growing with the model.
 const CACHE_LIMIT: usize = 1 << 16;
 
-/// Values the cache of decoded instances holds at most (a value takes a
-/// few tens of bytes: some tens of MB).
+/// Values the cache of decoded instances holds at most (a value takes about
+/// 48 bytes: some tens of MB); within a memory budget, about an eighth of it.
 const INSTS_WEIGHT: usize = 1 << 20;
-
-/// The values an instance holds, about.
-fn weight(body: &InstanceBody) -> usize {
-    fn values(v: &ifcforge_step::Value, depth: u32) -> usize {
-        match v {
-            ifcforge_step::Value::List(items) if depth < 8 => {
-                1 + items.iter().map(|x| values(x, depth + 1)).sum::<usize>()
-            }
-            ifcforge_step::Value::List(items) => 1 + items.len(),
-            ifcforge_step::Value::Typed(_, inner) => 1 + values(inner, depth + 1),
-            _ => 1,
-        }
-    }
-    body.records()
-        .iter()
-        .map(|r| 1 + r.params.iter().map(|p| values(p, 0)).sum::<usize>())
-        .sum()
-}
 
 /// Inserts into a bounded cache.
 fn remember<K: std::hash::Hash + Eq, V>(cache: &RefCell<HashMap<K, V>>, k: K, v: V) {
@@ -78,6 +60,7 @@ pub struct Ifc<'m> {
     /// values.
     insts: RefCell<HashMap<u64, Rc<Instance>>>,
     insts_weight: std::cell::Cell<usize>,
+    insts_cap: usize,
     inverse: RefCell<HashMap<u64, Rc<Vec<u64>>>>,
     contexts: RefCell<HashMap<u64, Rc<Vec<u64>>>>,
     length_unit: OnceCell<f64>,
@@ -95,6 +78,9 @@ impl<'m> Ifc<'m> {
             subtypes: RefCell::default(),
             insts: RefCell::default(),
             insts_weight: std::cell::Cell::new(0),
+            insts_cap: model
+                .memory_budget()
+                .map_or(INSTS_WEIGHT, |b| (b / 8 / 48).clamp(1 << 15, INSTS_WEIGHT)),
             inverse: RefCell::default(),
             contexts: RefCell::default(),
             length_unit: OnceCell::new(),
@@ -147,13 +133,13 @@ impl<'m> Ifc<'m> {
             return Some(i.clone());
         }
         let i = Rc::new(self.model.instance(id).ok()?);
-        let w = weight(&i.body);
+        let w = i.body.value_count();
         // Larger than the cache: not kept.
-        if w > INSTS_WEIGHT / 4 {
+        if w > self.insts_cap / 4 {
             return Some(i);
         }
         let mut c = self.insts.borrow_mut();
-        if c.len() >= CACHE_LIMIT || self.insts_weight.get() + w > INSTS_WEIGHT {
+        if c.len() >= CACHE_LIMIT || self.insts_weight.get() + w > self.insts_cap {
             c.clear();
             self.insts_weight.set(0);
         }

@@ -1839,8 +1839,29 @@ impl<'a> Federation<'a> {
             if !n.to_ascii_uppercase().starts_with("RELATED") {
                 continue;
             }
+            let single = SINGLE
+                .iter()
+                .any(|(c, ro)| *c == o.entity && ro.eq_ignore_ascii_case(n));
             for x in all_refs(v) {
                 let g = self.plans[k].global(x);
+                // An object that can be in one such relationship only and
+                // already is in another (typed in another model) stays
+                // there.
+                if single {
+                    self.object_state(g);
+                    let elsewhere = self.objects.get(&g).is_some_and(|s| {
+                        s.relations.iter().any(|(c, ro, _, at)| {
+                            *c == o.entity
+                                && ro.eq_ignore_ascii_case(n)
+                                && *at != (ej, er)
+                                && *at != (k, r)
+                                && !self.plans[at.0].drop.contains(&at.1)
+                        })
+                    });
+                    if elsewhere {
+                        continue;
+                    }
+                }
                 self.plans[ej]
                     .add
                     .entry(er)
@@ -1913,13 +1934,16 @@ impl<'a> Federation<'a> {
         let extra: Vec<u64> = {
             let m = self.models[k];
             let o = m.get(s2.id, s2.slot).unwrap_or(Value::Null);
+            // The first of a name only: a set with two properties of one
+            // name (which its schema may forbid) gives one.
+            let mut seen = HashSet::new();
             all_refs(&o)
                 .into_iter()
                 .filter(|&q| {
                     m.get(q, "Name")
                         .ok()
                         .and_then(|v| text(&v))
-                        .is_some_and(|n| !s1.names.contains(&n))
+                        .is_some_and(|n| !s1.names.contains(&n) && seen.insert(n))
                 })
                 .collect()
         };

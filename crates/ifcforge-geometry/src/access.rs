@@ -43,7 +43,16 @@ pub struct Reader<'m> {
     slots: RefCell<HashMap<(EntityId, String), Slot>>,
     cache: RefCell<HashMap<u64, Rc<Inst>>>,
     cache_limit: usize,
+    /// The values the cached instances hold, and the most they may: a
+    /// large point list is not cached, and the cache stays within about an
+    /// eighth of the memory budget.
+    cache_weight: std::cell::Cell<usize>,
+    weight_cap: usize,
 }
+
+/// Values the decoded instances keep at most without a budget (a value takes
+/// about 48 bytes).
+const WEIGHT_CAP: usize = 1 << 20;
 
 impl std::fmt::Debug for Reader<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -63,6 +72,10 @@ impl<'m> Reader<'m> {
             slots: RefCell::default(),
             cache: RefCell::default(),
             cache_limit: 1 << 14,
+            cache_weight: std::cell::Cell::new(0),
+            weight_cap: model
+                .memory_budget()
+                .map_or(WEIGHT_CAP, |b| (b / 8 / 48).clamp(1 << 15, WEIGHT_CAP)),
         }
     }
 
@@ -93,6 +106,7 @@ impl<'m> Reader<'m> {
             .model
             .instance(id)
             .map_err(|e| GeomError::at(id, e.to_string()))?;
+        let w = raw.body.value_count();
         let records = raw
             .body
             .records()
@@ -100,19 +114,25 @@ impl<'m> Reader<'m> {
             .map(|r| (self.entity_id(&r.name), r.params.clone()))
             .collect();
         let inst = Rc::new(Inst { id, records });
+        if w > self.weight_cap / 4 {
+            return Ok(inst);
+        }
         let mut cache = self.cache.borrow_mut();
-        if cache.len() >= self.cache_limit {
+        if cache.len() >= self.cache_limit || self.cache_weight.get() + w > self.weight_cap {
             cache.clear();
+            self.cache_weight.set(0);
         }
         cache.insert(id, inst.clone());
+        self.cache_weight.set(self.cache_weight.get() + w);
         Ok(inst)
     }
 
     /// Forgets the decoded instances (to bound memory between products).
     pub fn trim(&self) {
         let mut cache = self.cache.borrow_mut();
-        if cache.len() > self.cache_limit / 2 {
+        if cache.len() > self.cache_limit / 2 || self.cache_weight.get() > self.weight_cap / 2 {
             cache.clear();
+            self.cache_weight.set(0);
         }
     }
 

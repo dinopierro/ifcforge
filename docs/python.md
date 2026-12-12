@@ -996,6 +996,22 @@ valid after migration: True
 
 The report: `source_schema`, `target_schema`, `verdict` (`unchanged`, `lossless`, `lossy`), `losses` and `invalidating` (occurrences), `steps` (one per IFC generation crossed, with `instances_read`, `instances_written`, `instances_created`, `instances_dropped`), `changes` (one per kind, entity and attribute: `kind`, `loss`, `entity`, `attribute`, `from`, `to`, `count`, `examples`, `step`, `explanation`), `validation` (with `validate=True`: `valid`, `errors`, `warnings`, `rules_violated`, `problems`) and `html` (a self-contained page). `migration_preview(schemas, source, target)` lists the changes from the schemas alone. What each kind means and how the conversion works is in [the model runtime](model.md#migrating-between-schema-versions).
 
+## Federating models
+
+```python
+fed, report = ifcforge.federate(
+    [arch, structure, mep],
+    spatial="name",        # "separate", "globalid" (default) or "name"
+    elements="globalid",   # "keep", "globalid" (default), "position" or "shape"
+    tolerance=0.01,        # metres, for "name" elevations and "position"
+    names=["arch.ifc", "structure.ifc", "mep.ifc"],
+)
+with fed:
+    fed.save("project.ifc")
+```
+
+`ifcforge.federate(models, ...)` merges models of one project into a new model, the first being the base, and returns `(model, report)`; the models given are unchanged. The schemas of every model, and those of the generations in between, must be in their library. See [federation](federation.md) for what is merged and the keys of the report.
+
 ## Large files
 
 A model needs memory for its index (about 20 bytes per instance), the instances you decode, and your edits. `memory_budget` caps all of them: beyond it, data is spilled to temporary files, or to your own device.

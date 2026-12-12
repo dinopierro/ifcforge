@@ -230,6 +230,18 @@ IfcModel *ifc_model_migrate(const IfcModel *m, IfcSchemas *s,
                             uint64_t memory_budget, int32_t validate,
                             IfcProgress progress, void *user,
                             char **report_json, char **report_html);
+/* Models of one project federated into a new model. models: count model
+ * handles, the first being the base (its project, units and contexts are
+ * kept; the others are migrated to its schema and converted to its units).
+ * options: JSON or NULL, {"spatial": "separate"|"globalid"|"name",
+ * "elements": "keep"|"globalid"|"position"|"shape", "tolerance": metres,
+ * "names": [file names]}. What is the same in several models is written
+ * once with the data of each. The report (JSON) goes to *report_json (may
+ * be NULL, freed with ifc_string_free). */
+IfcModel *ifc_model_federate(const IfcModel *const *models, uint32_t count,
+                             IfcSchemas *s, const char *options,
+                             uint64_t memory_budget, IfcProgress progress,
+                             void *user, char **report_json);
 /* What migrating a model of schema from to to changes, without a model:
  * [{"kind","loss","entity","attribute","from","to","step",...}, ...]. */
 char *ifc_migration_preview_json(IfcSchemas *s, const char *from,

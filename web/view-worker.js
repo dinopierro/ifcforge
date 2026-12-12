@@ -11,7 +11,7 @@
 // placed in the scene's coordinates, and a small cross at each light. The
 // model stays open to answer questions about picked products.
 
-import { openSpill } from "./ifcforge.mjs?v=__BUILD__";
+import { IFCZIP, STEP, openSpill } from "./ifcforge.mjs?v=__BUILD__";
 import { engine, reset, schemasFor, start, step } from "./engine.js?v=__BUILD__";
 import { describer } from "./describe.js?v=__BUILD__";
 
@@ -23,6 +23,8 @@ const TEXTURED_BATCH = 1 << 16;
 
 let model = null;
 let spill = null;
+// The models federated into `model`, freed with it.
+let sources = [];
 
 /// A batch being filled: positions, colours (RGBA8), product slot per
 /// vertex, indices and, for a textured batch, its texture and texture
@@ -116,6 +118,10 @@ const TEXT_SIZE = 0.25;
 async function release() {
   try { model?.free(); } catch (e) {}
   model = null;
+  for (const m of sources) {
+    try { m.free(); } catch (e) {}
+  }
+  sources = [];
   if (spill) {
     const s = spill;
     spill = null;
@@ -123,18 +129,41 @@ async function release() {
   }
 }
 
-async function open(file, options) {
+// The IFC generations, in order: federating models of several generations
+// migrates them to the base's, through the ones in between.
+const GENERATIONS = [
+  { id: "IFC2X3_TC1", match: /^IFC2X3|^IFC2X_|^IFC2X2|^IFC20|^IFC1/ },
+  { id: "IFC4_ADD2_TC1", match: /^IFC4($|_)|^IFC2X4/ },
+  { id: "IFC4X3_ADD2", match: /^IFC4X3|^IFC4X4/ },
+];
+
+/// The schemas the files need: their own and, when they are of several
+/// generations, every generation from the oldest to the newest.
+function needed(declared) {
+  const ids = [...new Set(declared)];
+  const gens = declared.map((id) => GENERATIONS.findIndex((g) => g.match.test(id))).filter((g) => g >= 0);
+  if (ids.length > 1 && gens.length) {
+    for (let g = Math.min(...gens); g <= Math.max(...gens); g++) {
+      if (!ids.includes(GENERATIONS[g].id)) ids.push(GENERATIONS[g].id);
+    }
+  }
+  return ids;
+}
+
+async function open(files, options) {
   await release();
   const ifc = await start();
-  step("identify", 0, 0, `${file.name}: detecting the schema`);
-  let declared;
-  try {
-    declared = ifc.detectSchema(file);
-  } catch (e) {
-    throw new Error(`${file.name} is not an IFC file this viewer can read (STEP, ifcXML or ifcZIP): ${e && e.message ? e.message : e}`);
+  const declared = [];
+  for (const file of files) {
+    step("identify", 0, 0, `${file.name}: detecting the schema`);
+    try {
+      declared.push(ifc.detectSchema(file));
+    } catch (e) {
+      throw new Error(`${file.name} is not an IFC file this viewer can read (STEP, ifcXML or ifcZIP): ${e && e.message ? e.message : e}`);
+    }
   }
-  step("identify", 1, 1, `schema ${declared}`);
-  const schemas = await schemasFor([declared]);
+  step("identify", 1, 1, `schema ${[...new Set(declared)].join(", ")}`);
+  const schemas = await schemasFor(needed(declared));
   step("storage", 0, 0, "opening a private file (OPFS) for data beyond the memory budget");
   try {
     spill = await openSpill();
@@ -145,10 +174,33 @@ async function open(file, options) {
     step("storage", 1, 1, "not available: everything stays in memory");
   }
   const memoryBudget = options.memory_mib ? options.memory_mib * 1024 * 1024 : 0;
-  model = ifc.open(file, schemas, { memoryBudget, progress: engine });
+  let federation = null;
+  if (files.length === 1) {
+    model = ifc.open(files[0], schemas, { memoryBudget, progress: engine });
+  } else {
+    // Several models of one project: merged into one, the first being the
+    // base; the merged model is what is shown, described and saved.
+    for (const file of files) {
+      sources.push(ifc.open(file, schemas, { memoryBudget, progress: engine }));
+    }
+    const f = options.federation || {};
+    const r = ifc.federate(sources, {
+      spatial: f.spatial,
+      elements: f.elements,
+      tolerance: f.tolerance,
+      names: files.map((x) => x.name),
+      memoryBudget,
+      progress: engine,
+    });
+    model = r.model;
+    federation = r.report;
+    for (const m of sources) m.free();
+    sources = [];
+  }
+  const file = { name: files.length === 1 ? files[0].name : `${files[0].name} + ${files.length - 1} more` };
   const geometry = { coordinates: options.coordinates || "map", openings: options.openings !== false, spaces: !!options.spaces, drawings: options.drawings !== false };
   const location = model.location(geometry);
-  postMessage({ type: "model", name: file.name, schema: model.schema, instances: model.count, location, version: ifc.version });
+  postMessage({ type: "model", name: file.name, schema: model.schema, instances: model.count, location, version: ifc.version, federation });
 
   const opaque = new Batch(false);
   const clear = new Batch(true);
@@ -338,19 +390,64 @@ async function open(file, options) {
   });
 }
 
+/// Writes the model shown (federated or not) to a private file (OPFS) and
+/// hands it to the page to download.
+async function save(name, format) {
+  if (!model) throw new Error("no model to save");
+  const ifc = await start();
+  const zip = format === "ifczip";
+  const root = await navigator.storage.getDirectory();
+  const entry = `ifcforge-save-${name}`;
+  for await (const [n] of root.entries()) {
+    if (n.startsWith("ifcforge-save-")) await root.removeEntry(n).catch(() => {});
+  }
+  const handle = await root.getFileHandle(entry, { create: true });
+  const sync = await handle.createSyncAccessHandle();
+  sync.truncate(0);
+  let at = 0;
+  model.writeTo(zip ? IFCZIP : STEP, (chunk) => {
+    let done = 0;
+    while (done < chunk.length) done += sync.write(chunk.subarray(done), { at: at + done });
+    at += chunk.length;
+  }, { progress: engine });
+  sync.flush();
+  sync.close();
+  postMessage({ type: "saved", name, file: await handle.getFile() });
+}
+
 /// What the page shows about a picked product (describe.js), with a
 /// reader made once per model.
 let reader = null;
-function describe(id) {
+function treeReader() {
   if (!reader || reader.model !== model) reader = { model, ...describer(model) };
-  return reader.describe(id);
+  return reader;
+}
+
+function describe(id) {
+  return treeReader().describe(id);
 }
 
 onmessage = async (event) => {
   const msg = event.data;
   try {
     if (msg.type === "open") {
-      await open(msg.file, msg.options);
+      await open(msg.files ?? [msg.file], msg.options);
+    } else if (msg.type === "save") {
+      // A failed save leaves the model shown as it is.
+      await save(msg.name, msg.format).catch((e) => postMessage({ type: "save-failed", message: String(e && e.message ? e.message : e) }));
+    } else if (msg.type === "tree") {
+      // A failure here leaves the model shown as it is.
+      let r = { nodes: [], more: 0 };
+      try {
+        if (model) r = treeReader().children(msg.id);
+      } catch (e) {}
+      postMessage({ type: "tree", id: msg.id, ...r });
+    } else if (msg.type === "subtree") {
+      let ids = [];
+      try {
+        if (model) ids = treeReader().subtree(msg.ids);
+      } catch (e) {}
+      postMessage({ type: "subtree", key: msg.key, ids });
     } else if (msg.type === "describe") {
       postMessage({ type: "described", info: describe(msg.id) });
     } else if (msg.type === "close") {

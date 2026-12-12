@@ -53,7 +53,7 @@ The first time a schema is needed, the page downloads it from its pinned buildin
 
 ## View a file in 3D
 
-*View in 3D* (`view.html`) shows the model with the [geometry engine](geometry.md). Open a file with *Open*, or drop it on the page.
+*View in 3D* (`view.html`) shows the model with the [geometry engine](geometry.md). Open a file with *Open*, or drop it on the page. Several files chosen or dropped together are [federated](#federate-several-models) into one model.
 
 The view uses map coordinates when the file is georeferenced: the conversion to its CRS (offsets, rotation, scale) is applied to every product. *Options* on the first screen offer:
 
@@ -92,7 +92,7 @@ Products appear as they are meshed, with a status line counting them. Annotation
 | I | Show only the selection |
 | A | Show everything |
 | Esc | Clear the selection |
-| O | Open another file |
+| O | Open other files |
 
 **The Details panel** shows, at the top, everything about the selected product:
 
@@ -107,14 +107,27 @@ Products appear as they are meshed, with a status line counting them. Annotation
 
 Every reference is a link: the type, a storey of the path, a material or a layer, a property set, a classification, a relationship, an attribute's value. Following it opens that instance's details in the same panel, selecting it in the scene when it is a product shown there; *Back* and the way followed, at the top, go back up. So a wall leads to its material, the material to every wall made of it, a wall to its storey, the storey to its spaces.
 
+Then the **spatial structure**, as a tree: the project, its sites, buildings, storeys (by elevation) and spaces, and under each what it contains, grouped by class (*IfcWall 24*), with the parts of an element under it. Nodes are read when opened, so a storey of 50,000 elements costs nothing until it is opened. Clicking a node opens its details and selects it in the scene; selecting a product in the scene opens the tree down to it and marks it. *Show only* on a spatial element or a class shows only what is under it (a storey, the doors of a storey); *Show all* shows everything again. The tree of a federated model is the merged structure.
+
 Then:
 
+- the federation, when several models are shown: per model, what was merged (spatial elements, elements, types), the data added to merged objects (sets and properties), the length unit and its conversion, the schema it was converted from, the `GlobalId`s renewed, and the notes;
 - the model: schema, instance, product and triangle counts, the lines, texts and lights drawn, the renderer (WebGPU or WebGL2), the origin of the view, the loading time;
 - the location: units, coordinates, CRS and datum, eastings, northings, height, rotation, scale, and the site;
 - a checkbox per entity, to show or hide every product of that entity;
 - the problems met while meshing (click one to select its product).
 
 Clicking a product also shows the clicked point in map coordinates (E, N, H) at the bottom left, or in project coordinates.
+
+**Federate several models**
+
+Choose or drop several files of one project (architecture, structure, services...) at once, or add models to the scene with *Add* (or by dropping them on the scene): the viewer asks how to [federate](federation.md) them, then shows one model.
+
+- *Models*: the first is the base, whose project, units and coordinate system are kept; *Make base* puts another first, *Remove* leaves one out. The others are converted to the base's schema version and length unit.
+- *Spatial structure*: keep each model's own sites, buildings and storeys; merge those with the same `GlobalId`; or also those with the same name (storeys at the same elevation).
+- *Elements*: keep them all; merge those with the same `GlobalId`; or also those with the same class and name at the same place, within a distance (0.01 m by default); or also those with the same class and geometry — the same place and size, whatever their name and `GlobalId`.
+
+What is the same in several models is shown and written once, with the data of each. The panel, the entities, hiding and the Details work on the federated model as on a file. *Save IFC* saves the model shown — federated or not — as one IFC file (STEP); it is written in the browser's private storage (OPFS) and downloaded, and never leaves the device. The four Duplex models (790,000 instances in IFC2x3, in three different units) are read, federated and meshed in about 5 s.
 
 **How it works**
 

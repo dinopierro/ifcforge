@@ -5,6 +5,7 @@ using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -381,6 +382,7 @@ internal static class Native
     [DllImport(Lib)] internal static extern IntPtr ifc_model_open_memory(IntPtr s, byte[] data, nuint len, int strict, ulong budget, Progress? progress, IntPtr user);
     [DllImport(Lib)] internal static extern IntPtr ifc_model_new(IntPtr s, [MarshalAs(UnmanagedType.LPUTF8Str)] string schema, ulong budget);
     [DllImport(Lib)] internal static extern void ifc_model_free(IntPtr m);
+    [DllImport(Lib)] internal static extern IntPtr ifc_model_federate(IntPtr[] models, uint count, IntPtr s, [MarshalAs(UnmanagedType.LPUTF8Str)] string? options, ulong budget, Progress? progress, IntPtr user, out IntPtr reportJson);
     [DllImport(Lib)] internal static extern IntPtr ifc_model_migrate(IntPtr m, IntPtr s, [MarshalAs(UnmanagedType.LPUTF8Str)] string target, int tables, ulong budget, int validate, Progress? progress, IntPtr user, out IntPtr reportJson, out IntPtr reportHtml);
     [DllImport(Lib)] internal static extern IntPtr ifc_migration_preview_json(IntPtr s, [MarshalAs(UnmanagedType.LPUTF8Str)] string from, [MarshalAs(UnmanagedType.LPUTF8Str)] string to, int tables);
     [DllImport(Lib)] internal static extern IntPtr ifc_model_info_json(IntPtr m);
@@ -669,6 +671,9 @@ public sealed class Author
 /// <param name="Report">The report: every change, and whether it loses information.</param>
 /// <param name="Html">The report as a self-contained HTML page.</param>
 public sealed record Migration(Model Model, JsonObject Report, string Html);
+
+/// <summary>A federated model and the report of what was merged.</summary>
+public sealed record Federation(Model Model, JsonObject Report);
 
 /// <summary>
 /// The EXPRESS schemas available to models: <c>&lt;dir&gt;/&lt;id&gt;.exp</c> files
@@ -1025,6 +1030,31 @@ public sealed class Model : IDisposable
         if (h == IntPtr.Zero) throw Native.Error();
         var model = new Model(h, schemas);
         return new Migration(model, (JsonObject)Native.Json(json)!, Native.Text(html));
+    }
+
+    /// <summary>
+    /// Models of one project merged into a new model, the first being the
+    /// base (docs/federation.md). <paramref name="spatial"/>: "separate",
+    /// "globalid" or "name"; <paramref name="elements"/>: "keep",
+    /// "globalid", "position" or "shape"; <paramref name="tolerance"/> in metres;
+    /// <paramref name="names"/> of the files, for the report. The models
+    /// are unchanged.
+    /// </summary>
+    public static Federation Federate(IReadOnlyList<Model> models, string? spatial = null, string? elements = null, double? tolerance = null, IReadOnlyList<string>? names = null, ulong memoryBudget = 0, IfcProgress? progress = null)
+    {
+        if (models.Count == 0) throw new ArgumentException("no model to federate", nameof(models));
+        var options = new JsonObject();
+        if (spatial is not null) options["spatial"] = spatial;
+        if (elements is not null) options["elements"] = elements;
+        if (tolerance is not null) options["tolerance"] = tolerance;
+        if (names is not null) options["names"] = new JsonArray(names.Select(n => (JsonNode?)JsonValue.Create(n)).ToArray());
+        var handles = models.Select(m => m.H).ToArray();
+        var cb = Native.Wrap(progress);
+        var h = Native.ifc_model_federate(handles, (uint)handles.Length, models[0].schemas.Live, options.ToJsonString(), memoryBudget, cb, IntPtr.Zero, out var json);
+        GC.KeepAlive(cb);
+        GC.KeepAlive(models);
+        if (h == IntPtr.Zero) throw Native.Error();
+        return new Federation(new Model(h, models[0].schemas), (JsonObject)Native.Json(json)!);
     }
 
     /// <summary>The validation report: instances against the schema and, when <paramref name="rules"/>, every rule.</summary>

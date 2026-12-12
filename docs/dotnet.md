@@ -933,6 +933,19 @@ valid after migration: true
 
 `Migrate(target, tables = true, memoryBudget = 0, validate = false, progress = null)` returns a `Migration(Model, Report, Html)`; the original model is unchanged. `target` is `"IFC2X3"`, `"IFC4"`, `"IFC4X3"`, a registry id or a `FILE_SCHEMA` name; the schemas along the way must be available. The report: `source_schema`, `target_schema`, `verdict` (`unchanged`, `lossless`, `lossy`), `losses`, `invalidating`, `steps` (`instances_read`, `instances_written`, `instances_created`, `instances_dropped`), `changes` (`kind`, `loss`, `entity`, `attribute`, `from`, `to`, `count`, `examples`, `step`, `explanation`) and `validation`. `Ifc.MigrationPreview` lists the changes from the schemas alone. See [the model runtime](model.md#migrating-between-schema-versions).
 
+## Federating models
+
+```csharp
+var fed = Model.Federate([arch, structure, mep],
+    spatial: "name",        // "separate", "globalid" (default) or "name"
+    elements: "globalid",   // "keep", "globalid" (default), "position" or "shape"
+    tolerance: 0.01,        // metres, for "name" elevations and "position"
+    names: ["arch.ifc", "structure.ifc", "mep.ifc"]);
+using (fed.Model) fed.Model.Save("project.ifc");
+```
+
+`Model.Federate(models, ...)` merges models of one project into a new model, the first being the base, and returns a `Federation(Model, Report)`; the models given are unchanged. The schemas of every model, and those of the generations in between, must be in their library. See [federation](federation.md) for what is merged and the keys of the report.
+
 ## Large files
 
 ```csharp

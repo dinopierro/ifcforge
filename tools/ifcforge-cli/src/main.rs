@@ -6,6 +6,7 @@
 mod check;
 mod convert;
 mod crs;
+mod federate;
 mod geometry;
 mod live;
 mod step;
@@ -80,9 +81,10 @@ USAGE:
 
 fn usage() -> String {
     let commands = format!(
-        "{}\n\n{}\n\n{}\n\n{}",
+        "{}\n\n{}\n\n{}\n\n{}\n\n{}",
         check::USAGE.trim_end_matches('\n'),
         convert::USAGE.trim_end_matches('\n'),
+        federate::USAGE.trim_end_matches('\n'),
         geometry::USAGE.trim_end_matches('\n'),
         crs::USAGE.trim_end_matches('\n')
     );
@@ -116,6 +118,19 @@ fn main() -> ExitCode {
         }
         ["convert", rest @ ..] => {
             return match convert::run(rest) {
+                Ok(code) => code,
+                Err(Failure::Usage) => {
+                    eprint!("invalid arguments\n\n{}", usage());
+                    ExitCode::from(3)
+                }
+                Err(Failure::Message(m)) => {
+                    eprintln!("error: {m}");
+                    ExitCode::from(2)
+                }
+            };
+        }
+        ["federate", rest @ ..] => {
+            return match federate::run(rest) {
                 Ok(code) => code,
                 Err(Failure::Usage) => {
                     eprint!("invalid arguments\n\n{}", usage());

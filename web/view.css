@@ -93,3 +93,35 @@ body.panel-open .loader{right:340px}
 .side .swatch{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px;box-shadow:0 0 0 1px var(--line);background-image:none}
 .side .way{font-size:12px;overflow-wrap:anywhere}
 .side p.note{margin:2px 0 6px;font-size:12px;color:var(--mute)}
+/* The federation dialog. */
+.federate{max-width:560px;width:calc(100vw - 32px);border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--fg);padding:20px}
+.federate::backdrop{background:rgba(0,0,0,.35)}
+.federate h2{margin:0 0 6px;font-size:18px}
+.federate fieldset{border:1px solid var(--line);border-radius:8px;margin:12px 0 0;padding:8px 12px 10px}
+.federate legend{font-weight:600;padding:0 4px}
+.federate .check{display:flex;gap:8px;align-items:flex-start;margin:4px 0}
+.federate .check input{margin-top:4px}
+.federate .tolerance{display:flex;gap:8px;align-items:center;margin-top:6px}
+.federate .tolerance input{width:110px}
+.federate-files{margin:0;padding-left:20px}
+.federate-files li{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;margin:6px 0;overflow-wrap:anywhere}
+.federate-files li span:first-child{flex:1;min-width:0}
+.federate button.small,.side button.small{padding:3px 8px;font-size:12.5px}
+.federate .actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+#federation dl{grid-template-columns:8em 1fr;padding:6px 0;border-top:1px solid var(--line)}
+@media (max-width:520px){.federate-files li span:first-child{flex-basis:100%}.federate{padding:16px}}
+/* The spatial structure tree. */
+.tree{list-style:none;margin:0;padding:0;max-height:45vh;overflow:auto;position:relative;border:1px solid var(--line);border-radius:6px;padding:4px 0}
+.tree ul{list-style:none;margin:0;padding-left:14px}
+.tree li{margin:0}
+.tree-row{display:flex;align-items:center;gap:2px;padding:1px 4px;border-radius:4px;min-height:26px}
+.tree-row:hover{background:var(--bg)}
+.tree-row.current{background:var(--bg);box-shadow:inset 3px 0 0 var(--accent)}
+.tree-toggle{flex:none;width:22px;height:22px;padding:0;border:0;background:none;color:var(--mute);font-size:16px;line-height:22px}
+.tree-toggle:disabled{cursor:default}
+.tree-label{flex:1;min-width:0;text-align:left;border:0;background:none;padding:2px 4px;font:inherit;color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tree-label small{display:inline;margin:0;font-size:12px;color:var(--mute);font-weight:400}
+.tree-spatial>.tree-row>.tree-label{font-weight:600}
+.tree-only{flex:none;border:0;background:none;padding:2px 6px;font-size:12px;color:var(--accent);visibility:hidden}
+.tree-row:hover .tree-only,.tree-row:focus-within .tree-only{visibility:visible}
+@media (hover:none){.tree-only{visibility:visible}}

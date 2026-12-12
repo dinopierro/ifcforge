@@ -314,6 +314,24 @@ class BindingTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             cut.end()
 
+    def test_federating(self):
+        with self.open() as a, self.open() as b:
+            old, _ = b.migrate("IFC2X3")
+            with old:
+                fed, report = ifcforge.federate(
+                    [a, old], spatial="name", names=["a.ifc", "b.ifc"]
+                )
+                with fed:
+                    self.assertEqual(fed.schema, a.schema)
+                    self.assertEqual(len(fed.instances_of("IfcProject")), 1)
+                    self.assertEqual(
+                        len(fed.instances_of("IfcProduct")), len(a.instances_of("IfcProduct"))
+                    )
+                    self.assertEqual(report["files"][1]["migratedFrom"], "IFC2X3")
+                    self.assertGreater(report["files"][1]["elementsMerged"], 0)
+                with self.assertRaises(ifcforge.Error):
+                    ifcforge.federate([a, old], spatial="nope")
+
     def test_migrating(self):
         preview = ifcforge.migration_preview(self.schemas, "IFC4", "IFC2X3")
         self.assertTrue(any(c["kind"] == "entity_dropped" and c["loss"] for c in preview))

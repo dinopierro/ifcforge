@@ -475,6 +475,19 @@ int main(int argc, char **argv) {
   CHECK(new43 != NULL);
   CHECK(ifc_model_migrate(old, s, "IFC9", 1, 0, 0, NULL, NULL, NULL, NULL) == NULL);
   CHECK(ifc_last_error_code() == IFC_ERR_SCHEMA);
+  /* Federation: the model and its IFC2X3 form, the same objects. */
+  const IfcModel *pair[2] = {m, old};
+  char *fj = NULL;
+  IfcModel *fed = ifc_model_federate(pair, 2, s, "{\"spatial\": \"name\", \"names\": [\"a\", \"b\"]}",
+                                     0, NULL, NULL, &fj);
+  CHECK(fed != NULL);
+  CHECK(fj && strstr(fj, "\"elementsMerged\"") && strstr(fj, "\"spatial\":\"name\""));
+  ifc_string_free(fj);
+  CHECK(ifc_model_count(fed) > 0);
+  ifc_model_free(fed);
+  CHECK(ifc_model_federate(pair, 0, s, NULL, 0, NULL, NULL, NULL) == NULL);
+  CHECK(ifc_model_federate(pair, 2, s, "{\"spatial\": \"nope\"}", 0, NULL, NULL, NULL) == NULL);
+  CHECK(ifc_last_error_code() == IFC_ERR_ARGUMENT);
   ifc_model_free(new43);
   ifc_model_free(old);
 

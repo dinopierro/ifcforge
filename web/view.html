@@ -16,10 +16,10 @@
 <div id="empty" class="empty">
   <div class="empty-card">
     <h1>ifcforge viewer</h1>
-    <p class="muted">Open an IFC file (STEP, ifcXML or ifcZIP) to see it in 3D, in its real-world position when it is georeferenced. The file never leaves your device: a WebAssembly module reads it here, a slice at a time.</p>
+    <p class="muted">Open an IFC file (STEP, ifcXML or ifcZIP) to see it in 3D, in its real-world position when it is georeferenced. Open several models of one project (architecture, structure, services) to federate them into one, which you can then save as a single IFC file. Files never leave your device: a WebAssembly module reads them here, a slice at a time.</p>
     <label class="drop" id="drop">
-      <input id="file" type="file" accept=".ifc,.ifcxml,.ifczip,.xml,.zip,.stp,.step,.p21">
-      <span>Drop a file here, or choose one</span>
+      <input id="file" type="file" multiple accept=".ifc,.ifcxml,.ifczip,.xml,.zip,.stp,.step,.p21">
+      <span>Drop files here, or choose them</span>
     </label>
     <details class="options">
       <summary>Options</summary>
@@ -46,7 +46,10 @@
 </div>
 
 <header class="bar" id="bar" hidden>
-  <button id="open" title="Open another file (O)">Open</button>
+  <button id="open" title="Open other files (O)">Open</button>
+  <button id="add" title="Add models of the same project to the scene, federated with it">Add</button>
+  <input id="add-file" type="file" multiple hidden accept=".ifc,.ifcxml,.ifczip,.xml,.zip,.stp,.step,.p21">
+  <button id="save" title="Save the model shown as one IFC file" hidden>Save IFC</button>
   <span id="title" class="title"></span>
   <span id="status" class="muted" role="status" aria-live="polite"></span>
   <span class="spacer"></span>
@@ -68,6 +71,14 @@
     <h2>Model</h2>
     <dl id="model-info"></dl>
   </section>
+  <section id="tree-box" hidden>
+    <h2>Spatial structure</h2>
+    <ul id="tree" class="tree" role="tree" aria-label="Spatial structure"></ul>
+  </section>
+  <section id="federation-box" hidden>
+    <h2>Federation</h2>
+    <div id="federation"></div>
+  </section>
   <section>
     <h2>Location</h2>
     <dl id="location"></dl>
@@ -81,6 +92,35 @@
     <ul id="errors" class="errors"></ul>
   </section>
 </aside>
+
+<dialog id="federate" class="federate" aria-labelledby="federate-title">
+  <form method="dialog">
+    <h2 id="federate-title">Federate models</h2>
+    <p class="muted small">The models are merged into one. The base keeps its project, units and coordinate system; the others are converted to them (schema version, length unit). What is the same in several models is written once, with the data of each: property sets, missing properties, classifications, materials.</p>
+    <fieldset>
+      <legend>Models (the base first)</legend>
+      <ol id="federate-files" class="federate-files"></ol>
+    </fieldset>
+    <fieldset>
+      <legend>Spatial structure (sites, buildings, storeys, spaces)</legend>
+      <label class="check"><input type="radio" name="spatial" value="separate"> Keep each model's own, under the one project</label>
+      <label class="check"><input type="radio" name="spatial" value="globalid" checked> Merge those with the same GlobalId</label>
+      <label class="check"><input type="radio" name="spatial" value="name"> Merge those with the same GlobalId, or the same name (storeys also at the same elevation)</label>
+    </fieldset>
+    <fieldset>
+      <legend>Elements</legend>
+      <label class="check"><input type="radio" name="elements" value="keep"> Keep them all</label>
+      <label class="check"><input type="radio" name="elements" value="globalid" checked> Merge those with the same GlobalId</label>
+      <label class="check"><input type="radio" name="elements" value="position"> Merge those with the same GlobalId, or the same class and name at the same place</label>
+      <label class="check"><input type="radio" name="elements" value="shape"> Merge those with the same GlobalId, or the same class and name at the same place, or the same class and geometry (the same place and size, whatever their name)</label>
+      <label class="field tolerance"><span>Same place within (m)</span><input id="tolerance" type="number" min="0" step="0.001" value="0.01"></label>
+    </fieldset>
+    <div class="actions">
+      <button value="cancel" formnovalidate>Cancel</button>
+      <button id="federate-go" value="go" class="primary">Federate and show</button>
+    </div>
+  </form>
+</dialog>
 
 <div id="point" class="point" hidden></div>
 <div id="loader" class="loader" hidden>

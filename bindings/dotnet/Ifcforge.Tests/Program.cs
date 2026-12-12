@@ -235,6 +235,25 @@ using (var fresh = Model.New(schemas, "IFC4X3_ADD2"))
     Throws(3, () => m.Migrate("IFC9"), "unknown migration target");
 }
 
+// Federation.
+{
+    using var a = Model.Open(sample, schemas);
+    using var b = Model.Open(sample, schemas);
+    var old = b.Migrate("IFC2X3");
+    using (old.Model)
+    {
+        var fed = Model.Federate([a, old.Model], spatial: "name", names: ["a.ifc", "b.ifc"]);
+        using (fed.Model)
+        {
+            Check(fed.Model.Schema == a.Schema, "federated in the base schema");
+            Check(fed.Model.InstancesOf("IfcProject").Length == 1, "one project");
+            Check(fed.Model.InstancesOf("IfcProduct").Length == a.InstancesOf("IfcProduct").Length, "products merged");
+            Check((string)fed.Report["files"]![1]!["migratedFrom"]! == "IFC2X3", "federation report");
+        }
+        Throws(8, () => Model.Federate([a, old.Model], spatial: "nope"), "unknown federation option");
+    }
+}
+
 // Geometry from primitives.
 foreach (var schema in new[] { "IFC2X3", "IFC4", "IFC4X3" })
 {

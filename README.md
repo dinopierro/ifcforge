@@ -63,7 +63,7 @@ ifcforge aims to cover the openBIM standards published by [buildingSMART Interna
 | [`crates/ifcforge-eval`](crates/ifcforge-eval) | EXPRESS evaluator: functions, derived and inverse attributes, and every rule of a schema (WHERE, UNIQUE, inverse cardinalities, global rules) | ✅ |
 | [`crates/ifcforge-check`](crates/ifcforge-check) | Reading and validation of a file in any format (STEP, ifcXML, ifcZIP) with progress and the detailed report | ✅ |
 | [`tools/ifcforge-web`](tools/ifcforge-web), [`web/`](web) | WebAssembly module and page of the web application | ✅ |
-| [`crates/ifcforge-model`](crates/ifcforge-model) | Schema-driven runtime with an SDAI-style API: navigate, edit, validate, migrate between schema versions, write STEP, ifcXML and ifcZIP ([docs](docs/model.md)) | ✅ |
+| [`crates/ifcforge-model`](crates/ifcforge-model) | Schema-driven runtime with an SDAI-style API: navigate, edit, validate, migrate between schema versions, federate models, write STEP, ifcXML and ifcZIP ([docs](docs/model.md)) | ✅ |
 | [`crates/ifcforge-ffi`](crates/ifcforge-ffi) | C API (`ifcforge.h`) and WebAssembly module of the runtime ([docs](docs/c-api.md)) | ✅ |
 | [`bindings/`](bindings) | Python, .NET and JavaScript bindings ([docs](docs/bindings.md)) | ✅ |
 | [`crates/ifcforge-geometry`](crates/ifcforge-geometry) | Geometry engine: placements and georeferencing, curves, profiles, solids, Booleans, alignments, GLB and OBJ ([docs](docs/geometry.md)) | ✅ |

@@ -1028,6 +1028,36 @@ export async function load(source) {
       mapConversion: (crs, latitude, longitude, { height = 0, trueNorth = 0, unit = "m" } = {}) =>
         crsRun("mapConversion", { crs: String(crs), latitude, longitude, height, trueNorth, unit }),
     },
+    /**
+     * Models of one project merged into a new model, the first being the
+     * base (docs/federation.md): `{model, report}`. Options: `spatial`
+     * ("separate", "globalid", "name"), `elements` ("keep", "globalid",
+     * "position", "shape"), `tolerance` (metres), `names` (file names, for the
+     * report), `memoryBudget`, `progress`. The models are unchanged.
+     */
+    federate(models, { spatial, elements, tolerance, names, memoryBudget = 0, progress } = {}) {
+      if (!models.length) throw new Error("no model to federate");
+      const schemas = models[0].schemas;
+      const options = JSON.stringify({ spatial, elements, tolerance, names });
+      const list = x.ifc_alloc(models.length * 4);
+      const out = x.ifc_alloc(4);
+      if (list === 0 || out === 0) throw lastError();
+      try {
+        new Uint32Array(exports.memory.buffer, list, models.length).set(models.map((m) => m.handle));
+        new Uint32Array(exports.memory.buffer, out, 1).fill(0);
+        const handle = withHost(progress && { progress }, (token) =>
+          withStrings([options], (o) =>
+            x.ifc_model_federate(list, models.length, schemas.handle, o, BigInt(memoryBudget), 0, token, out),
+          ),
+        );
+        if (handle === 0) throw lastError();
+        const [pj] = new Uint32Array(exports.memory.buffer, out, 1);
+        return { model: new Model(handle, schemas), report: json(pj) };
+      } finally {
+        x.ifc_dealloc(list, models.length * 4);
+        x.ifc_dealloc(out, 4);
+      }
+    },
     /** An empty model of `schema` ("IFC4X3_ADD2", "IFC4"...). */
     create: (schemas, schema, { memoryBudget = 0 } = {}) =>
       withStrings([schema], (s) => new Model(x.ifc_model_new(schemas.handle, s, BigInt(memoryBudget)), schemas)),

@@ -526,12 +526,22 @@ const LABELS = {
   "schema-download": "Downloading the schema",
   "schema-load": "Compiling the schema",
   storage: "Preparing browser storage",
+  open: "Reading",
+  "converting instances": "Converting to the base schema",
+  matching: "Matching the models",
+  "matching elements": "Matching elements",
+  "merging data": "Merging the models",
+  writing: "Writing the federated model",
   geometry: "Meshing",
 };
 
 let worker = null;
 let opened = 0;
 let fileName = "";
+// The files in the scene (several when federated) and how they were
+// federated, for Add and Save.
+let sceneFiles = [];
+let federation = null;
 
 function status(text) {
   $("status").textContent = text;
@@ -543,7 +553,7 @@ function status(text) {
 // address), the engine and the schema, then the meshing, which takes the
 // largest part. It never goes back.
 
-const SETUP = ["load", "start", "identify", "schema-download", "schema-load", "storage"];
+const SETUP = ["load", "start", "identify", "schema-download", "schema-load", "storage", "open", "converting instances", "matching", "matching elements", "merging data", "writing"];
 const loading = { downloaded: false, value: 0, timer: 0 };
 
 function showLoader(name) {
@@ -614,12 +624,376 @@ function loaderError(message) {
   loading.downloaded = false;
 }
 
+// --- Spatial structure tree -----------------------------------------------
+//
+// Project, sites, buildings, storeys and spaces, and under each what it
+// contains, grouped by class; parts under what they make up. Nodes are read
+// from the worker when opened. Clicking a node opens its details and
+// selects it in the scene; selecting a product in the scene opens the tree
+// down to it.
+
+// Per id: its node (li), whether its children were read, and the callbacks
+// waiting for them.
+let treeNodes = new Map();
+let treeWaits = new Map();
+let treeKey = 0;
+let treeCurrent = null;
+// Opened up to here when a model is loaded: while there is one child.
+const TREE_OPEN = 4;
+
+function resetTree() {
+  treeNodes = new Map();
+  for (const done of treeWaits.values()) done(null);
+  treeWaits = new Map();
+  treeCurrent = null;
+  $("tree").textContent = "";
+  $("tree-box").hidden = true;
+}
+
+async function loadTree() {
+  const list = $("tree");
+  list.textContent = "";
+  const r = await treeChildren(null);
+  if (!r || !r.nodes.length) return;
+  $("tree-box").hidden = false;
+  fillTree(list, r, 1);
+  // Open the single chain of project, site and building.
+  let nodes = r.nodes;
+  for (let depth = 0; depth < TREE_OPEN && nodes.length === 1 && nodes[0].open; depth++) {
+    const next = await openNode(nodes[0].id);
+    nodes = next?.nodes ?? [];
+  }
+}
+
+/** The children of `id` (null: the roots), read once by the worker. */
+function treeChildren(id) {
+  return new Promise((resolve) => {
+    const key = `tree:${id}`;
+    const waiting = treeWaits.get(key);
+    treeWaits.set(key, (r) => {
+      waiting?.(r);
+      resolve(r);
+    });
+    if (!waiting) worker?.postMessage({ type: "tree", id });
+  });
+}
+
+function treeLoaded(m) {
+  const key = `tree:${m.id}`;
+  const done = treeWaits.get(key);
+  treeWaits.delete(key);
+  done?.(m);
+}
+
+/** The products under some nodes, at any depth. */
+function treeSubtree(ids) {
+  return new Promise((resolve) => {
+    const key = `subtree:${++treeKey}`;
+    treeWaits.set(key, resolve);
+    worker?.postMessage({ type: "subtree", key, ids });
+  });
+}
+
+/** Shows only the products under some nodes. */
+async function isolateTree(ids) {
+  const under = await treeSubtree(ids);
+  if (!under) return;
+  const keep = new Set(under);
+  let shown = 0;
+  for (let s = 0; s < products.length; s++) {
+    const on = keep.has(products[s]);
+    states[s] = on ? (s === selected ? SELECTED : SHOWN) : HIDDEN;
+    if (on) shown++;
+  }
+  if (selected >= 0 && states[selected] === HIDDEN) select(-1);
+  stateDirty = true;
+  redraw();
+  listEntities();
+  status(`${shown.toLocaleString("en-US")} products shown`);
+}
+
+/** Fills a list with nodes: spatial ones, then the others by class. */
+function fillTree(list, r, level) {
+  const others = new Map();
+  for (const n of r.nodes) {
+    if (n.spatial || r.nodes.length <= 12) list.append(treeNode(n, level));
+    else {
+      if (!others.has(n.entity)) others.set(n.entity, []);
+      others.get(n.entity).push(n);
+    }
+  }
+  for (const [entity, nodes] of others) {
+    const li = el("li", "tree-group");
+    li.setAttribute("role", "treeitem");
+    li.setAttribute("aria-expanded", "false");
+    const sub = el("ul");
+    sub.setAttribute("role", "group");
+    sub.hidden = true;
+    const toggle = el("button", "tree-toggle", "▸");
+    toggle.type = "button";
+    toggle.setAttribute("aria-label", `Open ${entity}`);
+    const name = el("button", "tree-label", entity, el("small", "", ` ${nodes.length.toLocaleString("en-US")}`));
+    name.type = "button";
+    name.title = `${nodes.length} ${entity}: open the list`;
+    const flip = () => {
+      if (!sub.childElementCount) for (const n of nodes) sub.append(treeNode(n, level + 1));
+      sub.hidden = !sub.hidden;
+      toggle.textContent = sub.hidden ? "▸" : "▾";
+      li.setAttribute("aria-expanded", String(!sub.hidden));
+    };
+    toggle.addEventListener("click", flip);
+    name.addEventListener("click", flip);
+    const only = el("button", "tree-only", "Show only");
+    only.type = "button";
+    only.title = `Show only the ${entity} of this list`;
+    only.addEventListener("click", () => isolateTree(nodes.map((n) => n.id)));
+    li.append(el("div", "tree-row", toggle, name, only), sub);
+    list.append(li);
+  }
+  if (r.more) list.append(el("li", "muted small", `and ${r.more.toLocaleString("en-US")} more`));
+}
+
+function treeNode(n, level) {
+  const li = el("li", n.spatial ? "tree-spatial" : "");
+  li.setAttribute("role", "treeitem");
+  li.dataset.id = n.id;
+  const toggle = el("button", "tree-toggle", n.open ? "▸" : "");
+  toggle.type = "button";
+  if (n.open) {
+    toggle.setAttribute("aria-label", `Open ${n.name || n.entity}`);
+    li.setAttribute("aria-expanded", "false");
+    toggle.addEventListener("click", () => (li.getAttribute("aria-expanded") === "true" ? closeNode(n.id) : openNode(n.id)));
+  } else {
+    toggle.disabled = true;
+    toggle.setAttribute("aria-hidden", "true");
+  }
+  const text = n.name || `#${n.id}`;
+  const name = el("button", "tree-label", text, el("small", "", ` ${n.entity}`));
+  name.type = "button";
+  name.title = `${n.entity} #${n.id}${n.elevation !== null ? `, elevation ${fmt(n.elevation, 2)}` : ""}: open its details${slotOf.has(n.id) ? " and select it" : ""}`;
+  name.addEventListener("click", () => pickInTree(n.id));
+  const row = el("div", "tree-row", toggle, name);
+  if (n.spatial) {
+    const only = el("button", "tree-only", "Show only");
+    only.type = "button";
+    only.title = `Show only what is in ${text}`;
+    only.addEventListener("click", () => isolateTree([n.id]));
+    row.append(only);
+  }
+  li.append(row);
+  treeNodes.set(n.id, { li, loaded: false, level });
+  return li;
+}
+
+async function openNode(id) {
+  const node = treeNodes.get(id);
+  if (!node) return null;
+  let sub = node.li.querySelector(":scope > ul");
+  let r = null;
+  if (!node.loaded) {
+    node.loaded = true;
+    sub = el("ul");
+    sub.setAttribute("role", "group");
+    node.li.append(sub);
+    sub.append(el("li", "muted small", "Reading…"));
+    r = await treeChildren(id);
+    sub.textContent = "";
+    if (r) fillTree(sub, r, node.level + 1);
+    node.children = r;
+  }
+  sub.hidden = false;
+  node.li.setAttribute("aria-expanded", "true");
+  node.li.querySelector(":scope > .tree-row > .tree-toggle").textContent = "▾";
+  return node.children;
+}
+
+function closeNode(id) {
+  const node = treeNodes.get(id);
+  const sub = node?.li.querySelector(":scope > ul");
+  if (!sub) return;
+  sub.hidden = true;
+  node.li.setAttribute("aria-expanded", "false");
+  node.li.querySelector(":scope > .tree-row > .tree-toggle").textContent = "▸";
+}
+
+/** A node clicked: its details, and the product selected in the scene. */
+function pickInTree(id) {
+  const slot = slotOf.get(id);
+  trail = [id];
+  if (slot !== undefined) select(slot, true);
+  else select(-1, true);
+  $("selection-box").hidden = false;
+  describe(id);
+  if (!$("panel").hidden) $("selection-box").scrollIntoView({ block: "start", behavior: "smooth" });
+}
+
+/** Opens the tree down to the product described and marks it. */
+async function revealInTree(info) {
+  if ($("tree-box").hidden || !info) return;
+  // The node of `p` under the node `last` (opened), in the group of its
+  // class when there is one.
+  const find = (p, last) => {
+    if (treeNodes.has(p.id)) return treeNodes.get(p.id);
+    const group = last && [...last.li.querySelectorAll(":scope > ul > li.tree-group")].find((g) => g.querySelector(".tree-label").firstChild.textContent === p.entity);
+    if (group && group.getAttribute("aria-expanded") !== "true") group.querySelector(".tree-toggle").click();
+    return treeNodes.get(p.id) ?? null;
+  };
+  let last = null;
+  for (const p of info.path) {
+    // The path also goes through openings and walls, which the tree
+    // does not: those are skipped.
+    const node = find(p, last);
+    if (!node) continue;
+    await openNode(p.id);
+    last = node;
+  }
+  const node = find(info, last);
+  treeCurrent?.classList.remove("current");
+  treeCurrent = node ? node.li.querySelector(":scope > .tree-row") : null;
+  if (treeCurrent) {
+    treeCurrent.classList.add("current");
+    const box = $("tree");
+    const top = treeCurrent.offsetTop - box.offsetTop;
+    if (top < box.scrollTop || top > box.scrollTop + box.clientHeight - 30) box.scrollTop = Math.max(0, top - box.clientHeight / 3);
+  }
+}
+
+// --- Federation -----------------------------------------------------------
+
+/// Asks how to federate `files`: which is the base, how to merge the
+/// spatial structure and the elements. Resolves to the options, or null.
+function askFederation(files) {
+  const dialog = $("federate");
+  const list = $("federate-files");
+  let order = [...files];
+  const draw = () => {
+    list.textContent = "";
+    order.forEach((f, i) => {
+      const li = document.createElement("li");
+      const name = document.createElement("span");
+      name.textContent = f.name;
+      li.append(name);
+      if (i === 0) {
+        const tag = document.createElement("em");
+        tag.className = "muted";
+        tag.textContent = " (base)";
+        name.append(tag);
+      } else {
+        const up = document.createElement("button");
+        up.type = "button";
+        up.className = "small";
+        up.textContent = "Make base";
+        up.addEventListener("click", () => {
+          order = [f, ...order.filter((x) => x !== f)];
+          draw();
+        });
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "small";
+        remove.textContent = "Remove";
+        remove.addEventListener("click", () => {
+          order = order.filter((x) => x !== f);
+          draw();
+        });
+        li.append(up, remove);
+      }
+      list.append(li);
+    });
+    $("federate-go").disabled = order.length < 1;
+    $("federate-go").textContent = order.length > 1 ? "Federate and show" : "Show";
+  };
+  draw();
+  const form = dialog.querySelector("form");
+  if (federation) {
+    form.spatial.value = federation.spatial;
+    form.elements.value = federation.elements;
+    $("tolerance").value = federation.tolerance;
+  }
+  return new Promise((resolve) => {
+    dialog.addEventListener("close", () => {
+      if (dialog.returnValue !== "go" || !order.length) return resolve(null);
+      const tolerance = Number($("tolerance").value);
+      resolve({
+        files: order,
+        spatial: form.spatial.value,
+        elements: form.elements.value,
+        tolerance: Number.isFinite(tolerance) && tolerance >= 0 ? tolerance : 0.01,
+      });
+    }, { once: true });
+    dialog.returnValue = "";
+    dialog.showModal();
+  });
+}
+
+/// The federation report in the panel: per model what was merged.
+function showFederation(report) {
+  const box = $("federation-box");
+  const out = $("federation");
+  out.textContent = "";
+  if (!report) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  const n = (v) => Number(v || 0).toLocaleString("en-US");
+  const head = document.createElement("p");
+  head.className = "muted";
+  head.textContent = `${report.files.length} models, spatial structure: ${report.spatial}, elements: ${report.elements}.`;
+  out.append(head);
+  for (const [i, f] of report.files.entries()) {
+    const dl = document.createElement("dl");
+    const rows = [["Model", f.name || "-"]];
+    if (f.migratedFrom) rows.push(["Converted from", f.migratedFrom]);
+    const UNITS = { 1: "metre", 0.1: "decimetre", 0.01: "centimetre", 0.001: "millimetre", 0.3048: "foot", 0.0254: "inch" };
+    const unit = UNITS[f.lengthUnit] ?? `${f.lengthUnit} m`;
+    if (i === 0) rows.push(["Length unit", unit]);
+    else if (f.converted) rows.push(["Length unit", `${unit}, converted`]);
+    if (i === 0) rows.push(["Role", "base"]);
+    else {
+      rows.push(["Merged", `${n(f.spatialMerged)} spatial, ${n(f.elementsMerged)} elements, ${n(f.typesMerged)} types`]);
+      if (f.propertiesAdded || f.setsAdded) rows.push(["Data added", `${n(f.setsAdded)} sets, ${n(f.propertiesAdded)} properties`]);
+      if (f.globalIdsRenewed) rows.push(["New GlobalIds", n(f.globalIdsRenewed)]);
+    }
+    for (const [k, v] of rows) {
+      const dt = document.createElement("dt");
+      dt.textContent = k;
+      const dd = document.createElement("dd");
+      dd.textContent = v;
+      dl.append(dt, dd);
+    }
+    out.append(dl);
+  }
+  if (report.warnings?.length) {
+    const ul = document.createElement("ul");
+    ul.className = "errors";
+    for (const w of report.warnings.slice(0, 50)) {
+      const li = document.createElement("li");
+      li.textContent = w;
+      ul.append(li);
+    }
+    out.append(ul);
+  }
+}
+
 /// Tells the page around an embedded viewer.
 function tellParent(message) {
   if (embedded) window.parent.postMessage(message, "*");
 }
 
 async function openFile(file) {
+  return openFiles([file]);
+}
+
+/// Opens one file, or several federated into one model after asking how.
+async function openFiles(files, options = null) {
+  files = [...files];
+  if (!files.length) return;
+  if (files.length > 1 && !options) {
+    options = await askFederation(files);
+    if (!options) return;
+    files = options.files;
+  }
+  const file = { name: files.length === 1 ? files[0].name : `${files[0].name} + ${files.length - 1} more` };
   if (!(await ready)) {
     status("This browser has neither WebGPU nor WebGL2.");
     loaderError("This browser has neither WebGPU nor WebGL2.");
@@ -628,6 +1002,12 @@ async function openFile(file) {
   worker?.terminate();
   clearScene();
   fileName = file.name;
+  sceneFiles = files;
+  federation = files.length > 1 ? options : null;
+  $("save").hidden = true;
+  $("save").disabled = false;
+  resetTree();
+  $("federation-box").hidden = true;
   $("empty").hidden = true;
   $("bar").hidden = false;
   setPanel(embedded ? params.has("details") : !matchMedia("(max-width: 700px)").matches);
@@ -651,8 +1031,9 @@ async function openFile(file) {
   const memory = Number($("memory").value) || 0;
   worker.postMessage({
     type: "open",
-    file,
+    files,
     options: {
+      federation: federation && { spatial: federation.spatial, elements: federation.elements, tolerance: federation.tolerance },
       coordinates: params.get("coordinates") === "project" || params.get("coordinates") === "map" ? params.get("coordinates") : $("coordinates").value,
       openings: $("openings").checked,
       spaces: $("spaces").checked,
@@ -679,6 +1060,7 @@ function onMessage(event) {
       ["Instances", m.instances.toLocaleString("en-US")],
     ]);
     showLocation(m.location);
+    showFederation(m.federation);
     tellParent({ type: "ifcforge-loaded", name: m.name, schema: m.schema, instances: m.instances });
   } else if (m.type === "products") {
     addProducts(m);
@@ -716,6 +1098,26 @@ function onMessage(event) {
     }
     if (!userMoved) fit();
     hideLoader();
+    loadTree();
+    $("save").hidden = embedded && !params.has("save");
+  } else if (m.type === "saved") {
+    const url = URL.createObjectURL(m.file);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = m.name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    status(`saved ${m.name} (${(m.file.size / 1048576).toFixed(1)} MiB)`);
+    $("save").disabled = false;
+  } else if (m.type === "tree") {
+    treeLoaded(m);
+  } else if (m.type === "subtree") {
+    const done = treeWaits.get(m.key);
+    treeWaits.delete(m.key);
+    done?.(m.ids);
+  } else if (m.type === "save-failed") {
+    status(`the file could not be saved: ${m.message}`);
+    $("save").disabled = false;
   } else if (m.type === "described") {
     if (m.info.id === describing) showSelection(m.info);
   } else if (m.type === "error") {
@@ -844,6 +1246,7 @@ function showSelection(info) {
     ["GlobalId", attr.GlobalId],
   ]));
 
+  revealInTree(info);
   if (info.path.length) {
     const ol = el("ol", "path");
     for (const p of info.path) ol.append(el("li", "", productLink(p)));
@@ -1092,7 +1495,21 @@ new ResizeObserver(() => {
 const appleTouch = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 if (appleTouch) $("file").removeAttribute("accept");
 $("file").addEventListener("change", () => {
-  if ($("file").files[0]) openFile($("file").files[0]);
+  if ($("file").files.length) openFiles($("file").files);
+  $("file").value = "";
+});
+$("add-file").addEventListener("change", () => {
+  const added = [...$("add-file").files];
+  $("add-file").value = "";
+  if (added.length) openFiles([...sceneFiles, ...added]);
+});
+$("add").addEventListener("click", () => $("add-file").click());
+$("save").addEventListener("click", () => {
+  if (!worker) return;
+  const base = (sceneFiles[0]?.name ?? "model").replace(/\.(ifc|ifcxml|ifczip|xml|zip|stp|step|p21)$/i, "");
+  $("save").disabled = true;
+  status("writing the IFC file");
+  worker.postMessage({ type: "save", name: sceneFiles.length > 1 ? `${base}.federated.ifc` : `${base}.ifc`, format: "step" });
 });
 const drop = $("drop");
 for (const target of [drop, canvas]) {
@@ -1104,7 +1521,9 @@ for (const target of [drop, canvas]) {
   target.addEventListener("drop", (e) => {
     e.preventDefault();
     drop.classList.remove("over");
-    if (e.dataTransfer.files[0]) openFile(e.dataTransfer.files[0]);
+    const dropped = [...e.dataTransfer.files];
+    // Dropped on the scene while a model is shown: added to it.
+    if (dropped.length) openFiles(target === canvas && sceneFiles.length ? [...sceneFiles, ...dropped] : dropped);
   });
 }
 window.addEventListener("resize", redraw);
@@ -1200,6 +1619,7 @@ if (embedded) {
   $("empty").hidden = true;
   $("bar").hidden = false;
   $("open").hidden = true;
+  $("add").hidden = true;
   status("Waiting for the model");
   // The page is downloading a file for it (embed.js with src).
   if (params.has("wait")) {

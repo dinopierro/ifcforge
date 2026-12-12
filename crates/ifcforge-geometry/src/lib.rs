@@ -283,3 +283,39 @@ impl<'m> Engine<'m> {
         Ok(self.frame().then_after(&local))
     }
 }
+
+/// The geometry of products for federation by shape
+/// ([`ifcforge_model::federate::ElementMerge::Shape`]): bounds in project
+/// coordinates and volume, with openings left uncut (the models of one
+/// element may cut it differently).
+pub fn federation_shapes() -> ifcforge_model::federate::Shapes {
+    std::rc::Rc::new(|model: &ifcforge_model::Model| {
+        let engine = Engine::new(
+            model,
+            Options {
+                coordinates: Coordinates::Project,
+                openings: false,
+                spaces: true,
+                drawings: false,
+                ..Options::default()
+            },
+        );
+        Box::new(move |id: u64| {
+            let shape = engine.product_shape(id).ok()??;
+            let mut lo = [f64::INFINITY; 3];
+            let mut hi = [f64::NEG_INFINITY; 3];
+            let mut volume = 0.0;
+            for p in &shape.pieces {
+                volume += p.mesh.volume().abs();
+                for v in &p.mesh.positions {
+                    let w = shape.placement.point(*v);
+                    for (i, c) in [w.x, w.y, w.z].into_iter().enumerate() {
+                        lo[i] = lo[i].min(c);
+                        hi[i] = hi[i].max(c);
+                    }
+                }
+            }
+            (lo[0] <= hi[0]).then_some(ifcforge_model::federate::ShapeSize { lo, hi, volume })
+        })
+    })
+}

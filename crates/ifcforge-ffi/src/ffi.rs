@@ -813,6 +813,59 @@ pub extern "C" fn ifc_model_migrate(
     })
 }
 
+/// Models of one project federated into a new model: `models` is an array
+/// of `count` model handles, the first being the base; `options` is JSON
+/// (NULL: the defaults). The report (JSON) goes to `*report_json` (may be
+/// NULL; freed with `ifc_string_free`).
+#[unsafe(no_mangle)]
+pub extern "C" fn ifc_model_federate(
+    models: *const *const c_void,
+    count: u32,
+    s: *mut c_void,
+    options: *const c_char,
+    memory_budget: u64,
+    progress: ProgressCallback,
+    user: *mut c_void,
+    report_json: *mut *mut c_char,
+) -> *mut c_void {
+    guard(std::ptr::null_mut(), || {
+        if models.is_null() || count == 0 {
+            return Err(argument("no model to federate"));
+        }
+        // SAFETY: the caller gives an array of `count` pointers, as the
+        // header documents; each one is checked as a live handle below.
+        let ptrs = unsafe { std::slice::from_raw_parts(models, count as usize) };
+        let mut handles = Vec::with_capacity(ptrs.len());
+        for &p in ptrs {
+            handles.push(model(p)?);
+        }
+        let options = if options.is_null() {
+            ""
+        } else {
+            text(options, "options")?
+        };
+        let lib = schemas(s)?;
+        let (out, json) = crate::federate(
+            &handles,
+            lib,
+            options,
+            memory_budget,
+            progress_of(progress, user),
+        )?;
+        let json = give_text(json)?;
+        // SAFETY: `report_json` is NULL or points to a `char *` the caller
+        // owns, as the header documents.
+        unsafe {
+            if report_json.is_null() {
+                ifc_string_free(json);
+            } else {
+                *report_json = json;
+            }
+        }
+        Ok(give_handle(out, Kind::Model))
+    })
+}
+
 /// What migrating a model of schema `from` to `to` changes (JSON array).
 #[unsafe(no_mangle)]
 pub extern "C" fn ifc_migration_preview_json(

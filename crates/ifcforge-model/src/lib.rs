@@ -28,6 +28,7 @@
 
 mod aggregates;
 mod dictionary;
+pub mod federate;
 pub mod migrate;
 mod model;
 mod schemas;

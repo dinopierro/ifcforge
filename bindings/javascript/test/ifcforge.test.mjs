@@ -404,6 +404,37 @@ test("migrating between schema versions", () => {
   }
 });
 
+test("federating models", () => {
+  const a = ifc.open(bytes, schemas);
+  const b = ifc.open(bytes, schemas);
+  const old = b.migrate("IFC2X3").model;
+  try {
+    const stages = [];
+    const { model, report } = ifc.federate([a, old], {
+      spatial: "name",
+      elements: "globalid",
+      names: ["a.ifc", "b.ifc"],
+      progress: (s) => stages.push(s),
+    });
+    try {
+      assert.equal(model.schema, a.schema);
+      assert.equal(model.instancesOf("IfcProject").length, 1);
+      assert.equal(model.instancesOf("IfcProduct").length, a.instancesOf("IfcProduct").length);
+      assert.equal(report.files[1].name, "b.ifc");
+      assert.equal(report.files[1].migratedFrom, "IFC2X3");
+      assert.ok(report.files[1].elementsMerged > 0);
+      assert.ok(stages.includes("matching"));
+    } finally {
+      model.free();
+    }
+    assert.throws(() => ifc.federate([a, b], { spatial: "nope" }), (e) => e instanceof IfcError && e.kind === "argument");
+  } finally {
+    a.free();
+    b.free();
+    old.free();
+  }
+});
+
 test("geometry from primitives", () => {
   for (const schema of ["IFC2X3", "IFC4", "IFC4X3"]) {
     const m = ifc.create(schemas, schema);

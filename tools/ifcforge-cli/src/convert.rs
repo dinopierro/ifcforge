@@ -44,7 +44,7 @@ pub(crate) const USAGE: &str = "\
 ";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Format {
+pub(crate) enum Format {
     Step,
     Xml(Option<XmlEncoding>),
     Zip(Inner),
@@ -78,7 +78,7 @@ fn format_named(name: &str) -> Option<Format> {
     })
 }
 
-fn format_of(path: &Path) -> Option<Format> {
+pub(crate) fn format_of(path: &Path) -> Option<Format> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     match ext.as_str() {
         "ifc" | "stp" | "step" | "p21" => Some(Format::Step),
@@ -277,41 +277,10 @@ pub(crate) fn run(raw: &[&str]) -> Result<ExitCode, Failure> {
             live_w.set("writing", "instances", done, total, "", false);
         })));
     }
-    let part = {
-        let mut name = a.output.as_os_str().to_owned();
-        name.push(".part");
-        PathBuf::from(name)
-    };
-    let written = (|| -> std::io::Result<()> {
-        let file = std::fs::File::create(&part)?;
-        let out = std::io::BufWriter::with_capacity(1 << 16, file);
-        let mut out = match format {
-            Format::Step => model.write_step(out)?,
-            Format::Xml(enc) => {
-                let enc = enc.unwrap_or_else(|| XmlEncoding::for_schema(&model.schema().name));
-                write_ifcxml_with(&model, out, enc)?
-            }
-            Format::Zip(inner) => {
-                let stem = a
-                    .output
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("model");
-                let entry = match inner {
-                    Inner::Step => format!("{stem}.ifc"),
-                    Inner::Xml => format!("{stem}.ifcXML"),
-                };
-                write_ifczip(&model, out, &entry, inner)?
-            }
-        };
-        out.flush()?;
-        out.into_inner().map_err(|e| e.into_error())?.sync_all()?;
-        std::fs::rename(&part, &a.output)
-    })();
+    let written = write_model(&model, &a.output, format);
     model.set_write_progress(None);
     live.finish();
     if let Err(e) = written {
-        let _ = std::fs::remove_file(&part);
         return Err(Failure::Message(format!(
             "writing {}: {e}",
             a.output.display()
@@ -377,4 +346,43 @@ pub(crate) fn run(raw: &[&str]) -> Result<ExitCode, Failure> {
         println!("time      {:.2} s", t0.elapsed().as_secs_f64());
     }
     Ok(ExitCode::from(if valid { 0 } else { 1 }))
+}
+
+/// Writes `model` to `output` in `format`, through a `.part` file renamed
+/// when complete.
+pub(crate) fn write_model(model: &Model, output: &Path, format: Format) -> std::io::Result<()> {
+    let part = {
+        let mut name = output.as_os_str().to_owned();
+        name.push(".part");
+        PathBuf::from(name)
+    };
+    let written = (|| -> std::io::Result<()> {
+        let file = std::fs::File::create(&part)?;
+        let out = std::io::BufWriter::with_capacity(1 << 16, file);
+        let mut out = match format {
+            Format::Step => model.write_step(out)?,
+            Format::Xml(enc) => {
+                let enc = enc.unwrap_or_else(|| XmlEncoding::for_schema(&model.schema().name));
+                write_ifcxml_with(model, out, enc)?
+            }
+            Format::Zip(inner) => {
+                let stem = output
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("model");
+                let entry = match inner {
+                    Inner::Step => format!("{stem}.ifc"),
+                    Inner::Xml => format!("{stem}.ifcXML"),
+                };
+                write_ifczip(model, out, &entry, inner)?
+            }
+        };
+        out.flush()?;
+        out.into_inner().map_err(|e| e.into_error())?.sync_all()?;
+        std::fs::rename(&part, output)
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    written
 }

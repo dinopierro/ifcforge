@@ -15,6 +15,8 @@ const LIST = 50; // items shown per list
 const RELATIONS = 300; // relationships listed per product
 const GATHER = 2000; // relationships read for what it holds and relates
 const DEPTH = 32; // levels of the spatial structure, and of nested sets
+const CHILDREN = 20000; // children listed per node of the spatial tree
+const SUBTREE = 1000000; // products gathered under a node of the tree
 
 const PREFIX = {
   EXA: "E", PETA: "P", TERA: "T", GIGA: "G", MEGA: "M", KILO: "k", HECTO: "h", DECA: "da",
@@ -634,5 +636,69 @@ export function describer(model) {
     return info;
   }
 
-  return { describe };
+  // --- The spatial structure ------------------------------------------------
+  //
+  // A tree for the panel: the projects, then under each object what
+  // decomposes it (IfcRelAggregates: sites, buildings, storeys, spaces,
+  // parts) and, under a spatial element, what it contains
+  // (IfcRelContainedInSpatialStructure).
+
+  /** What is directly under `id` in the tree. */
+  function under(id) {
+    const out = [];
+    for (const rel of usedIn(id)) {
+      const a = inst(rel).a;
+      if ("RelatingObject" in a && ref(a.RelatingObject) === id && kind(rel, "IfcRelAggregates")) {
+        out.push(...refs(a.RelatedObjects));
+      } else if ("RelatingStructure" in a && ref(a.RelatingStructure) === id && kind(rel, "IfcRelContainedInSpatialStructure")) {
+        out.push(...refs(a.RelatedElements));
+      }
+    }
+    return [...new Set(out)];
+  }
+
+  /** The nodes under `id` (null: the projects), spatial elements first. */
+  function children(id) {
+    let ids;
+    try {
+      ids = id === null ? model.instancesOf("IfcProject") : under(id);
+    } catch {
+      ids = [];
+    }
+    const nodes = ids.slice(0, CHILDREN).map((c) => {
+      const spatial = kind(c, "IfcSpatialStructureElement") || kind(c, "IfcSpatialElement") || kind(c, "IfcProject");
+      const a = inst(c).a;
+      const elevation = plain(a.Elevation);
+      return {
+        ...label(c),
+        spatial,
+        elevation: typeof elevation === "number" ? elevation : null,
+        // Opens when something is under it (parts, for an element).
+        open: under(c).length > 0,
+      };
+    });
+    nodes.sort((x, y) =>
+      x.spatial !== y.spatial
+        ? (x.spatial ? -1 : 1)
+        : x.spatial
+          ? (x.elevation ?? 0) - (y.elevation ?? 0) || x.name.localeCompare(y.name, "en", { numeric: true })
+          : x.entity.localeCompare(y.entity) || x.name.localeCompare(y.name, "en", { numeric: true }),
+    );
+    return { nodes, more: Math.max(0, ids.length - CHILDREN) };
+  }
+
+  /** Every object under the given ones, at any depth, and themselves. */
+  function subtree(ids) {
+    const out = new Set();
+    const stack = [...ids];
+    while (stack.length && out.size < SUBTREE) {
+      const id = stack.pop();
+      if (out.has(id)) continue;
+      out.add(id);
+      stack.push(...under(id));
+    }
+    return [...out];
+  }
+
+  return { describe, children, subtree };
 }

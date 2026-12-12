@@ -2,8 +2,9 @@
 
 | Page | Contents |
 |---|---|
-| [Console application](console.md) | Install and use `ifcforge check`, `ifcforge convert`, `ifcforge geometry` and `ifcforge crs` on macOS, Windows and Linux: options, memory budget, schemas, conversion and migration, exit status. |
-| [Web application](web.md) | Check, convert and view in 3D files in the browser (WebAssembly): open, use, host it yourself. |
+| [Console application](console.md) | Install and use `ifcforge check`, `ifcforge convert`, `ifcforge federate`, `ifcforge geometry` and `ifcforge crs` on macOS, Windows and Linux: options, memory budget, schemas, conversion and migration, exit status. |
+| [Web application](web.md) | Check, convert and view in 3D files in the browser (WebAssembly), federate several models and save them as one: open, use, host it yourself. |
+| [Federation](federation.md) | Several models of one project merged into one: the base, what is the same, what merged objects receive, the report, measurements. |
 | [Geometry](geometry.md) | The geometry engine: what is read, georeferencing and map coordinates, options, GLB and OBJ outputs, verification. |
 | [Coordinate reference systems](crs.md) | The EPSG Dataset built in: which CRS to use at a place, map coordinates and latitude/longitude, the `IfcMapConversion` of a site, how it is verified against PROJ. |
 | [The report](report.md) | What the HTML and JSON reports contain: verdict, checks, rules, buildingSMART rules, geometry, what was read, problems. |

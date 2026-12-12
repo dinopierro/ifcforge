@@ -946,6 +946,21 @@ valid after migration: true
 
 `migrate(target, {tables = true, memoryBudget = 0, validate = false, progress})` returns `{model, report, html}`; the original model is unchanged, and the new model must be freed too. `target` is `"IFC2X3"`, `"IFC4"`, `"IFC4X3"`, a registry id or a `FILE_SCHEMA` name; the schema texts along the way must have been added. The report: `source_schema`, `target_schema`, `verdict` (`unchanged`, `lossless`, `lossy`), `losses`, `invalidating`, `steps` (`instances_read`, `instances_written`, `instances_created`, `instances_dropped`), `changes` (`kind`, `loss`, `entity`, `attribute`, `from`, `to`, `count`, `examples`, `step`, `explanation`) and `validation`; `html` is a self-contained page to show or save. `ifc.migrationPreview(schemas, source, target)` lists the changes from the schemas alone. See [the model runtime](model.md#migrating-between-schema-versions).
 
+## Federating models
+
+```javascript
+const { model, report } = ifc.federate([arch, structure, mep], {
+  spatial: "name",          // "separate", "globalid" (default) or "name"
+  elements: "globalid",     // "keep", "globalid" (default), "position" or "shape"
+  tolerance: 0.01,          // metres, for "name" elevations and "position"
+  names: ["arch.ifc", "structure.ifc", "mep.ifc"],
+});
+console.log(report.files.map((f) => `${f.name}: ${f.elementsMerged} elements merged`));
+model.free();
+```
+
+`ifc.federate(models, options)` merges models of one project into a new model, the first being the base, and returns `{model, report}`; the models given are unchanged and may be freed. The schemas of every model, and those of the generations in between, must be in their `Schemas`. Progress reports `matching`, `matching elements` and `merging data` per model. See [federation](federation.md) for what is merged and the keys of the report. The [viewer](web.md#federate-several-models) uses it.
+
 ## Large files
 
 ```js

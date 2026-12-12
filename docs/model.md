@@ -108,6 +108,10 @@ Every buildingSMART sample (IFC2x3, IFC4, IFC4.3) migrates to every other genera
 | to IFC4X3_ADD2 (instances copied as read) | 1.2 s | 450 MiB | 49 MB |
 | to IFC2X3 (tessellated geometry becomes 12.5 million faceted brep instances) | 28 s | 591 MiB | 104 MB |
 
+## Federating models
+
+`federate::federate(&[&arch, &structure, &mep], &mut provide, &options)` merges models of one project into a new model, the first being the base, with a report of what was merged; `federate_step` writes the result to any `Write` instead. See [federation](federation.md).
+
 ## Measurements
 
 On an Apple silicon laptop, with the Python binding (so through the C API), opening a model, editing one instance and saving it:

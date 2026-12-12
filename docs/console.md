@@ -193,6 +193,39 @@ The full report goes to `<output name>.migration.html` and `<output name>.migrat
 
 `ifcforge schema diff <FROM> <TO>` prints what a migration between two schemas changes, from the schemas alone, marking with `LOSS` what loses information.
 
+## Federate models
+
+```bash
+ifcforge federate arch.ifc struct.ifc mep.ifc -o project.ifc
+ifcforge federate arch.ifc mep-2x3.ifc -o project.ifcZIP --spatial name --elements position --tolerance 0.005
+ifcforge federate a.ifc b.ifc -o ab.ifc --spatial separate --elements keep --report ab.json --validate
+```
+
+`federate` merges several models of one project into one file, the first being the base: its project, units and contexts are kept, and the other models are migrated to its schema and converted to its units. `--spatial` says when sites, buildings, storeys and spaces are the same:
+
+- `separate`: never;
+- `globalid` (the default): with the same `GlobalId`;
+- `name`: also with the same class and name under the same parent, storeys at the same elevation.
+
+`--elements` says the same of elements:
+
+- `keep`: never;
+- `globalid` (the default): with the same `GlobalId`;
+- `position`: also with the same class and name at the same place, within `--tolerance` metres (0.01);
+- `shape`: also with the same class and geometry, whatever the name and `GlobalId`: the same bounds within the tolerance and the same volume within 2 %.
+
+What is the same is written once and gets the data of each model. The console shows, per model, what was merged and added:
+
+```
+federated 3 models (IFC4, spatial name, elements globalid)
+  4.0.2.1__Simple-Scene__Building-Architecture.ifc: 371 instances, merged 0 spatial, 0 elements, 0 types; 0 properties and 0 sets added; 0 GlobalIds renewed
+  4.0.2.1__Simple-Scene__Building-Structural.ifc: 339 instances, merged 4 spatial, 4 elements, 4 types; 0 properties and 0 sets added; 2 GlobalIds renewed
+  4.0.2.1__Simple-Scene__Building-Hvac.ifc: 152 instances, merged 4 spatial, 3 elements, 3 types; 0 properties and 0 sets added; 1 GlobalIds renewed
+written   project.ifc (665 instances, 246.5 KiB)
+```
+
+The output format comes from its extension, as for `convert`. `--report` writes the full report as JSON; `--validate`, `--memory`, `--schemas` and `--offline` work as for `convert`. See [federation](federation.md) for what is merged and how.
+
 ## Geometry
 
 ```bash

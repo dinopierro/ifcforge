@@ -203,6 +203,62 @@ pub fn migrate(
     Ok((Handle::new(model), json, html))
 }
 
+/// Models of one project federated into a new model (the first is the
+/// base), and the report as JSON. `options` is JSON: `{"spatial":
+/// "separate"|"globalid"|"name", "elements": "keep"|"globalid"|"position"|"shape",
+/// "tolerance": metres, "names": [file names]}`, every member optional.
+pub fn federate(
+    models: &[&Handle],
+    schemas: &mut Schemas,
+    options: &str,
+    budget: u64,
+    progress: Option<Progress>,
+) -> Result<(Handle, String)> {
+    use ifcforge_model::federate::{self, ElementMerge, FederateOptions, SpatialMerge};
+    let o: Json = if options.trim().is_empty() {
+        Json::Object(Default::default())
+    } else {
+        serde_json::from_str(options).map_err(|e| argument(format!("options: {e}")))?
+    };
+    let mut fo = FederateOptions::default();
+    if let Some(v) = o.get("spatial") {
+        fo.spatial = v
+            .as_str()
+            .and_then(SpatialMerge::parse)
+            .ok_or_else(|| argument("options.spatial: separate, globalid or name"))?;
+    }
+    if let Some(v) = o.get("elements") {
+        fo.elements = v
+            .as_str()
+            .and_then(ElementMerge::parse)
+            .ok_or_else(|| argument("options.elements: keep, globalid, position or shape"))?;
+    }
+    if let Some(v) = o.get("tolerance") {
+        fo.tolerance = v
+            .as_f64()
+            .filter(|t| t.is_finite() && *t >= 0.0)
+            .ok_or_else(|| argument("options.tolerance: a distance in metres"))?;
+    }
+    if let Some(v) = o.get("names").and_then(Json::as_array) {
+        fo.names = v
+            .iter()
+            .map(|n| n.as_str().unwrap_or_default().to_string())
+            .collect();
+    }
+    fo.open.memory_budget = (budget > 0).then_some(budget as usize);
+    fo.open.progress = progress_fn(progress.clone());
+    if let Some(spill) = &schemas.spill {
+        fo.open.spill = Some(spill.clone());
+    }
+    fo.progress = progress;
+    fo.shapes = Some(ifcforge_geometry::federation_shapes());
+    let refs: Vec<&Model> = models.iter().map(|h| &h.model).collect();
+    let lib = &mut schemas.lib;
+    let mut provide = |id: &str| lib.by_id(id);
+    let (model, report) = federate::federate(&refs, &mut provide, &fo)?;
+    Ok((Handle::new(model), report.to_json()))
+}
+
 /// What migrating a model of schema `from` to `to` changes, from the two
 /// schemas and the tables (no model): a JSON array of changes.
 pub fn migration_preview_json(

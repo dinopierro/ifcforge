@@ -160,6 +160,18 @@ _sig(
     ctypes.POINTER(_vp),
 )
 _sig("ifc_migration_preview_json", _vp, _vp, _c, _c, _i32)
+_sig(
+    "ifc_model_federate",
+    _vp,
+    ctypes.POINTER(_vp),
+    ctypes.c_uint32,
+    _vp,
+    _c,
+    _u64,
+    _PROGRESS,
+    _vp,
+    ctypes.POINTER(_vp),
+)
 _sig("ifc_model_free", None, _vp)
 _sig("ifc_model_info_json", _vp, _vp)
 _sig("ifc_model_set_header_json", _i32, _vp, _c)
@@ -327,6 +339,51 @@ def mesh_boolean(a, b, op="difference"):
     return _json(
         _lib.ifc_mesh_boolean_json(_b(json.dumps(_mesh(a))), _b(json.dumps(_mesh(b))), _b(op))
     )
+
+
+def federate(
+    models,
+    spatial=None,
+    elements=None,
+    tolerance=None,
+    names=None,
+    memory_budget=0,
+    progress=None,
+):
+    """Models of one project merged into a new model, the first being the
+    base (docs/federation.md): ``(model, report)``. ``spatial``:
+    "separate", "globalid" or "name"; ``elements``: "keep", "globalid",
+    "position" or "shape"; ``tolerance`` in metres; ``names`` of the files, for the
+    report. The models are unchanged."""
+    models = list(models)
+    if not models:
+        raise ValueError("no model to federate")
+    options = {
+        k: v
+        for k, v in (
+            ("spatial", spatial),
+            ("elements", elements),
+            ("tolerance", tolerance),
+            ("names", names),
+        )
+        if v is not None
+    }
+    handles = (_vp * len(models))(*[m._h for m in models])
+    cb = _progress(progress)
+    rj = _vp()
+    h = _lib.ifc_model_federate(
+        handles,
+        len(models),
+        models[0]._schemas._h,
+        _b(json.dumps(options)),
+        memory_budget,
+        cb,
+        None,
+        ctypes.byref(rj),
+    )
+    if not h:
+        _raise()
+    return Model(h, models[0]._schemas), _json(rj.value)
 
 
 def _crs(op, args):

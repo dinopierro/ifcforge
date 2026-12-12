@@ -32,6 +32,14 @@ attribute IfcWindowStyle.OperationType PartitioningType
 default IfcDoorType.PredefinedType .NOTDEFINED.
 default IfcWindowType.PredefinedType .NOTDEFINED.
 
+# Items deprecated in IFC4.3 (the StandardCase walls they described are
+# gone): not defined.
+enum IfcWallTypeEnum.STANDARD NOTDEFINED
+enum IfcWallTypeEnum.POLYGONAL NOTDEFINED
+# Internal and external spaces are deprecated: an internal one is a space.
+enum IfcSpaceTypeEnum.INTERNAL SPACE
+enum IfcSpaceTypeEnum.EXTERNAL NOTDEFINED
+
 # Renamed attributes.
 attribute IfcProperty.Description Specification
 attribute IfcComplexProperty.Description Specification

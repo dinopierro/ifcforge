@@ -768,3 +768,122 @@ pub(super) fn tessellation_type(m: &mut Migrator<'_>, id: u64) -> &'static str {
     }
     "Brep"
 }
+
+/// Runs correction `what` on the converted attributes `params` of an
+/// instance of target entity `entity` (table `adjust`).
+pub(super) fn adjust(
+    m: &mut Migrator<'_>,
+    id: u64,
+    what: &str,
+    entity: &str,
+    layout: &[ifcforge_schema::ir::Slot],
+    params: &mut [Value],
+) {
+    match what {
+        "true-north-2d" => true_north_2d(m, entity, layout, params),
+        "virtual-element" => virtual_element(m, id, entity, layout, params),
+        _ => {}
+    }
+}
+
+/// A space boundary with no building element (a virtual boundary of
+/// IFC2x3) gets an IfcVirtualElement, which IFC4 requires, contained in
+/// the space it bounds.
+fn virtual_element(
+    m: &mut Migrator<'_>,
+    id: u64,
+    entity: &str,
+    layout: &[ifcforge_schema::ir::Slot],
+    params: &mut [Value],
+) {
+    let at = |n: &str| layout.iter().position(|s| s.name.eq_ignore_ascii_case(n));
+    let (Some(k), Some(sp)) = (at("RelatedBuildingElement"), at("RelatingSpace")) else {
+        return;
+    };
+    if !matches!(params[k], Value::Null) {
+        return;
+    }
+    let Some(space) = reff(&params[sp]) else {
+        return;
+    };
+    let Some(v) = m.new_instance(
+        "IfcVirtualElement",
+        id,
+        0x7669_7274_7561_6c00,
+        &[("Name", Value::String("Virtual boundary".into()))],
+    ) else {
+        return;
+    };
+    m.new_instance(
+        "IfcRelContainedInSpatialStructure",
+        id,
+        0x636f_6e74_6169_6e00,
+        &[
+            ("RelatedElements", Value::List(vec![Value::Ref(v)])),
+            ("RelatingStructure", Value::Ref(space)),
+        ],
+    );
+    m.note(
+        ChangeKind::DefaultApplied,
+        entity,
+        Some("RelatedBuildingElement"),
+        None,
+        Some("a new IfcVirtualElement, contained in the space"),
+    );
+    params[k] = Value::Ref(v);
+}
+
+/// The true north of a representation context is a 2D direction from IFC4
+/// on (rule North2D): a 3D one becomes its projection on the XY plane.
+fn true_north_2d(
+    m: &mut Migrator<'_>,
+    entity: &str,
+    layout: &[ifcforge_schema::ir::Slot],
+    params: &mut [Value],
+) {
+    let Some(k) = layout
+        .iter()
+        .position(|s| s.name.eq_ignore_ascii_case("TrueNorth"))
+    else {
+        return;
+    };
+    let Some(dir) = reff(&params[k]) else {
+        return;
+    };
+    let ratios: Vec<f64> = list(m.src.get(dir, "DirectionRatios").unwrap_or(Value::Null))
+        .iter()
+        .filter_map(num)
+        .collect();
+    if ratios.len() != 3 {
+        return;
+    }
+    let (x, y, z) = (ratios[0], ratios[1], ratios[2]);
+    let new = if x.hypot(y) > 1e-12 {
+        m.make(
+            "IfcDirection",
+            &[(
+                "DirectionRatios",
+                Value::List(vec![Value::Real(x), Value::Real(y)]),
+            )],
+        )
+    } else {
+        None
+    };
+    let kind = if z.abs() > 1e-9 * x.hypot(y).max(1.0) {
+        ChangeKind::Transformed
+    } else {
+        ChangeKind::ValueConverted
+    };
+    m.note(
+        kind,
+        entity,
+        Some("TrueNorth"),
+        Some("a 3D direction"),
+        Some(if new.is_some() {
+            "its 2D projection"
+        } else {
+            "none (vertical)"
+        }),
+    );
+    params[k] = new.map_or(Value::Null, Value::Ref);
+}

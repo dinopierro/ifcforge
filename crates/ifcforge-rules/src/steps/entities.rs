@@ -216,7 +216,9 @@ fn traversal(ctx: &mut Ctx<'_, '_>, _: Option<&Val>, a: &Args) -> StepResult {
         }
     }
     let mut names: HashMap<String, Vec<String>> = HashMap::new();
-    let mut visited = HashSet::new();
+    let model = ctx.ifc.model;
+    let pos = |id: u64| ifcforge_step::Population::position(model, id);
+    let mut visited = crate::runner::Visited::new(ifcforge_step::Population::len(model));
     let mut stack: Vec<u64> = ctx
         .ifc
         .by_type(a.text("entity_name"), true)
@@ -224,8 +226,9 @@ fn traversal(ctx: &mut Ctx<'_, '_>, _: Option<&Val>, a: &Args) -> StepResult {
         .rev()
         .collect();
     while let Some(id) = stack.pop() {
-        if !visited.insert(id) {
-            continue;
+        match pos(id) {
+            Some(p) if visited.insert(p) => {}
+            _ => continue,
         }
         let inst = Val::Inst(id);
         if ctx.ifc.is_a(&inst, "IfcResourceLevelRelationship") {
@@ -252,7 +255,7 @@ fn traversal(ctx: &mut Ctx<'_, '_>, _: Option<&Val>, a: &Args) -> StepResult {
             }
         }
         for r in next.into_iter().rev() {
-            if !visited.contains(&r) {
+            if pos(r).is_some_and(|p| !visited.contains(p)) {
                 stack.push(r);
             }
         }

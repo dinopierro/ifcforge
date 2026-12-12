@@ -36,12 +36,39 @@ attribute IfcAsymmetricIShapeProfileDef.FilletRadius BottomFlangeFilletRadius
 enum IfcChangeActionEnum.MODIFIEDADDED MODIFIED
 enum IfcChangeActionEnum.MODIFIEDDELETED DELETED
 
+# Door and window styles became types in IFC4 (the styles are deprecated
+# there, and IfcDoor and IfcWindow require a type).
+entity IfcDoorStyle IfcDoorType
+entity IfcWindowStyle IfcWindowType
+attribute IfcWindowStyle.OperationType PartitioningType
+
+# IfcPresentationStyleAssignment is deprecated in IFC4: its styles are
+# given directly.
+inline IfcPresentationStyleAssignment Styles
+
+# The generic distribution elements of IFC2x3 (IfcFlowSegment...) are
+# deprecated in IFC4: an element typed by an IfcPipeSegmentType becomes an
+# IfcPipeSegment.
+specialize IfcDistributionElement
+
+# A space boundary with no building element (a virtual boundary) needs one
+# in IFC4: an IfcVirtualElement, contained in the space.
+adjust IfcRelSpaceBoundary virtual-element
+
+# A label is at most 255 characters in IFC4: a longer one, a text.
+wider IfcLabel IfcText
+
+# The true north is a 2D direction in IFC4.
+adjust IfcGeometricRepresentationContext true-north-2d
+
 # New mandatory attributes.
 default IfcDiscreteAccessoryType.PredefinedType .NOTDEFINED.
 default IfcFastenerType.PredefinedType .NOTDEFINED.
 default IfcMechanicalFastenerType.PredefinedType .NOTDEFINED.
 default IfcStructuralLinearAction.PredefinedType .NOTDEFINED.
 default IfcStructuralPlanarAction.PredefinedType .NOTDEFINED.
+default IfcDoorType.PredefinedType .NOTDEFINED.
+default IfcWindowType.PredefinedType .NOTDEFINED.
 
 # Entities with no counterpart: the nearest kind of element or type, with
 # the original name kept.

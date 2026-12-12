@@ -71,6 +71,9 @@ pub enum ChangeKind {
     EntityAbsorbed,
     /// Instances created.
     InstanceCreated,
+    /// Instances became the more specific entity their type object names
+    /// (an IfcFlowSegment typed by an IfcPipeSegmentType, an IfcPipeSegment).
+    EntitySpecialized,
     /// Relationships removed because none of the elements they related
     /// could be carried over.
     RelationshipEmptied,
@@ -166,6 +169,9 @@ impl ChangeKind {
                 "removed: its data was written into the values that referenced it"
             }
             ChangeKind::InstanceCreated => "instances created by the conversion",
+            ChangeKind::EntitySpecialized => {
+                "became the more specific entity of the target that its type object names"
+            }
             ChangeKind::EntityOrphaned => "removed with the product it belonged to",
             ChangeKind::RelationshipEmptied => {
                 "relationship removed: none of the elements it related were carried over"

@@ -27,6 +27,28 @@ enum Access {
 /// fast on repeated lookups without growing with the model.
 const CACHE_LIMIT: usize = 1 << 16;
 
+/// Values the cache of decoded instances holds at most (a value takes a
+/// few tens of bytes: some tens of MB).
+const INSTS_WEIGHT: usize = 1 << 20;
+
+/// The values an instance holds, about.
+fn weight(body: &InstanceBody) -> usize {
+    fn values(v: &ifcforge_step::Value, depth: u32) -> usize {
+        match v {
+            ifcforge_step::Value::List(items) if depth < 8 => {
+                1 + items.iter().map(|x| values(x, depth + 1)).sum::<usize>()
+            }
+            ifcforge_step::Value::List(items) => 1 + items.len(),
+            ifcforge_step::Value::Typed(_, inner) => 1 + values(inner, depth + 1),
+            _ => 1,
+        }
+    }
+    body.records()
+        .iter()
+        .map(|r| 1 + r.params.iter().map(|p| values(p, 0)).sum::<usize>())
+        .sum()
+}
+
 /// Inserts into a bounded cache.
 fn remember<K: std::hash::Hash + Eq, V>(cache: &RefCell<HashMap<K, V>>, k: K, v: V) {
     let mut c = cache.borrow_mut();
@@ -51,8 +73,11 @@ pub struct Ifc<'m> {
     /// Entities by name (upper case).
     entity_ids: RefCell<HashMap<String, Option<EntityId>>>,
     subtypes: RefCell<HashMap<(EntityId, EntityId), bool>>,
-    /// Decoded instances, recently used.
+    /// Decoded instances, recently used, and their total weight (values
+    /// held): bounded by weight, since one point list may hold a million
+    /// values.
     insts: RefCell<HashMap<u64, Rc<Instance>>>,
+    insts_weight: std::cell::Cell<usize>,
     inverse: RefCell<HashMap<u64, Rc<Vec<u64>>>>,
     contexts: RefCell<HashMap<u64, Rc<Vec<u64>>>>,
     length_unit: OnceCell<f64>,
@@ -69,6 +94,7 @@ impl<'m> Ifc<'m> {
             entity_ids: RefCell::default(),
             subtypes: RefCell::default(),
             insts: RefCell::default(),
+            insts_weight: std::cell::Cell::new(0),
             inverse: RefCell::default(),
             contexts: RefCell::default(),
             length_unit: OnceCell::new(),
@@ -121,7 +147,18 @@ impl<'m> Ifc<'m> {
             return Some(i.clone());
         }
         let i = Rc::new(self.model.instance(id).ok()?);
-        remember(&self.insts, id, i.clone());
+        let w = weight(&i.body);
+        // Larger than the cache: not kept.
+        if w > INSTS_WEIGHT / 4 {
+            return Some(i);
+        }
+        let mut c = self.insts.borrow_mut();
+        if c.len() >= CACHE_LIMIT || self.insts_weight.get() + w > INSTS_WEIGHT {
+            c.clear();
+            self.insts_weight.set(0);
+        }
+        c.insert(id, i.clone());
+        self.insts_weight.set(self.insts_weight.get() + w);
         Some(i)
     }
 

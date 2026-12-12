@@ -2484,7 +2484,7 @@ fn scale(ir: &SchemaIr, v: &mut Value, c: &Conv, s: f64, depth: u32) {
 const GUID_CHARS: &[u8; 64] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$";
 
 /// The 128 bits of a `GlobalId`; a hash of the text when it is not one.
-fn guid_value(s: &str) -> u128 {
+pub(crate) fn guid_value(s: &str) -> u128 {
     let b = s.as_bytes();
     if b.len() == 22 {
         let mut v: u128 = 0;
@@ -2508,7 +2508,7 @@ fn guid_value(s: &str) -> u128 {
     h
 }
 
-fn compress_guid(v: u128) -> String {
+pub(crate) fn compress_guid(v: u128) -> String {
     let mut s = String::with_capacity(22);
     s.push(GUID_CHARS[(v >> 126) as usize] as char);
     for i in 0..21 {
@@ -2524,7 +2524,7 @@ fn mix(mut z: u64) -> u64 {
 }
 
 /// A version 4 UUID made from `seed`.
-fn new_guid(seed: u128) -> u128 {
+pub(crate) fn new_guid(seed: u128) -> u128 {
     let hi = mix((seed >> 64) as u64 ^ 0x5851_F42D_4C95_7F2D);
     let lo = mix(seed as u64 ^ hi.rotate_left(17));
     let v = ((hi as u128) << 64) | lo as u128;

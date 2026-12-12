@@ -101,7 +101,6 @@ impl Rules {
         model: &Model,
         progress: &mut dyn FnMut(u64, u64, &str),
     ) -> Vec<RuleResult> {
-        let ifc = ifc::Ifc::new(model);
         let enabled: Vec<&Feature> = self
             .features
             .iter()
@@ -111,6 +110,9 @@ impl Rules {
         let mut out = Vec::with_capacity(enabled.len());
         for (i, f) in enabled.into_iter().enumerate() {
             progress(i as u64, total, f.code());
+            // A fresh access per rule: its caches, bounded each, do not add
+            // up over the rules.
+            let ifc = ifc::Ifc::new(model);
             out.push(runner::run_feature(&ifc, f, &self.registry));
         }
         progress(total, total, "");

@@ -306,7 +306,12 @@ pub(super) fn thens(d: &mut Defs) {
             let inst = need(inst)?;
             let visited = ctx.visited.as_ref().ok_or("no traversal before this step")?;
             match inst.as_inst() {
-                Some(id) if visited.contains(&id) => none(),
+                Some(id)
+                    if ifcforge_step::Population::position(ctx.ifc.model, id)
+                        .is_some_and(|p| visited.contains(p)) =>
+                {
+                    none()
+                }
                 Some(_) => one(fail(inst.clone(), None, None)),
                 None => Err("the value is not an instance".into()),
             }

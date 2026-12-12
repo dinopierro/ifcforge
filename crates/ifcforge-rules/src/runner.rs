@@ -16,8 +16,6 @@
 //! - A rule is *activated* when a `Then` step runs on at least one value;
 //!   a rule with no activation is not applicable to the model.
 
-use std::collections::HashSet;
-
 use crate::gherkin::{Feature, Step, StepKind};
 use crate::ifc::Ifc;
 use crate::pattern::Args;
@@ -89,7 +87,7 @@ pub struct Ctx<'a, 'm> {
     /// For full stack steps: the indices of the value in the instances.
     pub npath: Vec<usize>,
     /// The instances a traversal from the roots reached.
-    pub visited: Option<HashSet<u64>>,
+    pub visited: Option<Visited>,
     /// The steps of the scenario, for steps that look at the one before.
     pub steps: &'a [Step],
 }
@@ -414,4 +412,35 @@ fn map_then<'a, 'm>(
         return Ok(());
     }
     emit(ctx, items, None)
+}
+
+/// Instances reached, by position in the file: one bit each.
+pub struct Visited {
+    bits: Vec<u64>,
+}
+
+impl Visited {
+    pub fn new(n: usize) -> Self {
+        Visited {
+            bits: vec![0; n.div_ceil(64)],
+        }
+    }
+
+    /// Marks position `p`; false when it was marked already (or is out of
+    /// range).
+    pub fn insert(&mut self, p: usize) -> bool {
+        let Some(w) = self.bits.get_mut(p / 64) else {
+            return false;
+        };
+        let m = 1u64 << (p % 64);
+        let new = *w & m == 0;
+        *w |= m;
+        new
+    }
+
+    pub fn contains(&self, p: usize) -> bool {
+        self.bits
+            .get(p / 64)
+            .is_some_and(|w| w & (1u64 << (p % 64)) != 0)
+    }
 }

@@ -502,19 +502,30 @@ impl Builder<'_, '_, '_> {
             return *r;
         }
         let m = self.ctx.model();
-        let r = if m.entity_info(entity).is_err() {
-            None
-        } else {
-            let kind = |e: &str| subtype_of(m, entity, e);
-            Some(if kind("IfcProject") {
-                Role::Project
-            } else if kind("IfcSpatialElement") || kind("IfcSpatialStructureElement") {
-                Role::Spatial
-            } else if kind("IfcProduct") {
-                Role::Element
-            } else {
-                Role::Other
-            })
+        let r = match m.entity_info(entity) {
+            Err(_) => None,
+            Ok(info) => {
+                let kind = |e: &str| subtype_of(m, entity, e);
+                // A product with mandatory attributes of its own (the axes of
+                // an IfcGrid) cannot be made from IFCX data: read as a proxy,
+                // its class kept.
+                let own_mandatory = info.attributes.iter().any(|a| {
+                    !a.optional
+                        && matches!(a.kind, ifcforge_model::AttributeKind::Explicit(_))
+                        && !a.name.eq_ignore_ascii_case("GlobalId")
+                        && !a.name.eq_ignore_ascii_case("OwnerHistory")
+                        && !subtype_of(m, "IfcElement", &a.entity)
+                });
+                if kind("IfcProject") {
+                    Some(Role::Project)
+                } else if kind("IfcSpatialElement") || kind("IfcSpatialStructureElement") {
+                    Some(Role::Spatial)
+                } else if kind("IfcProduct") {
+                    (!own_mandatory).then_some(Role::Element)
+                } else {
+                    Some(Role::Other)
+                }
+            }
         };
         self.roles.insert(entity.to_string(), r);
         r

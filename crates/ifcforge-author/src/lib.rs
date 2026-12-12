@@ -1152,7 +1152,7 @@ impl<'a> Ctx<'a> {
         if triangles.is_empty() {
             return arg("every triangle repeats a vertex");
         }
-        let closed = spec.closed.unwrap_or_else(|| is_closed(&triangles));
+        let closed = spec.closed.unwrap_or_else(|| is_closed(&triangles, p));
         let u = self.unit;
         if self.exists("IfcTriangulatedFaceSet") && !spec.brep {
             let coords = Value::List(
@@ -1994,16 +1994,36 @@ fn lookup_crs(name: &str) -> Option<ifcforge_crs::Crs> {
     ifcforge_crs::lookup(t)
 }
 
-/// Whether every edge of the triangles is shared by exactly two.
-fn is_closed(triangles: &[[u32; 3]]) -> bool {
+/// Whether every edge of the triangles is shared by exactly two, vertices
+/// at the same position being one (as the buildingSMART rule GEM001
+/// counts them: a mesh whose vertices are repeated for its normals may
+/// still be closed, two closed parts touching along an edge are not).
+fn is_closed(triangles: &[[u32; 3]], positions: &[f64]) -> bool {
+    let mut same: HashMap<[u64; 3], u32> = HashMap::new();
+    let canon: Vec<u32> = positions
+        .chunks_exact(3)
+        .enumerate()
+        .map(|(i, c)| {
+            let key = [c[0], c[1], c[2]].map(|v| (v + 0.0).to_bits());
+            *same.entry(key).or_insert(i as u32)
+        })
+        .collect();
+    let at = |i: u32| canon.get(i as usize).copied().unwrap_or(i);
+    // Each oriented edge once, its opposite once: every edge shared by two
+    // triangles of consistent orientation.
     let mut edges: HashMap<(u32, u32), u32> = HashMap::with_capacity(triangles.len() * 3);
     for t in triangles {
         for k in 0..3 {
-            let (a, b) = (t[k], t[(k + 1) % 3]);
-            *edges.entry((a.min(b), a.max(b))).or_default() += 1;
+            let (a, b) = (at(t[k]), at(t[(k + 1) % 3]));
+            if a == b {
+                return false;
+            }
+            *edges.entry((a, b)).or_default() += 1;
         }
     }
-    edges.values().all(|&c| c == 2)
+    edges
+        .iter()
+        .all(|(&(a, b), &c)| c == 1 && edges.get(&(b, a)) == Some(&1))
 }
 
 fn parse<T: for<'de> Deserialize<'de>>(op: &str, json: &str) -> Result<T> {

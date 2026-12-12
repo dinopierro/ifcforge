@@ -589,6 +589,8 @@ enum How {
     Transform(String),
     /// Removed: its data goes into the values that referenced it.
     Absorbed,
+    /// Became the subtype its type object names (a table `specialize`).
+    Specialized,
 }
 
 #[derive(Debug, Clone)]
@@ -702,6 +704,10 @@ pub(crate) struct Migrator<'a> {
     firsts: HashMap<String, Option<u64>>,
     /// Placements and shapes of removed products, removed with them.
     orphans: std::collections::HashSet<u64>,
+    /// Objects typed by a type object that names a more specific entity
+    /// of the target (table `specialize`): object → that entity. Built on
+    /// first use.
+    typed: Option<HashMap<u64, EntityId>>,
     /// Instances created while converting the current one, as Part 21
     /// lines (spilled beyond the budget: a large mesh makes many).
     pending: SpillBytes,
@@ -734,6 +740,7 @@ impl<'a> Migrator<'a> {
             plans: HashMap::new(),
             firsts: HashMap::new(),
             orphans: Default::default(),
+            typed: None,
             pending: SpillBytes::new(None, None),
             pending_len: 0,
             budget: options.open.memory_budget.map(|b| (b / 8).max(1 << 16)),
@@ -889,6 +896,10 @@ impl<'a> Migrator<'a> {
                 return (how, Some(e.id));
             }
         }
+        // Inlined even when the target still has it (deprecated there).
+        if let Some(a) = t.inline.get(key) {
+            return (How::Inline(a.clone()), None);
+        }
         if let Some(e) = self.instantiable(key) {
             return (How::Same, Some(e.id));
         }
@@ -929,12 +940,99 @@ impl<'a> Migrator<'a> {
         (How::Dropped, None)
     }
 
+    /// Whether instances of source entity `e` may be specialized by their
+    /// type object.
+    fn specializable(&self, e: EntityId) -> bool {
+        self.table.specialize.iter().any(|a| below(self.s, e, a))
+    }
+
+    /// The objects typed by a type object whose entity, without its `Type`
+    /// suffix, is an entity of the target.
+    fn typed_objects(&mut self) -> HashMap<u64, EntityId> {
+        let mut out = HashMap::new();
+        let rels = self
+            .src
+            .instances_of("IfcRelDefinesByType", true)
+            .unwrap_or_default();
+        for rel in rels {
+            let Ok(Value::Ref(ty)) = self.src.get(rel, "RelatingType") else {
+                continue;
+            };
+            let Some(name) = self.entity_name_of(ty) else {
+                continue;
+            };
+            let name = self.table.entities.get(&name).cloned().unwrap_or(name);
+            let Some(base) = name.strip_suffix("TYPE") else {
+                continue;
+            };
+            let Some(e) = self.instantiable(base) else {
+                continue;
+            };
+            if let Ok(Value::List(objects)) = self.src.get(rel, "RelatedObjects") {
+                for o in objects {
+                    let Value::Ref(o) = o else { continue };
+                    let kind = self
+                        .entity_name_of(o)
+                        .and_then(|n| self.s.entity_by_name(&n).map(|x| x.id));
+                    if kind.is_some_and(|k| self.specializable(k)) {
+                        out.insert(o, e.id);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The plan of `#id` of source entity `name`: the one of its entity,
+    /// or a more specific one its type object names.
+    fn plan_of(&mut self, id: u64, name: &str) -> Rc<Plan> {
+        let p = self.plan(name);
+        if self.table.specialize.is_empty() {
+            return p;
+        }
+        let (Some(se), Some(te)) = (p.src, p.target) else {
+            return p;
+        };
+        if !matches!(
+            p.how,
+            How::Same | How::Renamed | How::Generalized(_) | How::Fallback(_)
+        ) || !self.specializable(se)
+        {
+            return p;
+        }
+        if self.typed.is_none() {
+            self.typed = Some(self.typed_objects());
+        }
+        let Some(&c) = self.typed.as_ref().and_then(|t| t.get(&id)) else {
+            return p;
+        };
+        if c == te || !self.d.is_subtype_of(c, te) {
+            return p;
+        }
+        let key = format!("{}>{}", up(name), up(&self.d.entity(c).name));
+        if let Some(q) = self.plans.get(&key) {
+            return Rc::clone(q);
+        }
+        let q = Rc::new(self.make_plan_to(&up(name), Some(c)));
+        self.plans.insert(key, Rc::clone(&q));
+        q
+    }
+
     fn make_plan(&self, key: &str) -> Plan {
+        self.make_plan_to(key, None)
+    }
+
+    /// The plan of source entity `key`, to `forced` when given (a
+    /// specialization).
+    fn make_plan_to(&self, key: &str, forced: Option<EntityId>) -> Plan {
         let s = self.s;
         let d = self.d;
         let t = self.table;
         let src = s.entity_by_name(key).map(|e| e.id);
-        let (how, target) = self.resolve(key, src);
+        let (how, target) = match forced {
+            Some(f) => (How::Specialized, Some(f)),
+            None => self.resolve(key, src),
+        };
         let mut plan = Plan {
             src,
             how,
@@ -1131,6 +1229,9 @@ impl<'a> Migrator<'a> {
         let (Some(se), Some(te), How::Same) = (p.src, p.target, &p.how) else {
             return None;
         };
+        if self.specializable(se) {
+            return None;
+        }
         let (sl, dl) = (&s.entity(se).layout, &d.entity(te).layout);
         if !s.entity(se).name.eq_ignore_ascii_case(&d.entity(te).name)
             || sl.is_empty()
@@ -1232,6 +1333,18 @@ impl<'a> Migrator<'a> {
                     }
                     _ => false,
                 }
+            }
+            // A string may not fit a narrower one (IfcLabel became
+            // STRING(255) in IFC4): converted one at a time.
+            (TypeRef::String { width: a }, TypeRef::String { width: b }) => {
+                let w = |x: &Option<ifcforge_schema::ir::Width>| match x {
+                    None => i64::MAX,
+                    Some(w) => match w.width {
+                        ifcforge_schema::ir::Bound::Fixed(k) => k,
+                        _ => i64::MAX,
+                    },
+                };
+                w(a) <= w(b)
             }
             (a, b) => {
                 !matches!(a, TypeRef::Defined { .. })
@@ -1388,6 +1501,44 @@ impl<'a> Migrator<'a> {
         )
     }
 
+    /// The value of a table default for an attribute of `#id`.
+    fn default_value(&mut self, dv: &table::Default, _id: u64) -> Value {
+        match dv {
+            table::Default::Value(v) => v.clone(),
+            table::Default::First(e) => self.first_of(e).map_or(Value::Null, Value::Ref),
+        }
+    }
+
+    /// A new instance of `entity` made for `#id`: a GlobalId made from the
+    /// one of `#id` and `salt` (the same at every run) and the owner
+    /// history, when the entity has them, with `values`.
+    pub(crate) fn new_instance(
+        &mut self,
+        entity: &str,
+        id: u64,
+        salt: u128,
+        values: &[(&str, Value)],
+    ) -> Option<u64> {
+        let e = self.d.entity_by_name(entity)?;
+        let has = |n: &str| e.layout.iter().any(|s| s.name.eq_ignore_ascii_case(n));
+        let mut all: Vec<(&str, Value)> = Vec::new();
+        if has("GlobalId") {
+            let seed = match self.src.get(id, "GlobalId") {
+                Ok(Value::String(g)) => crate::federate::guid_value(&g),
+                _ => id as u128,
+            };
+            let g = crate::federate::new_guid(seed ^ salt);
+            all.push(("GlobalId", Value::String(crate::federate::compress_guid(g))));
+        }
+        if has("OwnerHistory") {
+            if let Some(h) = self.first_of("IFCOWNERHISTORY") {
+                all.push(("OwnerHistory", Value::Ref(h)));
+            }
+        }
+        all.extend(values.iter().cloned());
+        self.make(entity, &all)
+    }
+
     // -----------------------------------------------------------------------
     // Instances
     // -----------------------------------------------------------------------
@@ -1396,7 +1547,7 @@ impl<'a> Migrator<'a> {
         self.current = id;
         match body {
             InstanceBody::Simple(r) => {
-                let p = self.plan(&r.name);
+                let p = self.plan_of(id, &r.name);
                 let name = self.display(&r.name);
                 match &p.how {
                     How::Dropped => {
@@ -1526,6 +1677,13 @@ impl<'a> Migrator<'a> {
                 Some(name),
                 Some(&de.name),
             ),
+            How::Specialized => self.note(
+                ChangeKind::EntitySpecialized,
+                name,
+                None,
+                Some(name),
+                Some(&de.name),
+            ),
             How::Generalized(_) => self.note(
                 ChangeKind::EntityGeneralized,
                 name,
@@ -1570,13 +1728,7 @@ impl<'a> Migrator<'a> {
                 From::Star => Value::Derived,
                 From::Unset => Value::Null,
                 From::Default(dv) => {
-                    let v = match dv {
-                        table::Default::Value(v) => v.clone(),
-                        table::Default::First(e) => {
-                            let e = e.clone();
-                            self.first_of(&e).map_or(Value::Null, Value::Ref)
-                        }
-                    };
+                    let v = self.default_value(dv, id);
                     if !matches!(v, Value::Null) {
                         self.note(
                             ChangeKind::DefaultApplied,
@@ -1738,17 +1890,14 @@ impl<'a> Migrator<'a> {
                 }
             }
         }
+        if let Some(what) = self.table.adjust.get(&up(&de.name)).cloned() {
+            transforms::adjust(self, id, &what, &de.name, &de.layout, &mut params);
+        }
         // Mandatory attributes whose value converted to nothing: the
         // table default.
         for (i, dv) in &p.backup {
             if matches!(params[*i], Value::Null) {
-                let v = match dv {
-                    table::Default::Value(v) => v.clone(),
-                    table::Default::First(e) => {
-                        let e = e.clone();
-                        self.first_of(&e).map_or(Value::Null, Value::Ref)
-                    }
-                };
+                let v = self.default_value(dv, id);
                 if !matches!(v, Value::Null) {
                     self.note(
                         ChangeKind::DefaultApplied,
@@ -2023,6 +2172,39 @@ impl<'a> Migrator<'a> {
             name: t.name.clone(),
         });
         let src_name = st.as_ref().map_or(name.to_string(), label);
+        // A string longer than the width of its type in the target (an
+        // IfcLabel of IFC2x3 over 255 characters) takes the wider type of
+        // the table (IfcText) when the SELECT allows it.
+        let renamed = match (inner, d.type_by_name(&renamed)) {
+            (Value::String(text), Some(t)) if select_allows(d, dt, t.id) => {
+                let n = text.chars().count() as i64;
+                let fits = |tid: u32| match ultimate(
+                    d,
+                    &TypeRef::Defined {
+                        id: tid,
+                        name: String::new(),
+                    },
+                ) {
+                    TypeRef::String { width: None } => Some(i64::MAX),
+                    TypeRef::String { width: Some(w) } => match w.width {
+                        ifcforge_schema::ir::Bound::Fixed(k) => Some(k),
+                        _ => Some(i64::MAX),
+                    },
+                    _ => None,
+                };
+                if fits(t.id).is_some_and(|w| w < n) {
+                    let wider = self.table.wider.get(&up(&t.name)).and_then(|w| {
+                        let wt = d.type_by_name(w)?;
+                        (select_allows(d, dt, wt.id) && fits(wt.id).is_some_and(|x| x >= n))
+                            .then(|| up(&wt.name))
+                    });
+                    wider.unwrap_or(renamed)
+                } else {
+                    renamed
+                }
+            }
+            _ => renamed,
+        };
         match d.type_by_name(&renamed) {
             Some(t) if select_allows(d, dt, t.id) => {
                 let target = TypeRef::Defined {
@@ -2072,6 +2254,18 @@ impl<'a> Migrator<'a> {
             TypeRef::Boolean if item == "T" || item == "F" => Some(Value::Enumeration(item)),
             TypeRef::Logical if item == "T" || item == "F" || item == "U" => {
                 Some(Value::Enumeration(item))
+            }
+            // An enumeration became a string (IfcCurrencyEnum → IfcLabel):
+            // the item as text.
+            TypeRef::String { .. } => {
+                self.note(
+                    ChangeKind::ValueConverted,
+                    &site.entity,
+                    Some(&site.attribute),
+                    Some(&st.map_or("an enumeration".into(), label)),
+                    Some(&label(dt)),
+                );
+                Some(Value::String(item))
             }
             TypeRef::Defined { id, name } => {
                 let Underlying::Enumeration { all_items, .. } = &d.defined_type(*id).underlying

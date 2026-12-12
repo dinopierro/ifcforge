@@ -26,6 +26,13 @@
 //! transform IfcEntity NAME                   a built-in conversion (see transforms.rs)
 //! absorbed  IfcEntity                        removed, its data being written into the
 //!                                            values that reference it (by a conversion)
+//! specialize IfcAncestor                     instances below IfcAncestor typed by an IfcXType
+//!                                            (IfcRelDefinesByType) become IfcX when the target
+//!                                            has it below the entity they would become
+//! wider     IfcType IfcWider                 a string too long for IfcType (a width the target
+//!                                            adds) becomes IfcWider where a SELECT allows it
+//! adjust    IfcEntity NAME                   a built-in correction of the converted
+//!                                            instances (see transforms.rs)
 //! ```
 //!
 //! Names are case-insensitive; `#` starts a comment.
@@ -53,6 +60,11 @@ pub struct Table {
     pub wraps: Vec<(String, String, String, String)>,
     pub transforms: HashMap<String, String>,
     pub absorbed: Vec<String>,
+    pub specialize: Vec<String>,
+    /// Defined type → the wider one for strings that do not fit.
+    pub wider: HashMap<String, String>,
+    /// Entity → built-in correction.
+    pub adjust: HashMap<String, String>,
 }
 
 /// A default value.
@@ -164,6 +176,13 @@ impl Table {
                 ["absorbed", e] => t.absorbed.push(up(e)),
                 ["transform", e, what] => {
                     t.transforms.insert(up(e), what.to_ascii_lowercase());
+                }
+                ["specialize", e] => t.specialize.push(up(e)),
+                ["wider", a, b] => {
+                    t.wider.insert(up(a), up(b));
+                }
+                ["adjust", e, what] => {
+                    t.adjust.insert(up(e), what.to_ascii_lowercase());
                 }
                 _ => return Err(bad()),
             }

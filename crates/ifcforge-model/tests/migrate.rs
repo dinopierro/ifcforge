@@ -117,6 +117,21 @@ fn built_in_tables_name_what_exists() {
                 bad.push(format!("source entity {e}"));
             }
         }
+        for e in &t.specialize {
+            if !src(e) {
+                bad.push(format!("specialize {e}"));
+            }
+        }
+        for (e, what) in &t.adjust {
+            if !dst(e) || !["true-north-2d", "virtual-element"].contains(&what.as_str()) {
+                bad.push(format!("adjust {e} {what}"));
+            }
+        }
+        for (a, b) in &t.wider {
+            if s.type_by_name(a).is_none() || d.type_by_name(b).is_none() {
+                bad.push(format!("wider {a} {b}"));
+            }
+        }
         for (e, a, w, inner) in &t.wraps {
             if !has_attribute(&d, e, a) || !has_attribute(&d, w, inner) {
                 bad.push(format!("wrap {e}.{a} {w} {inner}"));
@@ -284,4 +299,123 @@ fn ifc4x4_comes_down_to_ifc4x3() {
         text.contains("'IfcTunnel'") || text.contains("'IFCTUNNEL'"),
         "{text}"
     );
+}
+
+/// An IFC2x3 file with what IFC4 deprecates or requires otherwise.
+const IFC2X3_CHANGES: &str = r#"ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');
+FILE_NAME('changes.ifc','2026-12-12T00:00:00',(''),(''),'ifcforge','ifcforge','');
+FILE_SCHEMA(('IFC2X3'));
+ENDSEC;
+DATA;
+#1=IFCPERSON($,'Doe',$,$,$,$,$,$);
+#2=IFCORGANIZATION($,'ifcforge',$,$,$);
+#3=IFCPERSONANDORGANIZATION(#1,#2,$);
+#4=IFCAPPLICATION(#2,'1','ifcforge','ifcforge');
+#5=IFCOWNERHISTORY(#3,#4,$,.NOCHANGE.,$,$,$,0);
+#6=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#7=IFCMONETARYUNIT(.EUR.);
+#8=IFCUNITASSIGNMENT((#6,#7));
+#9=IFCCARTESIANPOINT((0.,0.,0.));
+#10=IFCAXIS2PLACEMENT3D(#9,$,$);
+#11=IFCDIRECTION((0.,1.,0.));
+#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#10,#11);
+#13=IFCPROJECT('2u$7jFyl1EYQ8iv9kpXBYm',#5,'Project',$,$,$,$,(#12),#8);
+#14=IFCLOCALPLACEMENT($,#10);
+#15=IFCSITE('0YvctVUKr0kugbFTf53O9L',#5,'Site',$,$,#14,$,$,.ELEMENT.,$,$,$,$,$);
+#16=IFCLOCALPLACEMENT(#14,#10);
+#17=IFCBUILDING('2FCZDorxHDT8NI01kdXi8P',#5,'Building',$,$,#16,$,$,.ELEMENT.,$,$,$);
+#18=IFCLOCALPLACEMENT(#16,#10);
+#19=IFCBUILDINGSTOREY('0DWgwt6o1FOx7466fPk$jl',#5,'Storey',$,$,#18,$,$,.ELEMENT.,0.);
+#20=IFCRELAGGREGATES('1Kx8n4Szj7QhqqnRV7YQXz',#5,$,$,#13,(#15));
+#21=IFCRELAGGREGATES('2Kx8n4Szj7QhqqnRV7YQXz',#5,$,$,#15,(#17));
+#22=IFCRELAGGREGATES('3Kx8n4Szj7QhqqnRV7YQXz',#5,$,$,#17,(#19));
+#23=IFCLOCALPLACEMENT(#18,#10);
+#24=IFCSPACE('1Q8y5S6lz3d9ijkW$yMTJw',#5,'Space',$,$,#23,$,$,.ELEMENT.,.INTERNAL.,$);
+#25=IFCRELAGGREGATES('0Lx8n4Szj7QhqqnRV7YQXz',#5,$,$,#19,(#24));
+#26=IFCRELSPACEBOUNDARY('3Ym$v9Re95Ixz7nZVHC5Vo',#5,$,$,#24,$,$,.VIRTUAL.,.INTERNAL.);
+#27=IFCDOORSTYLE('2Rm$v9Re95Ixz7nZVHC5Vo',#5,'Door style',$,$,$,$,$,.SINGLE_SWING_LEFT.,.WOOD.,.F.,.F.);
+#28=IFCLOCALPLACEMENT(#18,#10);
+#29=IFCDOOR('1Rm$v9Re95Ixz7nZVHC5Vo',#5,'Door',$,$,#28,$,$,1.,1.);
+#30=IFCRELDEFINESBYTYPE('0Rm$v9Re95Ixz7nZVHC5Vo',#5,$,$,(#29),#27);
+#31=IFCPIPESEGMENTTYPE('3Rm$v9Re95Ixz7nZVHC5Vo',#5,'Pipe',$,$,$,$,$,$,.RIGIDSEGMENT.);
+#32=IFCLOCALPLACEMENT(#18,#10);
+#33=IFCFLOWSEGMENT('1Sm$v9Re95Ixz7nZVHC5Vo',#5,'Pipe run',$,$,#32,$,$);
+#34=IFCRELDEFINESBYTYPE('0Sm$v9Re95Ixz7nZVHC5Vo',#5,$,$,(#33),#31);
+#35=IFCRELCONTAINEDINSPATIALSTRUCTURE('2Sm$v9Re95Ixz7nZVHC5Vo',#5,$,$,(#29,#33),#19);
+#36=IFCCOLOURRGB($,1.,0.,0.);
+#37=IFCSURFACESTYLESHADING(#36);
+#38=IFCSURFACESTYLE('Red',.BOTH.,(#37));
+#39=IFCPRESENTATIONSTYLEASSIGNMENT((#38));
+#40=IFCSTYLEDITEM($,(#39),'Style');
+#41=IFCPROPERTYSINGLEVALUE('Note',$,IFCLABEL('LONG'),$);
+#42=IFCPROPERTYSET('3Sm$v9Re95Ixz7nZVHC5Vo',#5,'Notes',$,(#41));
+#43=IFCRELDEFINESBYPROPERTIES('1Tm$v9Re95Ixz7nZVHC5Vo',#5,$,$,(#29),#42);
+ENDSEC;
+END-ISO-10303-21;
+"#;
+
+#[test]
+fn ifc2x3_becomes_what_ifc4_requires() {
+    let Some(mut lib) = library() else { return };
+    let text = IFC2X3_CHANGES.replace("'LONG'", &format!("'{}'", "L".repeat(300)));
+    let model = Model::open_source(
+        Box::new(text.into_bytes()),
+        &mut lib,
+        OpenOptions::default(),
+    )
+    .unwrap();
+    let lib = std::cell::RefCell::new(lib);
+    let mut provide = |id: &str| -> Result<Rc<SchemaIr>, ModelError> { lib.borrow_mut().by_id(id) };
+    let (out, report) = migrate::migrate(
+        &model,
+        "IFC4_ADD2_TC1",
+        &mut provide,
+        &MigrateOptions::new(),
+    )
+    .unwrap();
+    let v = out.validate(true).unwrap();
+    assert!(
+        v.is_valid(),
+        "{:?}\n{}",
+        v.instances
+            .diagnostics
+            .list
+            .iter()
+            .take(5)
+            .collect::<Vec<_>>(),
+        report.to_json()
+    );
+    let n = |e: &str| out.instances_of(e, false).unwrap().len();
+    // Styles became types, generic elements what their type names.
+    assert_eq!(n("IfcDoorType"), 1);
+    assert_eq!(n("IfcDoorStyle"), 0);
+    assert_eq!(n("IfcPipeSegment"), 1);
+    assert_eq!(n("IfcFlowSegment"), 0);
+    assert_eq!(n("IfcPresentationStyleAssignment"), 0);
+    // The virtual boundary has its element, contained in the space.
+    assert_eq!(n("IfcVirtualElement"), 1);
+    let v = out.instances_of("IfcVirtualElement", false).unwrap()[0];
+    let rel = out
+        .query()
+        .used_in(v, "IfcRelContainedInSpatialStructure.RelatedElements")
+        .unwrap();
+    assert_eq!(rel.len(), 1);
+    assert_eq!(
+        out.get(rel[0], "RelatingStructure").unwrap(),
+        ifcforge_step::Value::Ref(24)
+    );
+    let step = String::from_utf8(out.write_step(Vec::new()).unwrap()).unwrap();
+    // The currency as text, the long label as a text, the true north 2D.
+    assert!(step.contains("IFCMONETARYUNIT('EUR')"), "{step}");
+    assert!(step.contains("IFCTEXT('LLLL"), "{step}");
+    let north = out.get(12, "TrueNorth").unwrap();
+    let ifcforge_step::Value::Ref(d) = north else {
+        panic!("{north:?}")
+    };
+    let ifcforge_step::Value::List(r) = out.get(d, "DirectionRatios").unwrap() else {
+        panic!()
+    };
+    assert_eq!(r.len(), 2);
 }

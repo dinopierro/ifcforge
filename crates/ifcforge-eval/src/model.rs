@@ -20,6 +20,29 @@ use crate::val::{Agg, AggKind, Val};
 /// Decoded instances kept at most.
 const CACHE_LIMIT: usize = 1 << 14;
 
+/// Values the cache of typed instances holds at most, about (a value
+/// takes some tens of bytes, twice once evaluated); an instance holding
+/// more than a sixteenth of it (a large point list) is not cached.
+const CACHE_WEIGHT: usize = 1 << 20;
+
+/// The values a decoded instance holds, about.
+fn weight(body: &InstanceBody) -> usize {
+    fn values(v: &Value, depth: u32) -> usize {
+        match v {
+            Value::List(items) if depth < 8 => {
+                1 + items.iter().map(|x| values(x, depth + 1)).sum::<usize>()
+            }
+            Value::List(items) => 1 + items.len(),
+            Value::Typed(_, inner) => 1 + values(inner, depth + 1),
+            _ => 1,
+        }
+    }
+    body.records()
+        .iter()
+        .map(|r| 1 + r.params.iter().map(|p| values(p, 0)).sum::<usize>())
+        .sum()
+}
+
 /// Where an explicit attribute value comes from.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum SlotRef {
@@ -79,7 +102,7 @@ type Targets<'f> = dyn FnMut(usize, &[(usize, u8)]) + 'f;
 pub(crate) const NO_SLOT: u8 = u8::MAX;
 
 /// A cached instance and its position.
-type CacheSlot = Option<(usize, Rc<Resolved>)>;
+type CacheSlot = Option<(usize, Rc<Resolved>, usize)>;
 
 /// A file and its schema, as the evaluator sees them.
 #[derive(Debug)]
@@ -90,6 +113,8 @@ pub struct Model<'a, S: ?Sized> {
     closures: Vec<Rc<[EntityId]>>,
     /// Direct-mapped cache of typed instances, by position.
     cache: RefCell<Vec<CacheSlot>>,
+    /// The weight of the cached instances.
+    cached: std::cell::Cell<usize>,
     reverse: OnceCell<Result<Reverse, String>>,
     /// Enumeration items and other short strings, shared.
     strings: RefCell<HashMap<Box<str>, Rc<str>>>,
@@ -144,6 +169,7 @@ impl<'a, S: Population + ?Sized> Model<'a, S> {
             entity_of_type,
             closures,
             cache: RefCell::new(vec![None; file.len().clamp(1, CACHE_LIMIT)]),
+            cached: std::cell::Cell::new(0),
             reverse: OnceCell::new(),
             strings: RefCell::new(HashMap::new()),
             external: file
@@ -247,7 +273,7 @@ impl<'a, S: Population + ?Sized> Model<'a, S> {
         };
         {
             let cache = self.cache.borrow();
-            if let Some(Some((p, r))) = cache.get(pos % cache.len()) {
+            if let Some(Some((p, r, _))) = cache.get(pos % cache.len()) {
                 if *p == pos {
                     return Ok(r.clone());
                 }
@@ -268,6 +294,7 @@ impl<'a, S: Population + ?Sized> Model<'a, S> {
     ) -> Result<Rc<Resolved>, String> {
         let ir = self.ir;
         let id = inst.id;
+        let w = weight(&inst.body);
         let mut entities = Vec::new();
         let mut attrs = Vec::new();
         match inst.body {
@@ -326,9 +353,17 @@ impl<'a, S: Population + ?Sized> Model<'a, S> {
             all,
             attrs,
         });
-        let mut cache = self.cache.borrow_mut();
-        let n = cache.len();
-        cache[pos % n] = Some((pos, r.clone()));
+        if w <= CACHE_WEIGHT / 16 {
+            let mut cache = self.cache.borrow_mut();
+            let n = cache.len();
+            let slot = &mut cache[pos % n];
+            let freed = slot.as_ref().map_or(0, |s| s.2);
+            let total = self.cached.get() - freed;
+            if total + w <= CACHE_WEIGHT {
+                *slot = Some((pos, r.clone(), w));
+                self.cached.set(total + w);
+            }
+        }
         Ok(r)
     }
 

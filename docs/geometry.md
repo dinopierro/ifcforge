@@ -72,7 +72,7 @@ PNG and JPEG images are passed on as they are; BMP (every bit depth, with RLE an
 Colours come, in this order, from:
 
 1. the style of the representation item (`IfcStyledItem` with `IfcSurfaceStyleShading` or `IfcSurfaceStyleRendering`: surface colour and transparency), including the items of a type's mapped representation;
-2. the product's material (`IfcRelAssociatesMaterial`), through the styled representation of an `IfcMaterial` (`IfcMaterialDefinitionRepresentation`). For a layer, profile or constituent set, a list or a usage, the first material with a colour is used;
+2. the product's material (`IfcRelAssociatesMaterial`), through the styled representation of an `IfcMaterial` (`IfcMaterialDefinitionRepresentation`). For a layer, profile or constituent set, a list or a usage, the first material with a colour is used. A material that no representation styles takes the colour of the surface style of the same name (compared trimmed and ignoring case) when every style of that name gives the same one: IFC does not require this, but some exports (Revit, for a curtain wall's glass) keep the material's style without linking it to anything;
 3. the material of the product's type (`IfcRelDefinesByType`).
 
 Pieces without any colour have none (`null`), and the exports draw them light grey.

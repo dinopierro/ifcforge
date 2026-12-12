@@ -16,7 +16,10 @@ in uint slot;
 in vec2 uv;
 uniform mat4 viewProjection;
 uniform highp usampler2D state;
+uniform vec3 eye;
 out vec3 world;
+// From the eye, per vertex: precise near the eye, where the shading needs it.
+out vec3 rel;
 out vec4 tint;
 out vec2 st;
 out float plain;
@@ -24,6 +27,7 @@ flat out uint id;
 void main() {
   uint s = texelFetch(state, ivec2(int(slot % ${ROW}u), int(slot / ${ROW}u)), 0).r;
   world = position;
+  rel = position - eye;
   id = slot;
   st = uv;
   plain = s == ${SELECTED}u ? 1.0 : 0.0;
@@ -33,12 +37,11 @@ void main() {
 
 const SHADE = `#version 300 es
 precision highp float;
-in vec3 world;
+in vec3 rel;
 in vec4 tint;
 in vec2 st;
 in float plain;
 flat in uint id;
-uniform vec3 eye;
 uniform sampler2D image;
 uniform bool textured;
 uniform bool flat_;
@@ -47,11 +50,11 @@ void main() {
   if (flat_) { outColor = tint; return; }
   // Images are uploaded top row first; IFC texture coordinates have t up.
   vec4 base = textured && plain < 0.5 ? tint * texture(image, vec2(st.x, 1.0 - st.y)) : tint;
-  vec3 n = normalize(cross(dFdx(world), dFdy(world)));
-  if (dot(n, eye - world) < 0.0) n = -n;
+  vec3 n = normalize(cross(dFdx(rel), dFdy(rel)));
+  if (dot(n, -rel) < 0.0) n = -n;
   vec3 light = normalize(vec3(0.35, 0.25, 0.9));
   float diffuse = max(dot(n, light), 0.0);
-  float rim = max(dot(n, normalize(eye - world)), 0.0);
+  float rim = max(dot(n, normalize(-rel)), 0.0);
   float l = 0.38 + 0.45 * diffuse + 0.17 * rim;
   outColor = vec4(base.rgb * l, base.a);
 }`;

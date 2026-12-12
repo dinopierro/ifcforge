@@ -484,8 +484,36 @@ export function describer(model) {
           }
         }
       }
-      if (!found) out.push({ chain: [label(m)], rgb: null, unstyled: true, source: "material" });
+      if (!found) {
+        // As the engine draws it: the surface style named as the material,
+        // when every style of that name gives one colour (not IFC: some
+        // exports keep a material's style without linking it).
+        const named = styleNamed(str(inst(m).a.Name));
+        if (named) for (const c of styleColours(named, [label(m)])) out.push({ ...c, source: "material", byName: true });
+        else out.push({ chain: [label(m)], rgb: null, unstyled: true, source: "material" });
+      }
     }
+  }
+
+  /** Surface styles by trimmed, lower-case name, read once. */
+  let stylesByName = null;
+  function styleNamed(name) {
+    const key = String(name ?? "").trim().toLowerCase();
+    if (!key) return null;
+    if (!stylesByName) {
+      stylesByName = new Map();
+      for (const sid of model.instancesOf("IfcSurfaceStyle")) {
+        const k = String(str(inst(sid).a.Name) ?? "").trim().toLowerCase();
+        if (!k) continue;
+        if (!stylesByName.has(k)) stylesByName.set(k, []);
+        stylesByName.get(k).push(sid);
+      }
+    }
+    const all = stylesByName.get(key);
+    if (!all) return null;
+    const look = (sid) => JSON.stringify(styleColours(sid, []).filter((c) => !c.lines).map((c) => [c.rgb, c.transparency])[0] ?? null);
+    const first = look(all[0]);
+    return first !== "null" && all.every((sid) => look(sid) === first) ? all[0] : null;
   }
 
   function appearance(id, materialRoots) {

@@ -295,7 +295,8 @@ fn advanced_brep_cylinder() {
 }
 
 /// Colours: an item's style first, then the product's material (the first
-/// coloured material of a layer set), then its type's material.
+/// coloured material of a layer set), then its type's material; a material
+/// no representation styles takes the one surface colour named as it.
 #[test]
 fn colours_from_materials_and_types() {
     let Some(mut lib) = library() else { return };
@@ -319,6 +320,12 @@ fn colours_from_materials_and_types() {
         "the item's own style"
     );
     assert_eq!(colour(400), None, "no colour anywhere");
+    assert_eq!(
+        colour(500),
+        Some([0.5, 0.5, 0.5, 0.75]),
+        "the surface style named as the material"
+    );
+    assert_eq!(colour(600), None, "two different styles of that name");
 }
 
 /// A sectioned spine (two 1 x 1 sections 2 m apart), a sectioned surface

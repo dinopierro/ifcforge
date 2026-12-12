@@ -35,6 +35,10 @@ struct Out {
   @location(2) st: vec2f,
   @location(3) @interpolate(flat) id: u32,
   @location(4) @interpolate(flat) plain: u32,
+  // From the eye, per vertex: small near the eye, where the shading needs
+  // it precise (positions in the model's coordinates are large in 32-bit
+  // floats, and their differences between pixels became noise up close).
+  @location(5) rel: vec3f,
 }
 
 fn state(slot: u32) -> u32 {
@@ -45,6 +49,7 @@ fn state(slot: u32) -> u32 {
   var o: Out;
   let s = state(v.slot);
   o.world = v.position;
+  o.rel = v.position - frame.eye.xyz;
   o.id = v.slot;
   o.st = v.uv;
   o.plain = select(0u, 1u, s == ${SELECTED}u);
@@ -57,8 +62,8 @@ fn state(slot: u32) -> u32 {
   // Images are uploaded top row first; IFC texture coordinates have t up.
   let texel = textureSample(image, imageSampler, vec2f(i.st.x, 1.0 - i.st.y));
   let base = select(i.tint * texel, i.tint, i.plain == 1u);
-  var n = normalize(cross(dpdx(i.world), dpdy(i.world)));
-  let toEye = frame.eye.xyz - i.world;
+  var n = normalize(cross(dpdx(i.rel), dpdy(i.rel)));
+  let toEye = -i.rel;
   if (dot(n, toEye) < 0.0) { n = -n; }
   let light = normalize(vec3f(0.35, 0.25, 0.9));
   let diffuse = max(dot(n, light), 0.0);

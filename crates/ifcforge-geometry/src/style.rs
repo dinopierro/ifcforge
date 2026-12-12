@@ -3,12 +3,13 @@
 
 //! Surface colours of representation items (`IfcStyledItem`), of the faces
 //! of tessellated items (`IfcIndexedColourMap`) and of materials
-//! (`IfcMaterialDefinitionRepresentation`).
+//! (`IfcMaterialDefinitionRepresentation`, or else the one surface style
+//! named as the material).
 
 use std::collections::HashMap;
 
 use crate::Engine;
-use crate::access::{Inst, list, number, reference};
+use crate::access::{Inst, list, number, reference, text};
 
 /// A colour with opacity, components in 0..=1.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -91,6 +92,7 @@ impl Engine<'_> {
                 of_material.entry(material).or_insert(c);
             }
         }
+        self.styles_by_name(&ids, &mut of_material);
         let mut map = HashMap::new();
         if of_material.is_empty() {
             return map;
@@ -126,6 +128,52 @@ impl Engine<'_> {
             }
         }
         map
+    }
+
+    /// A material that no representation styles takes the colour of the
+    /// surface style of the same name (compared trimmed and ignoring case)
+    /// when every surface style of that name gives one same colour. Not
+    /// required by IFC: some exports keep a material's style (Revit's
+    /// 'Glass', with its transparency) without linking it to anything.
+    fn styles_by_name(
+        &self,
+        ids: &dyn Fn(&str) -> Vec<u64>,
+        of_material: &mut HashMap<u64, Color>,
+    ) {
+        let r = &self.r;
+        let key = |v: &ifcforge_step::Value| {
+            text(v)
+                .map(|t| t.trim().to_lowercase())
+                .filter(|t| !t.is_empty())
+        };
+        let mut by_name: HashMap<String, Option<Color>> = HashMap::new();
+        for id in ids("IfcSurfaceStyle") {
+            let Ok(s) = r.inst(id) else { continue };
+            let Some(name) = key(r.attr(&s, "Name")) else {
+                continue;
+            };
+            let c = self.styled_item_color(&s);
+            by_name
+                .entry(name)
+                .and_modify(|e| {
+                    if *e != c {
+                        *e = None;
+                    }
+                })
+                .or_insert(c);
+        }
+        if by_name.values().all(Option::is_none) {
+            return;
+        }
+        for id in ids("IfcMaterial") {
+            if of_material.contains_key(&id) {
+                continue;
+            }
+            let Ok(m) = r.inst(id) else { continue };
+            if let Some(Some(c)) = key(r.attr(&m, "Name")).and_then(|n| by_name.get(&n)) {
+                of_material.insert(id, *c);
+            }
+        }
     }
 
     /// The colour of a material definition: a material, or the first

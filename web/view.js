@@ -1385,7 +1385,7 @@ function showSelection(info) {
       } else {
         head.append(el("small", "", c.unstyled ? "no style" : "no colour"));
       }
-      head.append(el("small", "", ` · ${c.source === "material" ? "from the material" : c.kind || "on the geometry"}`));
+      head.append(el("small", "", ` · ${c.source === "material" ? (c.byName ? "from the surface style named as the material (no link in the file)" : "from the material") : c.kind || "on the geometry"}`));
       const way = el("div", "rel-line way");
       c.chain.forEach((p, k) => {
         if (k) way.append(" › ");

@@ -1,6 +1,6 @@
 ISO-10303-21;
 HEADER;
-FILE_DESCRIPTION(('ifcforge test: colours from materials, types and styled items'),'2;1');
+FILE_DESCRIPTION(('ifcforge test: colours from materials, types and styled items, and styles named as materials'),'2;1');
 FILE_NAME('material-colours.ifc','2026-12-10T00:00:00',('ifcforge'),('ifcforge'),'ifcforge','ifcforge','');
 FILE_SCHEMA(('IFC4'));
 ENDSEC;
@@ -60,5 +60,25 @@ DATA;
 #90=IFCRELASSOCIATESMATERIAL('7YvctVUKr0kugbFTf53O9L',$,$,$,(#100,#300),#43);
 #91=IFCRELASSOCIATESMATERIAL('8YvctVUKr0kugbFTf53O9L',$,$,$,(#210),#32);
 #92=IFCRELDEFINESBYTYPE('9YvctVUKr0kugbFTf53O9L',$,$,$,(#200),#210);
+/* Materials no representation styles: a surface style of the same name
+   (linked to nothing) colours 'Steel'; two different ones named 'Wood' say
+   nothing. */
+#110=IFCMATERIAL('Steel',$,$);
+#111=IFCCOLOURRGB($,0.5,0.5,0.5);
+#112=IFCSURFACESTYLERENDERING(#111,0.25,$,$,$,$,$,$,.NOTDEFINED.);
+#113=IFCSURFACESTYLE(' steel ',.BOTH.,(#112));
+#114=IFCMATERIAL('Wood',$,$);
+#115=IFCSURFACESTYLE('Wood',.BOTH.,(#21));
+#116=IFCSURFACESTYLE('Wood',.BOTH.,(#27));
+#120=IFCEXTRUDEDAREASOLID(#15,#11,#16,1.);
+#121=IFCSHAPEREPRESENTATION(#10,'Body','SweptSolid',(#120));
+#122=IFCPRODUCTDEFINITIONSHAPE($,$,(#121));
+#500=IFCBUILDINGELEMENTPROXY('AYvctVUKr0kugbFTf53O9L',$,'Steel',$,$,#53,#122,$,$);
+#130=IFCEXTRUDEDAREASOLID(#15,#11,#16,1.);
+#131=IFCSHAPEREPRESENTATION(#10,'Body','SweptSolid',(#130));
+#132=IFCPRODUCTDEFINITIONSHAPE($,$,(#131));
+#600=IFCBUILDINGELEMENTPROXY('BYvctVUKr0kugbFTf53O9L',$,'Wood',$,$,#53,#132,$,$);
+#93=IFCRELASSOCIATESMATERIAL('CYvctVUKr0kugbFTf53O9L',$,$,$,(#500),#110);
+#94=IFCRELASSOCIATESMATERIAL('DYvctVUKr0kugbFTf53O9L',$,$,$,(#600),#114);
 ENDSEC;
 END-ISO-10303-21;

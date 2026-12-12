@@ -152,6 +152,8 @@ Migration converts every instance using the two schemas and the built-in tables 
 
 Every sample migrates into a model that is valid against the target schema and its rules, except one IFC4 road migrated to IFC4.3, which IFC4.3 rejects because its surface features are not attached to an element; the file does not say which element they belong to, and the report says so.
 
+The result also meets what the target version requires beyond its schema: what it deprecates (buildingSMART rule IFC102) and its standard property sets (PSE001) follow the target version, and a conversion adds no failure of the buildingSMART rules to those of its source. The four Duplex models of buildingSMART (IFC2x3, 790,000 instances), each and federated, are converted to IFC4, IFC4.3 and IFC2x and back to check it (see [the model runtime](model.md#migrating-between-schema-versions)).
+
 ## Limits of the formats
 
 These come from the formats, not from ifcforge, and none of them concerns valid IFC2x3, IFC4 or IFC4.3 data:

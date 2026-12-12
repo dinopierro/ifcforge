@@ -6,9 +6,9 @@ Open-source SDK and toolset for openBIM, built on the buildingSMART standards: I
 
 ## Check an IFC file now
 
-The first tools read and validate IFC files in every exchange format (STEP `.ifc`, `.ifcXML`, `.ifcZIP`), within a memory budget you choose, showing the progress of each step, and write a detailed report of everything read and checked:
+The first tools read and validate IFC files in every exchange format (STEP `.ifc`, `.ifcXML`, `.ifcZIP`, and IFC5 `.ifcx`, checked as IFC4.3), within a memory budget you choose, showing the progress of each step, and write a detailed report of everything read and checked:
 
-- **Console application** for macOS, Windows and Linux: download it from the [latest release](https://github.com/dinopierro/ifcforge/releases/latest) and run `ifcforge check model.ifc`, or `ifcforge convert model.ifc model.ifcZIP` to convert between STEP, ifcXML and ifcZIP, and between IFC2x3, IFC4 and IFC4.3 with a report of what changed (`--schema IFC4`). See [docs/console.md](docs/console.md).
+- **Console application** for macOS, Windows and Linux: download it from the [latest release](https://github.com/dinopierro/ifcforge/releases/latest) and run `ifcforge check model.ifc`, or `ifcforge convert model.ifc model.ifcZIP` to convert between STEP, ifcXML, ifcZIP and IFC5 (IFCX), and between every IFC version from IFC 1.5.1 to IFC4.4 with a report of what changed (`--schema IFC4`), the result meeting what the target version requires, standard property sets included; `ifcforge federate` merges several models of one project into one. See [docs/console.md](docs/console.md).
 - **Web application** (WebAssembly): **[open it now](https://dinopierro.github.io/ifcforge/)**, on a computer, tablet or phone. The file is checked or converted in the browser and never uploaded. See [docs/web.md](docs/web.md).
 
 Both produce the same [report](docs/report.md) (HTML and JSON): the exact schema release, every check performed or not applicable and why, every rule of the schema, the problems with their lines, and the verdict. [docs/testing.md](docs/testing.md) explains how to check files on every platform and with different memory budgets; [docs/formats.md](docs/formats.md) how each format is read.
@@ -36,7 +36,7 @@ ifcforge aims to cover the openBIM standards published by [buildingSMART Interna
 
 | Standard | Scope | Status |
 |---|---|---|
-| **IFC 2x3 / IFC 4 / IFC 4.3** (ISO 16739-1:2024) | Parse, author, validate STEP (`.ifc`), XML (`.ifcXML`) and zipped (`.ifcZIP`) models | Reading, validation, editing and writing ✅ |
+| **IFC 2x3 / IFC 4 / IFC 4.3** (ISO 16739-1:2024) | Parse, author, validate STEP (`.ifc`), XML (`.ifcXML`) and zipped (`.ifcZIP`) models | Reading, validation, editing and writing; conversion between every version ✅ |
 | **Validation Service rules** | The normative rules of the buildingSMART Validation Service (`ifc-gherkin-rules`) | Run natively ✅ ([rules](docs/rules.md)) |
 | **IDS 1.0** | Information Delivery Specification: author and check requirements | Planned |
 | **BCF 2.1 / 3.0** | BIM Collaboration Format: file-based (`.bcfzip`) and BCF API | Planned |

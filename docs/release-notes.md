@@ -1,10 +1,26 @@
-ifcforge 0.5.1 fixes the download progress of the 3D viewer, which could show more than 100%. Version 0.5.0 federates models: several IFC files of one project — architecture, structure, services — merged into one model, shown in the 3D viewer and saved as a single IFC file, with what is the same in several models — by `GlobalId`, name, place or geometry — written once with the data of each; the viewer also shows the spatial structure as a tree.
+ifcforge 0.6.0 converts models between every IFC version, from IFC 1.5.1 to the IFC4.4 previews, so that the result meets what the target version requires, standard property sets included; it writes and reads IFC5 (IFCX), the JSON format of the IFC5 alpha; federation places models georeferenced differently; and the 3D viewer saves the model shown in any format and version.
 
-## Fixed in 0.5.1
+## New in 0.6.0
+
+- **Conversion between every IFC version**: IFC2x2 (with IFC 1.5.1, 2.0 and 2x) and IFC4.4 join IFC2x3, IFC4 and IFC4.3, up and down. The result meets what the target version requires, not only its schema: from IFC2x3 to IFC4, door and window styles become types, generic distribution elements the entity their type names, material lists constituent sets; from IFC4 to IFC4.3, what IFC4.3 deprecates (buildingSMART rule IFC102) goes into the attributes and property sets that replace it; down to IFC2x3, styles are grouped in one assignment, a currency becomes its enumeration item again, nested ports are connected to their elements and a placement shared by several products is copied for each; down to IFC2x, surface styles, port connections and decompositions follow IFC2x. An enumeration item the target lacks becomes `USERDEFINED` with the item kept. The four Duplex models (IFC2x3, 790,000 instances) convert to IFC4, IFC4.3 and IFC2x and back with no schema error and no rule failure their source does not have. See [migrating between schema versions](https://github.com/dinopierro/ifcforge/blob/main/docs/model.md#migrating-between-schema-versions).
+- **Standard property sets follow the version written**, in both directions between IFC2x3, IFC4 and IFC4.3, as the property set definitions of the buildingSMART rules (PSE001) say: renamed properties take their new name, a value whose type changed takes the new type when it meets that type's rules, and properties or sets no longer standard move to sets named without `Pset_`. A converted model has the PSE001 results of its source.
+- **IFC5 (IFCX)**: any model written as IFCX — the object tree, classes, attributes, properties and quantities in SI units, placements, meshes from the geometry engine, types, materials, colours and classifications — and IFCX files read back, several of them as layers of one model, as an IFC4.3 model. `ifcforge check` and the web application check an IFCX file as IFC4.3. Reading streams the file: a 425 MB file converts with 139 MB of memory. In the console (`convert` to and from `.ifcx`), the C API, the bindings and the web application. See [IFC5 (IFCX)](https://github.com/dinopierro/ifcforge/blob/main/docs/ifcx.md).
+- **Federation of models georeferenced differently**: a model whose map conversion differs from the base's (another origin, rotation or height) is brought into the base's coordinates; matching by place and by shape compares there too. The ten models of the buildingSMART sample scene, whose buildings are rotated by 30 degrees from the infrastructure, now fit together.
+- **Viewer**: *Save as* writes the model shown in any format (STEP, ifcXML, ifcZIP, IFCX) and any IFC version; orbit about the point where the drag starts and zoom to the point under the pointer or between the fingers, so long models (roads, railways) stay usable. See [the web application](https://github.com/dinopierro/ifcforge/blob/main/docs/web.md#view-a-file-in-3d).
+- **buildingSMART rules**: MPD001 now runs fully. PSE001 reads the 63 rows of the IFC2x3 and IFC4 property set definitions that the validation service itself cannot read (Pset_BeamCommon, Pset_RoofCommon and others), and its note names them; the fix has been proposed upstream.
+
+### Fixed in 0.6.0
+
+- `ifcforge check` on large files: the caches of the rules and of the evaluator are bounded by the memory budget, and rule results beyond `--max` are counted, not kept. A 182 MB IFC4.3 file checked with a 256 MB budget peaked at 893 MB and now at 268 MB, in the same time.
+- Strings were copied unchecked into a narrower type of the target version; a label over 255 characters now becomes a text.
+
+## In 0.5
+
+ifcforge 0.5.0 federated models: several IFC files of one project merged into one model, shown in the 3D viewer and saved as a single IFC file; 0.5.1 fixed the download progress of the viewer.
+
+### Fixed in 0.5.1
 
 - The 3D viewer and `<ifc-viewer>` showed the download of a model from an address at up to 500% (the demo model of the home page, for example): a server that compresses the transfer announces the compressed size, and the bytes counted are those decompressed. The size is now taken as unknown in that case, and the progress shows the MiB received.
-
-## In 0.5.0
 
 ### New in 0.5.0
 

@@ -11,8 +11,8 @@
 // placed in the scene's coordinates, and a small cross at each light. The
 // model stays open to answer questions about picked products.
 
-import { IFCZIP, STEP, openSpill } from "./ifcforge.mjs?v=__BUILD__";
-import { engine, reset, schemasFor, start, step } from "./engine.js?v=__BUILD__";
+import { IFCX, IFCXML, IFCZIP, IFCZIP_XML, STEP, openSpill } from "./ifcforge.mjs?v=__BUILD__";
+import { engine, reset, schemaText, schemasFor, start, step } from "./engine.js?v=__BUILD__";
 import { describer } from "./describe.js?v=__BUILD__";
 
 // Vertices per batch: large enough for few draw calls, small enough to
@@ -23,6 +23,12 @@ const TEXTURED_BATCH = 1 << 16;
 
 let model = null;
 let spill = null;
+// The schemas given to the model's library, and its memory budget: saving
+// in another version adds the schemas it needs.
+let loaded = new Set();
+let budget = 0;
+// The registry id of the model's schema (the base's for a federation).
+let schemaId = "";
 // The models federated into `model`, freed with it.
 let sources = [];
 
@@ -149,6 +155,18 @@ function needed(registry, declared) {
   return ids;
 }
 
+/// The IFCX version a file declares ("ifcx_alpha"), "" for IFCX without
+/// one, null for another format: from its first bytes.
+async function ifcxVersion(file) {
+  try {
+    const head = new TextDecoder().decode(await file.slice(0, 65536).arrayBuffer()).replace(/^\uFEFF/, "").trimStart();
+    if (!head.startsWith("{") || !/"ifcx|ifcx_/i.test(head)) return null;
+    return head.match(/"ifcxVersion"\s*:\s*"([^"]*)"/)?.[1] ?? "";
+  } catch {
+    return null;
+  }
+}
+
 async function open(files, options) {
   await release();
   const ifc = await start();
@@ -162,7 +180,10 @@ async function open(files, options) {
     }
   }
   step("identify", 1, 1, `schema ${[...new Set(declared)].join(", ")}`);
-  const schemas = await schemasFor(needed(ifc.registry(), declared));
+  const firstNeeded = needed(ifc.registry(), declared);
+  const schemas = await schemasFor(firstNeeded);
+  loaded = new Set(firstNeeded);
+  schemaId = declared[0];
   step("storage", 0, 0, "opening a private file (OPFS) for data beyond the memory budget");
   try {
     spill = await openSpill();
@@ -173,9 +194,14 @@ async function open(files, options) {
     step("storage", 1, 1, "not available: everything stays in memory");
   }
   const memoryBudget = options.memory_mib ? options.memory_mib * 1024 * 1024 : 0;
+  budget = memoryBudget;
   let federation = null;
   if (files.length === 1) {
     model = ifc.open(files[0], schemas, { memoryBudget, progress: engine });
+  } else if (options.layers) {
+    // IFC5 (IFCX) layers composed into one model, the first the weakest.
+    step("load", 0, 0, `composing ${files.length} IFCX layers`);
+    model = ifc.openLayers(files, schemas, { memoryBudget, progress: engine });
   } else {
     // Several models of one project: merged into one, the first being the
     // base; the merged model is what is shown, described and saved.
@@ -196,10 +222,14 @@ async function open(files, options) {
     for (const m of sources) m.free();
     sources = [];
   }
-  const file = { name: files.length === 1 ? files[0].name : `${files[0].name} + ${files.length - 1} more` };
+  const file = { name: files.length === 1 ? files[0].name : options.layers ? `${files.map((f) => f.name).join(" + ")} (layers)` : `${files[0].name} + ${files.length - 1} more` };
   const geometry = { coordinates: options.coordinates || "map", openings: options.openings !== false, spaces: !!options.spaces, drawings: options.drawings !== false };
   const location = model.location(geometry);
-  postMessage({ type: "model", name: file.name, schema: model.schema, instances: model.count, location, version: ifc.version, federation });
+  const versions = await Promise.all(files.map(ifcxVersion));
+  const ifcx = [...new Set(versions.filter((v) => v !== null))];
+  const onlyIfcx = versions.every((v) => v !== null);
+  const registry = ifc.registry().map((e) => ({ id: e.id, release: e.release, status: e.status, generation: e.generation_index }));
+  postMessage({ type: "model", name: file.name, schema: model.schema, schemaId, registry, ifcx: ifcx.length ? ifcx : null, onlyIfcx, instances: model.count, location, version: ifc.version, federation });
 
   const opaque = new Batch(false);
   const clear = new Batch(true);
@@ -390,28 +420,61 @@ async function open(files, options) {
 }
 
 /// Writes the model shown (federated or not) to a private file (OPFS) and
-/// hands it to the page to download.
-async function save(name, format) {
+/// hands it to the page to download: in `format`, and migrated to `target`
+/// first when another IFC version is asked (IFC5 takes the classes of
+/// IFC4.3, so an earlier model goes to IFC4.3).
+async function save(name, format, target) {
   if (!model) throw new Error("no model to save");
   const ifc = await start();
-  const zip = format === "ifczip";
-  const root = await navigator.storage.getDirectory();
-  const entry = `ifcforge-save-${name}`;
-  for await (const [n] of root.entries()) {
-    if (n.startsWith("ifcforge-save-")) await root.removeEntry(n).catch(() => {});
+  const FORMATS = { step: STEP, ifcxml: IFCXML, ifczip: IFCZIP, "ifczip-xml": IFCZIP_XML, ifcx: IFCX };
+  const code = FORMATS[format] ?? STEP;
+  const registry = ifc.registry();
+  const gen = (id) => registry.find((e) => e.id === id)?.generation_index ?? -1;
+  const ownId = schemaId || model.schema;
+  if (format === "ifcx" && gen(target || ownId) < gen("IFC4X3_ADD2")) target = "IFC4X3_ADD2";
+  let out = model;
+  let migrated = null;
+  let migration = null;
+  try {
+    if (target && target !== ownId) {
+      for (const id of needed(registry, [ownId, target])) {
+        if (loaded.has(id)) continue;
+        const entry = registry.find((e) => e.id === id);
+        if (!entry) throw new Error(`${id} is not a registered schema`);
+        const text = await schemaText(entry);
+        step("schema-load", 0, 0, `${id}: compiling`);
+        model.schemas.addText(id, text);
+        step("schema-load", 1, 1, "");
+        loaded.add(id);
+      }
+      const m = model.migrate(target, { memoryBudget: budget, progress: engine });
+      migrated = m.model;
+      out = migrated;
+      migration = { source: ownId, target, verdict: m.report?.verdict ?? null, losses: m.report?.losses ?? 0 };
+    }
+    const root = await navigator.storage.getDirectory();
+    const entry = `ifcforge-save-${name}`;
+    for await (const [n] of root.entries()) {
+      if (n.startsWith("ifcforge-save-")) await root.removeEntry(n).catch(() => {});
+    }
+    const handle = await root.getFileHandle(entry, { create: true });
+    const sync = await handle.createSyncAccessHandle();
+    sync.truncate(0);
+    let at = 0;
+    try {
+      out.writeTo(code, (chunk) => {
+        let done = 0;
+        while (done < chunk.length) done += sync.write(chunk.subarray(done), { at: at + done });
+        at += chunk.length;
+      }, { progress: engine });
+      sync.flush();
+    } finally {
+      sync.close();
+    }
+    postMessage({ type: "saved", name, file: await handle.getFile(), migration });
+  } finally {
+    migrated?.free();
   }
-  const handle = await root.getFileHandle(entry, { create: true });
-  const sync = await handle.createSyncAccessHandle();
-  sync.truncate(0);
-  let at = 0;
-  model.writeTo(zip ? IFCZIP : STEP, (chunk) => {
-    let done = 0;
-    while (done < chunk.length) done += sync.write(chunk.subarray(done), { at: at + done });
-    at += chunk.length;
-  }, { progress: engine });
-  sync.flush();
-  sync.close();
-  postMessage({ type: "saved", name, file: await handle.getFile() });
 }
 
 /// What the page shows about a picked product (describe.js), with a
@@ -433,7 +496,7 @@ onmessage = async (event) => {
       await open(msg.files ?? [msg.file], msg.options);
     } else if (msg.type === "save") {
       // A failed save leaves the model shown as it is.
-      await save(msg.name, msg.format).catch((e) => postMessage({ type: "save-failed", message: String(e && e.message ? e.message : e) }));
+      await save(msg.name, msg.format, msg.target).catch((e) => postMessage({ type: "save-failed", message: String(e && e.message ? e.message : e) }));
     } else if (msg.type === "tree") {
       // A failure here leaves the model shown as it is.
       let r = { nodes: [], more: 0 };

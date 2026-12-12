@@ -125,6 +125,7 @@ onmessage = async (event) => {
       bytes: written.size,
       source,
       target: result.schema,
+      ifcx: options.format === "ifcx",
       instances: result.count,
       report: report ? JSON.stringify(report, null, 2) : null,
       verdict: report?.verdict ?? null,

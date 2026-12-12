@@ -62,6 +62,20 @@ function setMode(m) {
   $("opt-convert").hidden = m !== "convert";
   $("run").textContent = m === "check" ? "Check the file" : "Convert the file";
 }
+// IFC5 (IFCX) takes its classes from IFC4.3: with it, the schema versions
+// are those from IFC4.3 on, the default saying so.
+function formatChanged() {
+  const ifcx = $("format").value === "ifcx";
+  const target = $("target");
+  target.options[0].textContent = ifcx ? "IFC5 (IFCX alpha): IFC4.3 classes, earlier files migrated" : "Keep the schema of the file";
+  for (const o of target.options) {
+    if (o.value) o.disabled = ifcx && !/^IFC4X[3-9]/.test(o.value);
+  }
+  if (target.selectedOptions[0]?.disabled) target.value = "";
+}
+$("format").addEventListener("change", formatChanged);
+formatChanged();
+
 $("mode-check").addEventListener("click", () => setMode("check"));
 $("mode-convert").addEventListener("click", () => setMode("convert"));
 if (location.hash === "#convert") setMode("convert");
@@ -102,8 +116,8 @@ const appleTouch = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
 if (appleTouch) for (const id of ["file", "schema"]) $(id).removeAttribute("accept");
 const touch = window.matchMedia("(pointer: coarse)").matches;
 const idleText = touch
-  ? "Tap to choose a file (.ifc, .ifcXML, .ifcZIP, .stp)"
-  : "Drop a file here, or choose one (.ifc, .ifcXML, .ifcZIP, .stp)";
+  ? "Tap to choose a file (.ifc, .ifcXML, .ifcZIP, .stp, .ifcx)"
+  : "Drop a file here, or choose one (.ifc, .ifcXML, .ifcZIP, .stp, .ifcx)";
 $("drop-text").textContent = idleText;
 
 $("file").addEventListener("change", (e) => pick(e.target.files[0] || null));
@@ -276,7 +290,8 @@ function converted(m) {
   v.className = "verdict " + cls;
   v.innerHTML = "<b></b><div></div>";
   v.firstChild.textContent = word;
-  const parts = [`${m.name}: ${human(m.bytes)}, ${m.instances.toLocaleString("en")} instances, schema ${m.target}` +
+  const schema = m.ifcx ? `IFC5 (IFCX alpha), with the classes of ${m.target}` : `schema ${m.target}`;
+  const parts = [`${m.name}: ${human(m.bytes)}, ${m.instances.toLocaleString("en")} instances, ${schema}` +
     (migrated ? ` (from ${m.source})` : "") + "."];
   if (migrated) {
     parts.push(m.losses ? `${m.losses.toLocaleString("en")} occurrences of changes that lose information: see the report.` : "Every change kept the information.");
@@ -342,7 +357,7 @@ $("run").addEventListener("click", () => {
       v.className = "verdict " + r.result.outcome;
       v.innerHTML = "<b></b><div></div>";
       v.firstChild.textContent = words[r.result.outcome] || r.result.outcome;
-      v.lastChild.textContent = r.result.summary;
+      v.lastChild.textContent = r.input?.converted ? `${r.result.summary}. Converted to be checked: ${r.input.converted}.` : r.result.summary;
       $("report").srcdoc = m.html;
       $("result").hidden = false;
       const total = (performance.now() - started) / 1000;

@@ -668,6 +668,100 @@ pub extern "C" fn ifc_model_open(
     })
 }
 
+/// Opens IFC5 (IFCX) files as layers of one model: `count` paths, the
+/// first the weakest.
+#[unsafe(no_mangle)]
+pub extern "C" fn ifc_model_open_layers(
+    s: *mut c_void,
+    paths: *const *const c_char,
+    count: u32,
+    strict: i32,
+    memory_budget: u64,
+    progress: ProgressCallback,
+    user: *mut c_void,
+) -> *mut c_void {
+    guard(std::ptr::null_mut(), || {
+        if paths.is_null() || count == 0 {
+            return Err(argument("no layer to open"));
+        }
+        // SAFETY: the caller gives an array of `count` C strings, as the
+        // header documents; each one is checked by `text`.
+        let ptrs = unsafe { std::slice::from_raw_parts(paths, count as usize) };
+        let mut sources: Vec<ifcforge_model::Source> = Vec::with_capacity(ptrs.len());
+        for &p in ptrs {
+            let path = text(p, "path")?;
+            let f = ifcforge_step::FileSource::open(std::path::Path::new(path)).map_err(|e| {
+                Error::from(ifcforge_model::ModelError::Io(format!(
+                    "cannot open {path}: {e}"
+                )))
+            })?;
+            sources.push(Box::new(f));
+        }
+        let lib = schemas(s)?;
+        let h = crate::open_layers(
+            lib,
+            sources,
+            strict != 0,
+            memory_budget,
+            progress_of(progress, user),
+        )?;
+        Ok(give_handle(h, Kind::Model))
+    })
+}
+
+/// Opens IFC5 (IFCX) files of the host as layers of one model: `count`
+/// files, `lens[i]` bytes long, read through `read` with `read_users[i]`
+/// while the model is built (not after).
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn ifc_model_open_layers_reader(
+    s: *mut c_void,
+    count: u32,
+    lens: *const u64,
+    read: ReadCallback,
+    read_users: *const *mut c_void,
+    strict: i32,
+    memory_budget: u64,
+    progress: ProgressCallback,
+    user: *mut c_void,
+) -> *mut c_void {
+    guard(std::ptr::null_mut(), || {
+        if lens.is_null() || read_users.is_null() || count == 0 {
+            return Err(argument("no layer to open"));
+        }
+        // SAFETY: the caller gives two arrays of `count` elements, as the
+        // header documents.
+        let (lens, users) = unsafe {
+            (
+                std::slice::from_raw_parts(lens, count as usize),
+                std::slice::from_raw_parts(read_users, count as usize),
+            )
+        };
+        let cache = if memory_budget == 0 {
+            8 << 20
+        } else {
+            (memory_budget / 16).clamp(1 << 20, 8 << 20) as usize
+        };
+        let mut sources: Vec<ifcforge_model::Source> = Vec::with_capacity(lens.len());
+        for (&len, &u) in lens.iter().zip(users) {
+            let file = HostFile {
+                len,
+                read: host(read, u, "read")?,
+            };
+            sources.push(Box::new(ifcforge_step::CachedSource::new(file, cache)));
+        }
+        let lib = schemas(s)?;
+        let h = crate::open_layers(
+            lib,
+            sources,
+            strict != 0,
+            memory_budget,
+            progress_of(progress, user),
+        )?;
+        Ok(give_handle(h, Kind::Model))
+    })
+}
+
 /// Opens `len` bytes of a file in memory (copied).
 #[unsafe(no_mangle)]
 pub extern "C" fn ifc_model_open_memory(

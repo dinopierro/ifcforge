@@ -266,8 +266,9 @@ export function createGlRenderer(canvas) {
       gl.disable(gl.CULL_FACE);
       drawWith(shade, multiply(projection(f), f.view), f.eye, false);
     },
-    /// The product and point at a pixel (x right, y down, in canvas pixels).
-    async pick(f, x, y) {
+    /// The product and point at a pixel (x right, y down, in canvas pixels),
+    /// else at the nearest pixel within `radius` that shows one.
+    async pick(f, x, y, radius = 0) {
       if (!stateTexture || batches.length === 0) return null;
       const w = canvas.width, h = canvas.height;
       if (!pickTarget || pickTarget.w !== w || pickTarget.h !== h) {
@@ -304,20 +305,34 @@ export function createGlRenderer(canvas) {
       gl.clear(gl.DEPTH_BUFFER_BIT);
       gl.enable(gl.DEPTH_TEST);
       drawWith(pick, multiply(projection(f), f.view), f.eye, true);
-      const px = Math.min(w - 1, Math.max(0, Math.floor(x)));
-      const py = h - 1 - Math.min(h - 1, Math.max(0, Math.floor(y)));
+      // The pixel asked, or within `radius` the nearest one showing a
+      // product.
+      const r = Math.max(0, Math.floor(radius));
+      const cx = Math.min(w - 1, Math.max(0, Math.floor(x)));
+      const cy = h - 1 - Math.min(h - 1, Math.max(0, Math.floor(y)));
+      const x0 = Math.max(0, cx - r), y0 = Math.max(0, cy - r);
+      const rw = Math.min(w, cx + r + 1) - x0, rh = Math.min(h, cy + r + 1) - y0;
       gl.readBuffer(gl.COLOR_ATTACHMENT0);
-      const id = new Uint32Array(4);
-      gl.readPixels(px, py, 1, 1, gl.RGBA_INTEGER, gl.UNSIGNED_INT, id);
+      const ids = new Uint32Array(rw * rh * 4);
+      gl.readPixels(x0, y0, rw, rh, gl.RGBA_INTEGER, gl.UNSIGNED_INT, ids);
+      let best = -1, bestD = Infinity;
+      for (let j = 0; j < rh; j++) {
+        for (let i = 0; i < rw; i++) {
+          const k = j * rw + i;
+          if (ids[k * 4] === 0) continue;
+          const d = (x0 + i - cx) ** 2 + (y0 + j - cy) ** 2;
+          if (d < bestD && d <= r * r) { bestD = d; best = k; }
+        }
+      }
       let point = null;
-      if (floatTargets && id[0] > 0) {
+      if (floatTargets && best >= 0) {
         gl.readBuffer(gl.COLOR_ATTACHMENT1);
         const p = new Float32Array(4);
-        gl.readPixels(px, py, 1, 1, gl.RGBA, gl.FLOAT, p);
+        gl.readPixels(x0 + (best % rw), y0 + Math.floor(best / rw), 1, 1, gl.RGBA, gl.FLOAT, p);
         if (p[3] > 0) point = [p[0], p[1], p[2]];
       }
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      return id[0] > 0 ? { slot: id[0] - 1, point } : null;
+      return best >= 0 ? { slot: ids[best * 4] - 1, point, exact: bestD === 0 } : null;
     },
   };
 }

@@ -364,11 +364,11 @@ export async function createGpuRenderer(canvas, onLost) {
       device.queue.submit([encoder.finish()]);
     },
     /// The product and point at a pixel (x right, y down, in canvas pixels).
-    async pick(f, x, y) {
+    async pick(f, x, y, radius = 0) {
       if (lost || !frameGroup || batches.length === 0 || picking_) return null;
       const w = canvas.width, h = canvas.height;
       if (!pickTargets || pickTargets.w !== w || pickTargets.h !== h) {
-        if (pickTargets) for (const t of [pickTargets.id, pickTargets.position, pickTargets.depth]) t.destroy();
+        if (pickTargets) for (const t of [pickTargets.id, pickTargets.position, pickTargets.depth, pickTargets.read]) t?.destroy();
         const usage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC;
         pickTargets = {
           w,
@@ -376,13 +376,26 @@ export async function createGpuRenderer(canvas, onLost) {
           id: device.createTexture({ size: [w, h], format: "r32uint", usage }),
           position: device.createTexture({ size: [w, h], format: "rgba32float", usage }),
           depth: device.createTexture({ size: [w, h], format: "depth32float", usage: GPUTextureUsage.RENDER_ATTACHMENT }),
-          read: device.createBuffer({ size: 512, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }),
+          read: null,
         };
       }
       picking_ = true;
       try {
-        const px = Math.min(w - 1, Math.max(0, Math.floor(x)));
-        const py = Math.min(h - 1, Math.max(0, Math.floor(y)));
+        // The pixel asked, or within `radius` the nearest one showing a
+        // product.
+        const r = Math.max(0, Math.floor(radius));
+        const cx = Math.min(w - 1, Math.max(0, Math.floor(x)));
+        const cy = Math.min(h - 1, Math.max(0, Math.floor(y)));
+        const x0 = Math.max(0, cx - r), y0 = Math.max(0, cy - r);
+        const rw = Math.min(w, cx + r + 1) - x0, rh = Math.min(h, cy + r + 1) - y0;
+        const idRow = Math.ceil((rw * 4) / 256) * 256;
+        const posRow = Math.ceil((rw * 16) / 256) * 256;
+        const posAt = idRow * rh;
+        const need = posAt + posRow * rh;
+        if (!pickTargets.read || pickTargets.read.size < need) {
+          pickTargets.read?.destroy();
+          pickTargets.read = device.createBuffer({ size: need, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+        }
         writeFrame(f);
         const encoder = device.createCommandEncoder();
         const pass = encoder.beginRenderPass({
@@ -401,15 +414,27 @@ export async function createGpuRenderer(canvas, onLost) {
           pass.drawIndexed(b.count);
         }
         pass.end();
-        encoder.copyTextureToBuffer({ texture: pickTargets.id, origin: [px, py] }, { buffer: pickTargets.read, offset: 0, bytesPerRow: 256 }, [1, 1]);
-        encoder.copyTextureToBuffer({ texture: pickTargets.position, origin: [px, py] }, { buffer: pickTargets.read, offset: 256, bytesPerRow: 256 }, [1, 1]);
+        encoder.copyTextureToBuffer({ texture: pickTargets.id, origin: [x0, y0] }, { buffer: pickTargets.read, offset: 0, bytesPerRow: idRow }, [rw, rh]);
+        encoder.copyTextureToBuffer({ texture: pickTargets.position, origin: [x0, y0] }, { buffer: pickTargets.read, offset: posAt, bytesPerRow: posRow }, [rw, rh]);
         device.queue.submit([encoder.finish()]);
-        await pickTargets.read.mapAsync(GPUMapMode.READ);
-        const range = pickTargets.read.getMappedRange();
-        const id = new Uint32Array(range, 0, 1)[0];
-        const p = new Float32Array(range, 256, 4).slice();
+        await pickTargets.read.mapAsync(GPUMapMode.READ, 0, need);
+        const range = pickTargets.read.getMappedRange(0, need);
+        let best = null, bestD = Infinity;
+        for (let j = 0; j < rh; j++) {
+          const ids = new Uint32Array(range, j * idRow, rw);
+          for (let i = 0; i < rw; i++) {
+            if (ids[i] === 0) continue;
+            const d = (x0 + i - cx) ** 2 + (y0 + j - cy) ** 2;
+            if (d < bestD && d <= r * r) { bestD = d; best = [i, j, ids[i]]; }
+          }
+        }
+        let out = null;
+        if (best) {
+          const p = new Float32Array(range, posAt + best[1] * posRow + best[0] * 16, 4).slice();
+          out = { slot: best[2] - 1, point: p[3] > 0 ? [p[0], p[1], p[2]] : null, exact: bestD === 0 };
+        }
         pickTargets.read.unmap();
-        return id > 0 ? { slot: id - 1, point: p[3] > 0 ? [p[0], p[1], p[2]] : null } : null;
+        return out;
       } finally {
         picking_ = false;
       }

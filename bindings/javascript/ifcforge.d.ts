@@ -473,6 +473,8 @@ export interface Ifcforge {
   schemas(): Schemas;
   /** Opens STEP, ifcXML or ifcZIP from any source (files are read a slice at a time). */
   open(source: IfcSource, schemas: Schemas, options?: { strict?: boolean; memoryBudget?: number; progress?: IfcProgress }): Model;
+  /** IFC5 (IFCX) files as layers of one model (IFC4.3), the first the weakest. */
+  openLayers(sources: IfcSource[], schemas: Schemas, options?: { strict?: boolean; memoryBudget?: number; progress?: IfcProgress }): Model;
   /** An empty model of `schema` ("IFC4X3_ADD2", "IFC4"...). */
   create(schemas: Schemas, schema: string, options?: { memoryBudget?: number }): Model;
   /** What migrating a model of schema `source` to `target` changes, from the schemas alone. */

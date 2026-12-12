@@ -35,8 +35,11 @@
 //!   classification reference; other attributes of simple values go to a
 //!   property set named after their namespace (`nlsfb::...`).
 //!
-//! The layers are kept as text while the model is built: memory grows
-//! with the size of the IFCX files (the model itself spills as any other).
+//! The layers are read once, streaming (see [`crate::scan`]): of each
+//! attribute value only its place in the file is kept, and values are read
+//! back from the file one node at a time while the model is built, so that
+//! memory grows with the number of nodes, not with the size of the values
+//! (meshes above all). The model itself spills as any other.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -48,11 +51,11 @@ use ifcforge_author::{
 };
 use ifcforge_geometry::{Transform, Vec3};
 use ifcforge_model::{Model, OpenOptions, SchemaIr, Value};
-use serde::Deserialize;
+use ifcforge_step::ByteSource;
 use serde_json::Value as Json;
-use serde_json::value::RawValue;
 
 use crate::ids::uuid_to_guid;
+use crate::scan::{self, Event, Loc};
 
 /// Why IFCX could not be read.
 #[derive(Debug, Clone, PartialEq)]
@@ -70,6 +73,8 @@ impl std::error::Error for ReadError {}
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ReadSummary {
     pub layers: usize,
+    /// The IFCX version the (last) header declares (`ifcx_alpha`).
+    pub version: Option<String>,
     /// Nodes after composition.
     pub nodes: usize,
     /// IFC objects created, and those of a class the schema lacks
@@ -87,35 +92,14 @@ pub struct ReadSummary {
     pub warnings: Vec<String>,
 }
 
-#[derive(Deserialize)]
-struct RawFile<'a> {
-    #[serde(default, borrow)]
-    header: Option<&'a RawValue>,
-    #[serde(default, borrow)]
-    schemas: Option<HashMap<String, &'a RawValue>>,
-    #[serde(borrow)]
-    data: Vec<RawNode<'a>>,
-}
-
-#[derive(Deserialize)]
-struct RawNode<'a> {
-    path: String,
-    #[serde(default)]
-    children: Option<HashMap<String, Option<String>>>,
-    #[serde(default)]
-    inherits: Option<HashMap<String, Option<String>>>,
-    #[serde(default, borrow)]
-    attributes: Option<HashMap<String, &'a RawValue>>,
-}
-
 /// A node after composition: what the layers say of one path.
 #[derive(Debug, Default, Clone)]
-pub struct Node<'a> {
+pub struct Node {
     /// Name and path, in the order first met.
     pub children: Vec<(String, String)>,
     pub inherits: Vec<(String, String)>,
-    /// Name and value (JSON text).
-    pub attributes: Vec<(String, &'a str)>,
+    /// Name and where the value is.
+    pub attributes: Vec<(String, Loc)>,
 }
 
 fn set_entry<T>(list: &mut Vec<(String, T)>, name: &str, value: Option<T>) {
@@ -132,56 +116,71 @@ fn set_entry<T>(list: &mut Vec<(String, T)>, name: &str, value: Option<T>) {
 
 /// Layers composed: the nodes by path and the value descriptions the
 /// layers declare.
-#[derive(Debug, Default)]
 pub struct Composed<'a> {
-    pub nodes: HashMap<String, Node<'a>>,
+    /// The layers, from which values are read.
+    sources: Vec<&'a dyn ByteSource>,
+    pub nodes: HashMap<String, Node>,
     /// Path order of first appearance.
     pub order: Vec<String>,
     /// Attribute name → value description (JSON).
     pub schemas: HashMap<String, Json>,
-    /// The header of the last layer (JSON text).
-    pub header: Option<&'a str>,
+    /// The header of the last layer.
+    pub header: Option<Json>,
 }
 
-/// Composes `layers` (IFCX documents, the first the weakest).
-pub fn compose<'a>(layers: &[&'a [u8]]) -> Result<Composed<'a>, ReadError> {
-    let mut c = Composed::default();
-    for (k, bytes) in layers.iter().enumerate() {
-        let file: RawFile<'a> = serde_json::from_slice(bytes)
-            .map_err(|e| ReadError(format!("layer {}: not IFCX: {e}", k + 1)))?;
-        if let Some(h) = file.header {
-            c.header = Some(h.get());
-        }
-        for (name, raw) in file.schemas.unwrap_or_default() {
-            if let Ok(v) = serde_json::from_str::<Json>(raw.get()) {
-                if let Some(d) = v.get("value") {
-                    c.schemas.insert(name, d.clone());
+impl fmt::Debug for Composed<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Composed")
+            .field("layers", &self.sources.len())
+            .field("nodes", &self.nodes.len())
+            .finish()
+    }
+}
+
+/// Composes `layers` (IFCX documents, the first the weakest), each read
+/// once, streaming.
+pub fn compose<'a>(layers: &[&'a dyn ByteSource]) -> Result<Composed<'a>, ReadError> {
+    let mut c = Composed {
+        sources: layers.to_vec(),
+        nodes: HashMap::new(),
+        order: Vec::new(),
+        schemas: HashMap::new(),
+        header: None,
+    };
+    for (k, source) in layers.iter().enumerate() {
+        let layer = u32::try_from(k).map_err(|_| ReadError("too many layers".into()))?;
+        scan::scan(*source, layer, &mut |e| {
+            match e {
+                Event::Header(h) => c.header = serde_json::from_str(&h).ok(),
+                Event::Schema(name, text) => {
+                    if let Ok(v) = serde_json::from_str::<Json>(&text) {
+                        if let Some(d) = v.get("value") {
+                            c.schemas.insert(name, d.clone());
+                        }
+                    }
+                }
+                Event::Node(n) => {
+                    if !c.nodes.contains_key(&n.path) {
+                        c.order.push(n.path.clone());
+                    }
+                    let node = c.nodes.entry(n.path).or_default();
+                    for (name, p) in n.children {
+                        set_entry(&mut node.children, &name, p);
+                    }
+                    for (name, p) in n.inherits {
+                        set_entry(&mut node.inherits, &name, p);
+                    }
+                    for (name, v) in n.attributes {
+                        set_entry(&mut node.attributes, &name, v);
+                    }
                 }
             }
-        }
-        for n in file.data {
-            if !c.nodes.contains_key(&n.path) {
-                c.order.push(n.path.clone());
-            }
-            let node = c.nodes.entry(n.path).or_default();
-            for (name, p) in n.children.unwrap_or_default() {
-                set_entry(&mut node.children, &name, p);
-            }
-            for (name, p) in n.inherits.unwrap_or_default() {
-                set_entry(&mut node.inherits, &name, p);
-            }
-            for (name, v) in n.attributes.unwrap_or_default() {
-                let text = v.get();
-                set_entry(
-                    &mut node.attributes,
-                    &name,
-                    (text != "null").then_some(text),
-                );
-            }
-        }
+            Ok(())
+        })
+        .map_err(|e| ReadError(format!("layer {}: not IFCX: {e}", k + 1)))?;
     }
     // Children and inherits sorted by name within each node, for an order
-    // that does not depend on the hash maps of the layers.
+    // that does not depend on the order of the layers' keys.
     for n in c.nodes.values_mut() {
         n.children.sort();
         n.inherits.sort();
@@ -189,15 +188,27 @@ pub fn compose<'a>(layers: &[&'a [u8]]) -> Result<Composed<'a>, ReadError> {
     Ok(c)
 }
 
-impl<'a> Composed<'a> {
-    /// The attributes of `path` with those it inherits (its own win).
-    pub fn attributes(&self, path: &str) -> Vec<(String, &'a str)> {
-        let mut out: Vec<(String, &'a str)> = Vec::new();
+impl Composed<'_> {
+    /// The value at `loc`, as JSON text.
+    pub fn text(&self, loc: Loc) -> Option<String> {
+        let source = self.sources.get(loc.layer as usize)?;
+        scan::text_at(*source, loc).ok()
+    }
+
+    /// The value at `loc`.
+    pub fn json(&self, loc: Loc) -> Option<Json> {
+        serde_json::from_str(&self.text(loc)?).ok()
+    }
+
+    /// The attributes of `path` with those it inherits (its own win):
+    /// names and where their values are.
+    pub fn attributes(&self, path: &str) -> Vec<(String, Loc)> {
+        let mut out: Vec<(String, Loc)> = Vec::new();
         let mut seen = HashSet::new();
-        self.collect(path, 0, &mut seen, &mut |n: &Node<'a>| {
+        self.collect(path, 0, &mut seen, &mut |n: &Node| {
             for (k, v) in &n.attributes {
                 if !out.iter().any(|(o, _)| o == k) {
-                    out.push((k.clone(), v));
+                    out.push((k.clone(), *v));
                 }
             }
         });
@@ -208,7 +219,7 @@ impl<'a> Composed<'a> {
     pub fn children(&self, path: &str) -> Vec<(String, String)> {
         let mut out: Vec<(String, String)> = Vec::new();
         let mut seen = HashSet::new();
-        self.collect(path, 0, &mut seen, &mut |n: &Node<'a>| {
+        self.collect(path, 0, &mut seen, &mut |n: &Node| {
             for (k, v) in &n.children {
                 if !out.iter().any(|(o, _)| o == k) {
                     out.push((k.clone(), v.clone()));
@@ -224,7 +235,7 @@ impl<'a> Composed<'a> {
         path: &str,
         depth: u32,
         seen: &mut HashSet<String>,
-        f: &mut dyn FnMut(&Node<'a>),
+        f: &mut dyn FnMut(&Node),
     ) {
         if depth > 64 || !seen.insert(path.to_string()) {
             return;
@@ -256,16 +267,16 @@ impl<'a> Composed<'a> {
 }
 
 /// An attribute's value.
-fn value(attrs: &[(String, &str)], key: &str) -> Option<Json> {
+fn value(c: &Composed<'_>, attrs: &[(String, Loc)], key: &str) -> Option<Json> {
     attrs
         .iter()
         .find(|(k, _)| k == key)
-        .and_then(|(_, v)| serde_json::from_str(v).ok())
+        .and_then(|(_, v)| c.json(*v))
 }
 
 /// `usd::xformop` as a transform (rows: the axes, then the translation).
-fn xform(attrs: &[(String, &str)]) -> Option<Transform> {
-    let v = value(attrs, "usd::xformop")?;
+fn xform(c: &Composed<'_>, attrs: &[(String, Loc)]) -> Option<Transform> {
+    let v = value(c, attrs, "usd::xformop")?;
     let rows = v.get("transform")?.as_array()?;
     if rows.len() != 4 {
         return None;
@@ -335,20 +346,75 @@ pub fn is_ifcx(head: &[u8]) -> bool {
             .any(|w| w.eq_ignore_ascii_case(b"\"ifcx") || w.eq_ignore_ascii_case(b"ifcx_"))
 }
 
-/// Reads the whole of `source` (to read it as IFCX).
-pub fn read_all(source: &dyn ifcforge_step::ByteSource) -> std::io::Result<Vec<u8>> {
-    let len = usize::try_from(source.len())
-        .map_err(|_| std::io::Error::other("the file is too large for this platform"))?;
-    let mut buf = vec![0u8; len];
-    source.read_exact_at(0, &mut buf)?;
-    Ok(buf)
+/// Whether `source` holds IFCX (from its first bytes).
+pub fn is_ifcx_source(source: &dyn ByteSource) -> bool {
+    let mut head = vec![0u8; source.len().min(4096) as usize];
+    source.read_exact_at(0, &mut head).is_ok() && is_ifcx(&head)
+}
+
+/// IFCX layers as an IFC4.3 Part 21 file, for what reads Part 21 only
+/// (the check): the model [`read_ifcx`] builds, written to bytes kept
+/// within the memory budget of `options` (spilled beyond it), with the
+/// model itself.
+pub fn to_step(
+    layers: &[&dyn ByteSource],
+    ir: Rc<SchemaIr>,
+    options: OpenOptions,
+) -> Result<(ifcforge_model::migrate::SpillBytes, Model, ReadSummary), ReadError> {
+    let bytes = ifcforge_model::migrate::SpillBytes::new(
+        options.memory_budget.map(|b| (b / 4).max(1 << 16)),
+        options.spill.clone(),
+    );
+    let (model, summary) = read_ifcx(layers, ir, options)?;
+    let bytes = model
+        .write_step(bytes)
+        .map_err(|e| ReadError(format!("writing the IFC4.3 model: {e}")))?;
+    Ok((bytes, model, summary))
+}
+
+/// The note of a report checked through the conversion of IFCX to IFC4.3.
+pub fn check_note(s: &ReadSummary) -> String {
+    format!(
+        "IFC5 (IFCX{}) is not based on EXPRESS: the file was converted to {SCHEMA} (the IFC5 classes follow IFC4.3), and the checks below are those of the converted model ({} objects, {} as proxies, {} meshes)",
+        s.version
+            .as_deref()
+            .map(|v| format!(" {v}"))
+            .unwrap_or_default(),
+        s.objects,
+        s.proxies,
+        s.meshes
+    )
+}
+
+/// What was read, in one line.
+pub fn summary_text(s: &ReadSummary) -> String {
+    let mut info = format!(
+        "IFCX{}, {} layer{}, {} nodes: {} objects ({} as proxies), {} meshes, {} properties, {} materials, {} classifications",
+        s.version
+            .as_deref()
+            .map(|v| format!(" ({v})"))
+            .unwrap_or_default(),
+        s.layers,
+        if s.layers == 1 { "" } else { "s" },
+        s.nodes,
+        s.objects,
+        s.proxies,
+        s.meshes,
+        s.properties,
+        s.materials,
+        s.classifications
+    );
+    if s.skipped > 0 {
+        info.push_str(&format!(", {} values not carried over", s.skipped));
+    }
+    info
 }
 
 /// Reads IFCX layers (the first the weakest) into a new model of schema
 /// `ir` ([`SCHEMA`] for the IFC5 classes, which follow IFC4.3), opened
 /// with `options` (memory budget, spill).
 pub fn read_ifcx(
-    layers: &[&[u8]],
+    layers: &[&dyn ByteSource],
     ir: Rc<SchemaIr>,
     options: OpenOptions,
 ) -> Result<(Model, ReadSummary), ReadError> {
@@ -365,6 +431,12 @@ pub fn read_ifcx(
     let mut author = Author::default();
     let mut summary = ReadSummary {
         layers: layers.len(),
+        version: composed
+            .header
+            .as_ref()
+            .and_then(|h| h.get("ifcxVersion"))
+            .and_then(Json::as_str)
+            .map(str::to_string),
         nodes: composed.nodes.len(),
         ..ReadSummary::default()
     };
@@ -461,9 +533,9 @@ impl Builder<'_, '_, '_> {
                 continue;
             }
             let attrs = self.c.attributes(&path);
-            let local = xform(&attrs).unwrap_or(Transform::IDENTITY);
+            let local = xform(self.c, &attrs).unwrap_or(Transform::IDENTITY);
             let world = parent_world.then_after(&local);
-            let class = value(&attrs, "bsi::ifc::class")
+            let class = value(self.c, &attrs, "bsi::ifc::class")
                 .and_then(|c| c.get("code").and_then(Json::as_str).map(str::to_string));
             let mut made = None;
             if let Some(code) = class {
@@ -516,7 +588,7 @@ impl Builder<'_, '_, '_> {
         let name = self
             .c
             .header
-            .and_then(|h| serde_json::from_str::<Json>(h).ok())
+            .as_ref()
             .and_then(|h| h.get("id").and_then(Json::as_str).map(str::to_string))
             .unwrap_or_else(|| "Project".into());
         let ids = self
@@ -593,7 +665,7 @@ impl Builder<'_, '_, '_> {
         &mut self,
         path: &str,
         code: &str,
-        attrs: &[(String, &str)],
+        attrs: &[(String, Loc)],
         world: &Transform,
         above: Option<Made>,
         spatial: Option<Made>,
@@ -601,8 +673,8 @@ impl Builder<'_, '_, '_> {
         let (entity, predefined, role) = self.entity_for(code);
         let proxy = role.is_none();
         let role = role.unwrap_or(Role::Element);
-        let name =
-            value(attrs, "bsi::ifc::prop::Name").and_then(|v| v.as_str().map(str::to_string));
+        let name = value(self.c, attrs, "bsi::ifc::prop::Name")
+            .and_then(|v| v.as_str().map(str::to_string));
         let pose = rigid(world);
         let made = match role {
             Role::Other => return Ok(None),
@@ -670,7 +742,7 @@ impl Builder<'_, '_, '_> {
         entity: &str,
         predefined: Option<String>,
         name: Option<String>,
-        attrs: &[(String, &str)],
+        attrs: &[(String, Loc)],
         world: &Transform,
         above: Option<Made>,
     ) -> Result<Option<Made>, String> {
@@ -749,7 +821,7 @@ impl Builder<'_, '_, '_> {
                     .iter()
                     .any(|(k, _)| k == "bsi::ifc::class" || k == "bsi::ifc::spaceBoundary")
                     || (!spatial
-                        && value(&attrs, "usd::usdgeom::visibility")
+                        && value(self.c, &attrs, "usd::usdgeom::visibility")
                             .and_then(|v| {
                                 v.get("visibility")
                                     .and_then(Json::as_str)
@@ -759,9 +831,9 @@ impl Builder<'_, '_, '_> {
                 if skip {
                     continue;
                 }
-                here.then_after(&xform(&attrs).unwrap_or(Transform::IDENTITY))
+                here.then_after(&xform(self.c, &attrs).unwrap_or(Transform::IDENTITY))
             };
-            if let Some(m) = value(&attrs, "usd::usdgeom::mesh") {
+            if let Some(m) = value(self.c, &attrs, "usd::usdgeom::mesh") {
                 if let Some(item) = self.mesh(&p, &m, &here, &attrs)? {
                     items.push(item);
                 }
@@ -783,7 +855,7 @@ impl Builder<'_, '_, '_> {
         path: &str,
         m: &Json,
         to_object: &Transform,
-        attrs: &[(String, &str)],
+        attrs: &[(String, Loc)],
     ) -> Result<Option<u64>, String> {
         let (Some(points), Some(indices)) = (
             m.get("points").and_then(Json::as_array),
@@ -858,11 +930,11 @@ impl Builder<'_, '_, '_> {
             .map_err(|e| format!("{path}: {e}"))?;
         self.summary.meshes += 1;
         self.summary.triangles += triangles;
-        let color = value(attrs, "bsi::ifc::presentation::diffuseColor").and_then(|c| {
+        let color = value(self.c, attrs, "bsi::ifc::presentation::diffuseColor").and_then(|c| {
             let a: Vec<f64> = c.as_array()?.iter().filter_map(Json::as_f64).collect();
             (a.len() >= 3).then(|| [a[0], a[1], a[2]].map(|x| x.clamp(0.0, 1.0)))
         });
-        let opacity = value(attrs, "bsi::ifc::presentation::opacity")
+        let opacity = value(self.c, attrs, "bsi::ifc::presentation::opacity")
             .and_then(|o| o.as_f64())
             .map_or(1.0, |o| o.clamp(0.0, 1.0));
         if let Some(color) = color {
@@ -880,7 +952,7 @@ impl Builder<'_, '_, '_> {
 
     /// The GlobalId, attributes, properties, material and classifications
     /// of a new object.
-    fn finish(&mut self, path: &str, id: u64, attrs: &[(String, &str)]) {
+    fn finish(&mut self, path: &str, id: u64, attrs: &[(String, Loc)]) {
         self.summary.objects += 1;
         if let Some(g) = uuid_to_guid(path) {
             if let Err(e) = self.model().set(id, "GlobalId", Value::String(g)) {
@@ -903,8 +975,9 @@ impl Builder<'_, '_, '_> {
                 }
             }
         };
-        for (key, text) in attrs {
-            let Ok(v) = serde_json::from_str::<Json>(text) else {
+        for (key, loc) in attrs {
+            let Some(v) = self.c.json(*loc) else {
+                self.warn(format!("{path}: {key}: not a JSON value"));
                 continue;
             };
             if key == "bsi::ifc::class"
@@ -1166,23 +1239,35 @@ mod tests {
             {"path":"r","children":{"x":null}},
             {"path":"w1","attributes":{"k::b":null,"k::d":2}}
         ]}"#;
-        let c = compose(&[a, b]).unwrap();
+        let (a, b) = (a.to_vec(), b.to_vec());
+        let c = compose(&[&a as &dyn ByteSource, &b]).unwrap();
         assert_eq!(c.roots(), vec!["r".to_string()]);
         assert_eq!(c.children("r"), vec![("w".into(), "w1".into())]);
         let attrs = c.attributes("w1");
-        let get = |k: &str| attrs.iter().find(|(n, _)| n == k).map(|(_, v)| *v);
-        assert_eq!(get("k::a"), Some("1"));
+        let get = |k: &str| {
+            attrs
+                .iter()
+                .find(|(n, _)| n == k)
+                .and_then(|(_, v)| c.text(*v))
+        };
+        assert_eq!(get("k::a").as_deref(), Some("1"));
         assert_eq!(get("k::b"), None);
-        assert_eq!(get("k::c"), Some("true"));
-        assert_eq!(get("k::d"), Some("2"));
-        assert!(compose(&[b"[1,2"]).is_err());
+        assert_eq!(get("k::c").as_deref(), Some("true"));
+        assert_eq!(get("k::d").as_deref(), Some("2"));
+        assert_eq!(
+            c.header.as_ref().and_then(|h| h.get("id")),
+            Some(&Json::from("b"))
+        );
+        let bad = b"[1,2".to_vec();
+        assert!(compose(&[&bad as &dyn ByteSource]).is_err());
     }
 
     #[test]
     fn inheritance_cycles_end() {
         let a = br#"{"data":[{"path":"a","inherits":{"b":"b"},"attributes":{"x::a":1}},
             {"path":"b","inherits":{"a":"a"},"attributes":{"x::b":2}}]}"#;
-        let c = compose(&[a]).unwrap();
+        let a = a.to_vec();
+        let c = compose(&[&a as &dyn ByteSource]).unwrap();
         assert_eq!(c.attributes("a").len(), 2);
     }
 

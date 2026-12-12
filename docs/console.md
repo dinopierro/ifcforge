@@ -7,6 +7,7 @@
 | STEP physical file (ISO 10303-21, editions 1 to 3) | `.ifc`, `.stp`, `.step`, `.p21` | the file itself |
 | ifcXML (ISO 10303-28) | `.ifcXML`, `.xml` | the XML document, mapped to the instances of its IFC schema |
 | ifcZIP | `.ifcZIP`, `.zip` | the IFC file inside the ZIP archive (STEP or ifcXML), stored or DEFLATE-compressed |
+| IFC5 (IFCX, alpha) | `.ifcx` | converted to IFC4.3 first, the converted model being checked; the report says so ([IFCX](ifcx.md#checking)) |
 
 Any STEP file can be read; it is validated when its schema is a registered IFC release (IFC 1.5.1 to IFC 4.4 previews) or when you give its EXPRESS schema with `--schema file.exp`.
 

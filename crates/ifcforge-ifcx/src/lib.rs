@@ -18,7 +18,11 @@
 pub mod ids;
 mod json;
 pub mod read;
+pub mod scan;
 pub mod write;
 
-pub use read::{Composed, ReadError, ReadSummary, SCHEMA, compose, is_ifcx, read_all, read_ifcx};
+pub use read::{
+    Composed, ReadError, ReadSummary, SCHEMA, check_note, compose, is_ifcx, is_ifcx_source,
+    read_ifcx, summary_text, to_step,
+};
 pub use write::{IMPORTS, WriteOptions, WriteSummary, write_ifcx};

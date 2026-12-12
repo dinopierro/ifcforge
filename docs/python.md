@@ -1092,6 +1092,7 @@ Module functions and constants:
 | `Model.open(path, schemas, strict=False, memory_budget=0, progress=None)` | Opens a file. |
 | `Model.from_bytes(data, schemas, ...)` | Opens bytes. |
 | `Model.from_file(fileobj, schemas, ...)` | Opens a seekable file object, read while the model lives. |
+| `Model.open_layers(paths, schemas, ...)` | Opens IFC5 (IFCX) files as layers of one IFC4.3 model, the first the weakest. |
 | `Model.new(schemas, schema, memory_budget=0)` | An empty model. |
 | `info`, `schema`, `set_header(records)` | Information and header. |
 | `len(model)`, `ids()`, `iter(model)`, `id in model` | Instances. |

@@ -59,6 +59,7 @@ Hosts that cannot give a path, or should not hold a file in memory, give callbac
 
 | Function | Callbacks | Use |
 |---|---|---|
+| `ifc_model_open_layers(s, paths, count, ...)`, `ifc_model_open_layers_reader(s, count, lens, read, users, ...)` | `IfcRead(user, offset, buf, len)` | IFC5 (IFCX) files as layers of one IFC4.3 model, the first the weakest; read streaming while the model is built ([IFCX](ifcx.md)) |
 | `ifc_model_open_reader(s, size, read, user, ...)` | `IfcRead(user, offset, buf, len)` | read a file of any size a slice at a time: a browser `File`, a stream, a network range. Small reads come from blocks of 64 KiB kept in memory (a quarter of the memory budget, 1 to 32 MiB), so `read` is called a few thousand times, not once per instance |
 | `ifc_detect_schema_reader(size, read, user)` | `IfcRead(user, offset, buf, len)` | the schema a file declares, read where needed: its header, or the directory at the end of an ifcZIP of any size |
 | `ifc_schemas_set_spill(s, write, read, user)` | `IfcSpillWrite`, `IfcSpillRead` | where models opened or created from then on put what exceeds their budget (OPFS in a browser, a host file); NULL keeps temporary files |

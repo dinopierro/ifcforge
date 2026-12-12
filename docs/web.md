@@ -1,6 +1,6 @@
 # ifcforge web application
 
-The web application reads, validates, converts and shows in 3D IFC files (STEP `.ifc`, `.ifcXML`, `.ifcZIP`) in the browser, with the same engine and the same reports as the [console application](console.md). The file never leaves the computer: a WebAssembly module reads it in the browser, a slice at a time, so files of several gigabytes can be checked without loading them whole.
+The web application reads, validates, converts and shows in 3D IFC files (STEP `.ifc`, `.ifcXML`, `.ifcZIP`, and IFC5 `.ifcx`) in the browser, with the same engine and the same reports as the [console application](console.md). The file never leaves the computer: a WebAssembly module reads it in the browser, a slice at a time, so files of several gigabytes can be checked without loading them whole.
 
 ## Open it
 
@@ -53,7 +53,7 @@ The first time a schema is needed, the page downloads it from its pinned buildin
 
 ## View a file in 3D
 
-*View in 3D* (`view.html`) shows the model with the [geometry engine](geometry.md). Open a file with *Open*, or drop it on the page: STEP, ifcXML, ifcZIP or IFC5 (IFCX, read into an IFC4.3 model as described in [IFCX](ifcx.md)). Several files chosen or dropped together are [federated](#federate-several-models) into one model.
+*View in 3D* (`view.html`) shows the model with the [geometry engine](geometry.md). Open a file with *Open*, or drop it on the page: STEP, ifcXML, ifcZIP or IFC5 (IFCX, read into an IFC4.3 model as described in [IFCX](ifcx.md)). Several files chosen or dropped together are [federated](#federate-several-models) into one model; several IFC5 (IFCX) files are layers of one model instead, the first the weakest. For an IFCX model, *Schema* gives IFC5 and the IFCX version, and *Read as* the IFC4.3 schema it was read into.
 
 The view uses map coordinates when the file is georeferenced: the conversion to its CRS (offsets, rotation, scale) is applied to every product. *Options* on the first screen offer:
 
@@ -79,6 +79,8 @@ Products appear as they are meshed, with a status line counting them. Annotation
 | Orbit | drag | drag with one finger |
 | Pan | right-drag or shift-drag | move two fingers together |
 | Zoom | scroll | pinch |
+
+The view turns about the point of the scene where the drag starts, and zooms to and from the point under the pointer (between the two fingers for a pinch), so that a model kilometres long — a road, a railway — is explored from any of its parts. On the void, it is the nearest surface within 48 pixels, else the point of a visible product nearest to the pointer: always a point of the scene, never the empty space or the centre of the model. Panning moves that point with the pointer.
 | Select a product | click | tap |
 | Centre on a point | double-click | double-tap |
 
@@ -127,7 +129,7 @@ Choose or drop several files of one project (architecture, structure, services..
 - *Spatial structure*: keep each model's own sites, buildings and storeys; merge those with the same `GlobalId`; or also those with the same name (storeys at the same elevation).
 - *Elements*: keep them all; merge those with the same `GlobalId`; or also those with the same class and name at the same place, within a distance (0.01 m by default); or also those with the same class and geometry — the same place and size, whatever their name and `GlobalId`.
 
-What is the same in several models is shown and written once, with the data of each. The panel, the entities, hiding and the Details work on the federated model as on a file. *Save IFC* saves the model shown — federated or not — as one IFC file (STEP); it is written in the browser's private storage (OPFS) and downloaded, and never leaves the device. The four Duplex models (790,000 instances in IFC2x3, in three different units) are read, federated and meshed in about 5 s.
+What is the same in several models is shown and written once, with the data of each. The panel, the entities, hiding and the Details work on the federated model as on a file. *Save as* saves the model shown — federated or not — in the format and IFC version chosen: IFC (STEP), ifcXML, ifcZIP holding either, or IFC5 (IFCX), and any registered version, from IFC 1.5.1 to the IFC4.4 previews. Another version migrates every instance, as the converter does, and the status line tells what could not be carried over; IFC5 takes the classes of IFC4.3, so an earlier model is migrated to IFC4.3. The file is written in the browser's private storage (OPFS) and downloaded, and never leaves the device. The four Duplex models (790,000 instances in IFC2x3, in three different units) are read, federated and meshed in about 5 s.
 
 **How it works**
 

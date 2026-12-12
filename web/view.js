@@ -362,14 +362,69 @@ function drawTexts(f) {
 
 // --- Picking --------------------------------------------------------------
 
-/// The product and the point under a pointer, or null.
-async function pickAt(clientX, clientY) {
+/// The product and the point under a pointer, or null; with `radius`
+/// (CSS pixels), the nearest one within it when none is under it.
+async function pickAt(clientX, clientY, radius = 0) {
   if (!renderer) return null;
   uploadStates();
   const rect = canvas.getBoundingClientRect();
+  const k = canvas.width / (rect.width || 1);
   const x = ((clientX - rect.left) / rect.width) * canvas.width;
   const y = ((clientY - rect.top) / rect.height) * canvas.height;
-  return renderer.pick(frame(), x, y);
+  return renderer.pick(frame(), x, y, radius * k);
+}
+
+/// The ray through a pointer: the eye and a unit direction.
+function rayAt(clientX, clientY) {
+  const f = frame();
+  const rect = canvas.getBoundingClientRect();
+  const nx = ((clientX - rect.left) / (rect.width || 1)) * 2 - 1;
+  const ny = 1 - ((clientY - rect.top) / (rect.height || 1)) * 2;
+  const t = Math.tan(FOV / 2);
+  const aspect = rect.width / (rect.height || 1) || 1;
+  const d = unit([0, 1, 2].map((a) => f.forward[a] + f.right[a] * nx * t * aspect + f.up[a] * ny * t));
+  return { eye: f.eye, dir: d, forward: f.forward };
+}
+
+/// The point of the ray through a pointer at the depth of the target.
+function pointOnRay(clientX, clientY, depth = camera.distance) {
+  const { eye: e, dir, forward } = rayAt(clientX, clientY);
+  const along = depth / Math.max(dot(dir, forward), 1e-6);
+  return [0, 1, 2].map((a) => e[a] + dir[a] * along);
+}
+
+/// The point of a visible product nearest to the ray through a pointer
+/// (by the angle seen from the eye), from the bounds of the products: for
+/// a pointer on the void, a point of the scene, never the empty space.
+function nearestProduct(clientX, clientY) {
+  const { eye: e, dir } = rayAt(clientX, clientY);
+  let best = null, bestA = Infinity;
+  const n = Math.min(products.length, Math.floor(slotBounds.length / 6));
+  for (let s = 0; s < n; s++) {
+    if (states[s] === HIDDEN) continue;
+    const o = s * 6;
+    const lo = [slotBounds[o], slotBounds[o + 1], slotBounds[o + 2]];
+    const hi = [slotBounds[o + 3], slotBounds[o + 4], slotBounds[o + 5]];
+    if (!(lo[0] <= hi[0])) continue;
+    // The point of the ray nearest to the centre, brought into the box.
+    const c = [0, 1, 2].map((a) => (lo[a] + hi[a]) / 2);
+    const t = Math.max(dot(sub(c, e), dir), 0);
+    const q = [0, 1, 2].map((a) => Math.min(hi[a], Math.max(lo[a], e[a] + dir[a] * t)));
+    const v = sub(q, e);
+    const len = Math.hypot(...v);
+    if (len < 1e-9 || dot(v, dir) <= 0) continue;
+    const angle = Math.acos(Math.min(1, dot(v, dir) / len));
+    if (angle < bestA) { bestA = angle; best = q; }
+  }
+  return best;
+}
+
+/// The point of the scene to turn about or zoom to for a pointer: the
+/// surface under it, else the nearest surface within 48 pixels, else the
+/// nearest point of a visible product.
+async function pivotAt(clientX, clientY) {
+  const hit = await pickAt(clientX, clientY, 48);
+  return hit?.point ?? nearestProduct(clientX, clientY);
 }
 
 // --- Selection and visibility --------------------------------------------
@@ -988,13 +1043,29 @@ async function openFile(file) {
 }
 
 /// Opens one file, or several federated into one model after asking how.
+/// Whether a file is IFC5 (IFCX), from its first bytes.
+async function isIfcx(file) {
+  try {
+    const head = new TextDecoder().decode(await file.slice(0, 65536).arrayBuffer()).replace(/^\uFEFF/, "").trimStart();
+    return head.startsWith("{") && /"ifcx|ifcx_/i.test(head);
+  } catch {
+    return false;
+  }
+}
+
 async function openFiles(files, options = null) {
   files = [...files];
   if (!files.length) return;
   if (files.length > 1 && !options) {
-    options = await askFederation(files);
-    if (!options) return;
-    files = options.files;
+    // IFC5 files are layers of one model, the first the weakest; models of
+    // other formats are federated.
+    if ((await Promise.all(files.map(isIfcx))).every(Boolean)) {
+      options = { layers: true, files };
+    } else {
+      options = await askFederation(files);
+      if (!options) return;
+      files = options.files;
+    }
   }
   const file = { name: files.length === 1 ? files[0].name : `${files[0].name} + ${files.length - 1} more` };
   if (!(await ready)) {
@@ -1006,7 +1077,7 @@ async function openFiles(files, options = null) {
   clearScene();
   fileName = file.name;
   sceneFiles = files;
-  federation = files.length > 1 ? options : null;
+  federation = files.length > 1 && !options?.layers ? options : null;
   $("save").hidden = true;
   $("save").disabled = false;
   resetTree();
@@ -1036,6 +1107,7 @@ async function openFiles(files, options = null) {
     type: "open",
     files,
     options: {
+      layers: files.length > 1 && !!options?.layers,
       federation: federation && { spatial: federation.spatial, elements: federation.elements, tolerance: federation.tolerance },
       coordinates: params.get("coordinates") === "project" || params.get("coordinates") === "map" ? params.get("coordinates") : $("coordinates").value,
       openings: $("openings").checked,
@@ -1057,9 +1129,18 @@ function onMessage(event) {
     const count = m.key === "geometry" && m.total > 0 ? `${m.done.toLocaleString("en-US")} of ${m.total.toLocaleString("en-US")} products` : "";
     setLoader(label, overall(m.key, m.done, m.total), count || m.detail || "");
   } else if (m.type === "model") {
+    registry = m.registry ?? [];
+    modelSchema = m.schemaId || m.schema;
+    // IFC5 (IFCX) is not EXPRESS-based: it is read into the IFC4.3 schema,
+    // whose classes it follows.
+    const ifcx = m.ifcx ? `IFC5 (IFCX ${m.ifcx.map((v) => v || "version not given").join(", ")}, in development)` : null;
     fill("model-info", [
       ["File", m.name],
-      ["Schema", m.schema],
+      ...(ifcx && m.onlyIfcx
+        ? [["Schema", ifcx], ["Read as", `${m.schema} (the IFC5 classes follow IFC4.3)`]]
+        : ifcx
+          ? [["Schema", m.schema], ["IFC5 models", `${ifcx}, read as ${m.schema}`]]
+          : [["Schema", m.schema]]),
       ["Instances", m.instances.toLocaleString("en-US")],
     ]);
     showLocation(m.location);
@@ -1110,7 +1191,10 @@ function onMessage(event) {
     a.download = m.name;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
-    status(`saved ${m.name} (${(m.file.size / 1048576).toFixed(1)} MiB)`);
+    const moved = m.migration
+      ? `, converted from ${m.migration.source} to ${m.migration.target}${m.migration.losses ? ` (${m.migration.losses.toLocaleString("en-US")} occurrences of changes that lose information)` : ", nothing lost"}`
+      : "";
+    status(`saved ${m.name} (${(m.file.size / 1048576).toFixed(1)} MiB)${moved}`);
     $("save").disabled = false;
   } else if (m.type === "tree") {
     treeLoaded(m);
@@ -1382,10 +1466,94 @@ function showSelection(info) {
 const pointers = new Map();
 let gesture = null;
 
+/// The camera set from an eye and a target.
+function lookFrom(e, t) {
+  const d = sub(e, t);
+  const len = Math.hypot(...d);
+  if (!(len > 1e-9) || !Number.isFinite(len)) return;
+  camera.target = t;
+  camera.distance = len;
+  camera.pitch = Math.asin(Math.max(-1, Math.min(1, d[2] / len)));
+  camera.yaw = Math.atan2(d[1], d[0]);
+}
+
+/// `v` turned by `angle` about the unit axis `k` through `p`.
+function turn(v, p, k, angle) {
+  const r = sub(v, p);
+  const c = Math.cos(angle), s = Math.sin(angle);
+  const kxr = cross(k, r);
+  const kr = dot(k, r);
+  return [0, 1, 2].map((a) => p[a] + r[a] * c + kxr[a] * s + k[a] * kr * (1 - c));
+}
+
+/// Turns the camera about `pivot` (the target when null): about the
+/// vertical, then about the horizontal axis of the view.
+function orbit(dx, dy, pivot) {
+  const p = pivot ?? camera.target;
+  const pitch = Math.max(-1.55, Math.min(1.55, camera.pitch + dy * 0.008));
+  const dpitch = pitch - camera.pitch;
+  const dyaw = -dx * 0.008;
+  let e = turn(eye(), p, [0, 0, 1], dyaw);
+  let t = turn(camera.target, p, [0, 0, 1], dyaw);
+  if (dpitch !== 0) {
+    let r = cross(unit(sub(t, e)), [0, 0, 1]);
+    if (Math.hypot(...r) > 1e-9) {
+      r = unit(r);
+      // Raising the eye: a turn about the right axis.
+      e = turn(e, p, r, -dpitch);
+      t = turn(t, p, r, -dpitch);
+    }
+  }
+  lookFrom(e, t);
+  camera.pitch = Math.max(-1.55, Math.min(1.55, camera.pitch));
+}
+
+/// Moves the camera towards `p` (factor below 1) or away from it, the
+/// direction of view unchanged: zooming to the point of the scene.
+function zoomTo(p, factor) {
+  const e = eye();
+  const away = Math.hypot(...sub(e, p));
+  const lo = Math.max(size() * 1e-6, 0.002);
+  const hi = size() * 50;
+  let k = factor;
+  if (away * k < lo) k = lo / Math.max(away, 1e-12);
+  if (away * k > hi && k > 1) k = Math.max(1, hi / Math.max(away, 1e-12));
+  if (!(k > 0) || !Number.isFinite(k)) return;
+  const ne = [0, 1, 2].map((a) => p[a] + (e[a] - p[a]) * k);
+  const nt = [0, 1, 2].map((a) => p[a] + (camera.target[a] - p[a]) * k);
+  lookFrom(ne, nt);
+}
+
+/// The depth of `p` along the view (the target's when null).
+function depthOf(p) {
+  if (!p) return camera.distance;
+  const f = frame();
+  return Math.max(dot(sub(p, f.eye), f.forward), camera.distance * 1e-3);
+}
+
+/// Looks for the pivot of the gesture `g` at a pointer: until it is
+/// known, the camera turns about its target and zooms to the pointer's ray.
+function seekPivot(g, clientX, clientY) {
+  pivotAt(clientX, clientY).then((p) => {
+    if (gesture === g && p) g.pivot = p;
+  });
+}
+
+const middle = () => {
+  const [a, b] = [...pointers.values()];
+  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+};
+
 canvas.addEventListener("pointerdown", (e) => {
   canvas.setPointerCapture(e.pointerId);
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-  gesture = { moved: 0, pan: e.button === 2 || e.shiftKey || e.button === 1, x: e.clientX, y: e.clientY };
+  gesture = { moved: 0, pan: e.button === 2 || e.shiftKey || e.button === 1, x: e.clientX, y: e.clientY, pivot: null };
+  if (pointers.size === 2) {
+    const m = middle();
+    seekPivot(gesture, m.x, m.y);
+  } else if (pointers.size === 1) {
+    seekPivot(gesture, e.clientX, e.clientY);
+  }
 });
 
 canvas.addEventListener("pointermove", (e) => {
@@ -1394,30 +1562,32 @@ canvas.addEventListener("pointermove", (e) => {
   const dx = e.clientX - prev.x, dy = e.clientY - prev.y;
   gesture.moved += Math.abs(dx) + Math.abs(dy);
   if (pointers.size === 2) {
-    // Two fingers: pinch to zoom, move together to pan.
+    // Two fingers: pinch to zoom to the point between them, move together
+    // to pan.
     const [a, b] = [...pointers.values()];
     const before = Math.hypot(a.x - b.x, a.y - b.y);
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const [c, d] = [...pointers.values()];
     const after = Math.hypot(c.x - d.x, c.y - d.y);
-    if (before > 0 && after > 0) camera.distance *= before / after;
-    pan(dx / 2, dy / 2);
+    const m = middle();
+    if (before > 0 && after > 0) zoomTo(gesture.pivot ?? pointOnRay(m.x, m.y), before / after);
+    pan(dx / 2, dy / 2, depthOf(gesture.pivot));
   } else {
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (gesture.pan) {
-      pan(dx, dy);
+      pan(dx, dy, depthOf(gesture.pivot));
     } else {
-      camera.yaw -= dx * 0.008;
-      camera.pitch = Math.max(-1.55, Math.min(1.55, camera.pitch + dy * 0.008));
+      orbit(dx, dy, gesture.pivot);
     }
   }
   userMoved = true;
   redraw();
 });
 
-function pan(dx, dy) {
+/// Moves the camera with the pointer: a point at `depth` follows it.
+function pan(dx, dy, depth = camera.distance) {
   const { right, up } = frame();
-  const k = (2 * camera.distance * Math.tan(FOV / 2)) / canvas.clientHeight;
+  const k = (2 * depth * Math.tan(FOV / 2)) / canvas.clientHeight;
   for (let a = 0; a < 3; a++) camera.target[a] += (-right[a] * dx + up[a] * dy) * k;
 }
 
@@ -1431,6 +1601,10 @@ const endPointer = (e) => {
       });
     }
     gesture = null;
+  } else if (pointers.size === 1 && gesture) {
+    // From two fingers to one: turning goes on about the same point.
+    const [p] = [...pointers.values()];
+    gesture = { moved: gesture.moved, pan: false, x: p.x, y: p.y, pivot: gesture.pivot };
   }
 };
 canvas.addEventListener("pointerup", endPointer);
@@ -1447,10 +1621,23 @@ canvas.addEventListener("dblclick", async (e) => {
   }
 });
 
+/// The point the wheel zooms to: found at the first turn of the wheel,
+/// kept while the pointer stays and the wheel keeps turning.
+let wheel = null;
+
 canvas.addEventListener("wheel", (e) => {
   e.preventDefault();
-  camera.distance *= Math.exp(e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0015));
-  camera.distance = Math.max(camera.distance, size() * 0.0005);
+  const now = performance.now();
+  if (!wheel || now - wheel.time > 400 || Math.hypot(e.clientX - wheel.x, e.clientY - wheel.y) > 4) {
+    const w = { x: e.clientX, y: e.clientY, time: now, point: null };
+    wheel = w;
+    pivotAt(e.clientX, e.clientY).then((p) => {
+      if (p) w.point = p;
+    });
+  }
+  wheel.time = now;
+  const factor = Math.exp(e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0015));
+  zoomTo(wheel.point ?? pointOnRay(e.clientX, e.clientY), factor);
   userMoved = true;
   redraw();
 }, { passive: false });
@@ -1507,12 +1694,83 @@ $("add-file").addEventListener("change", () => {
   if (added.length) openFiles([...sceneFiles, ...added]);
 });
 $("add").addEventListener("click", () => $("add-file").click());
+/// The registered IFC versions (from the module) and the schema of the
+/// model shown, for saving.
+let registry = [];
+let modelSchema = "";
+
+const STATUS_GROUPS = [
+  ["current", "Current releases"],
+  ["retired", "Earlier releases"],
+  ["historic", "Earlier releases"],
+  ["candidate", "Candidates, previews and extensions"],
+  ["extension", "Candidates, previews and extensions"],
+  ["development", "Candidates, previews and extensions"],
+];
+
+/// Fills the versions of the save dialog: the model's first, then every
+/// registered one; IFC5 takes the classes of IFC4.3 or later.
+function saveVersions() {
+  const format = $("save-format").value;
+  const select = $("save-target");
+  const kept = select.value;
+  const ifcx = format === "ifcx";
+  const g43 = registry.find((e) => e.id === "IFC4X3_ADD2")?.generation ?? 3;
+  const own = registry.find((e) => e.id === modelSchema);
+  const ownOk = !ifcx || (own?.generation ?? -1) >= g43;
+  select.textContent = "";
+  const first = document.createElement("option");
+  first.value = "";
+  first.textContent = ifcx && !ownOk
+    ? "IFC5 (IFCX alpha): classes of IFC4.3, the model migrated to it"
+    : ifcx
+      ? `IFC5 (IFCX alpha): classes of the model's ${modelSchema}`
+      : `Keep the model's (${modelSchema})`;
+  select.append(first);
+  const groups = new Map();
+  for (const [status, label] of STATUS_GROUPS) {
+    if (!groups.has(label)) {
+      const g = document.createElement("optgroup");
+      g.label = label;
+      groups.set(label, g);
+    }
+  }
+  for (const e of registry) {
+    if (e.id === modelSchema) continue;
+    const label = STATUS_GROUPS.find(([st]) => st === e.status)?.[1] ?? "Candidates, previews and extensions";
+    const o = document.createElement("option");
+    o.value = e.id;
+    o.textContent = `${e.release} (${e.id})`;
+    o.disabled = ifcx && e.generation < g43;
+    groups.get(label).append(o);
+  }
+  for (const g of groups.values()) if (g.children.length) select.append(g);
+  select.value = [...select.options].some((o) => o.value === kept && !o.disabled) ? kept : "";
+  $("save-note").textContent = ifcx
+    ? "IFC5 (IFCX) is the JSON format of the IFC5 development of buildingSMART, still in alpha: its classes follow IFC4.3, and the geometry is written as meshes."
+    : "";
+}
+$("save-format").addEventListener("change", saveVersions);
+
 $("save").addEventListener("click", () => {
   if (!worker) return;
+  saveVersions();
+  const dialog = $("save-as");
+  dialog.returnValue = "";
+  dialog.showModal();
+});
+
+$("save-as").addEventListener("close", () => {
+  const dialog = $("save-as");
+  if (dialog.returnValue !== "go" || !worker) return;
+  const format = $("save-format").value;
+  const target = $("save-target").value || null;
+  const ext = { step: "ifc", ifcxml: "ifcXML", ifczip: "ifcZIP", "ifczip-xml": "ifcZIP", ifcx: "ifcx" }[format] ?? "ifc";
   const base = (sceneFiles[0]?.name ?? "model").replace(/\.(ifc|ifcxml|ifczip|ifcx|xml|zip|stp|step|p21)$/i, "");
+  const name = `${base}${sceneFiles.length > 1 ? ".federated" : ""}${target ? `.${target}` : ""}.${ext}`;
   $("save").disabled = true;
-  status("writing the IFC file");
-  worker.postMessage({ type: "save", name: sceneFiles.length > 1 ? `${base}.federated.ifc` : `${base}.ifc`, format: "step" });
+  status(target ? `converting to ${target} and writing ${name}` : `writing ${name}`);
+  worker.postMessage({ type: "save", name, format, target });
 });
 const drop = $("drop");
 for (const target of [drop, canvas]) {

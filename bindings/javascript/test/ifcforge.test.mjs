@@ -135,6 +135,14 @@ test("editing and writing", () => {
     const ifcx = JSON.parse(new TextDecoder().decode(m.toBytes(IFCX)));
     assert.equal(ifcx.header.ifcxVersion, "ifcx_alpha");
     assert.ok(ifcx.data.some((d) => d.attributes?.["bsi::ifc::prop::Name"] === "Wall from JavaScript é"));
+    // A second layer renames the wall.
+    const path = ifcx.data.find((d) => d.attributes?.["bsi::ifc::prop::Name"] === "Wall from JavaScript é").path;
+    const layer = { header: { id: "rename", ifcxVersion: "ifcx_alpha" }, imports: [], schemas: {}, data: [{ path, attributes: { "bsi::ifc::prop::Name": "Renamed" } }] };
+    const layered = ifc.openLayers([m.toBytes(IFCX), new TextEncoder().encode(JSON.stringify(layer))], schemas);
+    const names = layered.instancesOf("IfcWall").map((w) => layered.get(w, "Name"));
+    assert.ok(names.includes("Renamed") && !names.includes("Wall from JavaScript é"));
+    layered.free();
+    assert.throws(() => ifc.openLayers([m.toBytes(STEP)], schemas), /not IFCX/);
   } finally {
     m.free();
   }

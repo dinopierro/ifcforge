@@ -96,8 +96,10 @@ name = "ifcforge-ifcx"
 version = "0.5.1"
 dependencies = [
  "ifcforge-author",
+ "ifcforge-check",
  "ifcforge-geometry",
  "ifcforge-model",
+ "ifcforge-schema",
  "ifcforge-step",
  "serde",
  "serde_json",
@@ -152,6 +154,7 @@ version = "0.5.1"
 dependencies = [
  "ifcforge-check",
  "ifcforge-geometry",
+ "ifcforge-ifcx",
  "ifcforge-model",
  "ifcforge-rules",
  "ifcforge-schema",

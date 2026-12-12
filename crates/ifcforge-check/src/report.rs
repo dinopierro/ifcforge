@@ -86,6 +86,11 @@ pub struct Input {
     /// Bytes of the STEP data actually read (after decompression and
     /// transcoding).
     pub step_bytes: u64,
+    /// For a file of a format checked through a conversion (IFC5 IFCX,
+    /// converted to IFC4.3 first): what was converted to what. The checks
+    /// then describe the converted model.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub converted: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -488,6 +493,9 @@ impl Report {
             "file      {} ({} bytes, {})",
             self.input.name, self.input.size, self.input.format
         );
+        if let Some(c) = &self.input.converted {
+            let _ = writeln!(s, "converted {c}");
+        }
         if let Some(sc) = &self.schema {
             let _ = writeln!(
                 s,

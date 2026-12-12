@@ -256,7 +256,14 @@ fn read_back(text: &str) -> Option<(Model, ifcforge_ifcx::ReadSummary)> {
             return None;
         }
     };
-    Some(ifcforge_ifcx::read_ifcx(&[text.as_bytes()], ir, OpenOptions::default()).expect("read"))
+    Some(
+        ifcforge_ifcx::read_ifcx(
+            &[&text.as_bytes().to_vec() as &dyn ifcforge_step::ByteSource],
+            ir,
+            OpenOptions::default(),
+        )
+        .expect("read"),
+    )
 }
 
 /// Every product with geometry, by GlobalId: its bounding box in the
@@ -391,4 +398,48 @@ fn ifc5_examples_read() {
             path.display()
         );
     }
+}
+
+#[test]
+fn ifcx_is_checked_as_ifc4x3() {
+    let Some((_, _, text)) = write("4.3.2.0__Simple-Scene__Building-Architecture.ifc") else {
+        return;
+    };
+    let mut lib = SchemaLibrary::new(root().join("schemas"));
+    let Ok(ir) = lib.by_id(ifcforge_ifcx::SCHEMA) else {
+        return;
+    };
+    let bytes = text.as_bytes().to_vec();
+    let source: &dyn ifcforge_step::ByteSource = &bytes;
+    assert!(ifcforge_ifcx::is_ifcx_source(source));
+    let (step, model, summary) = ifcforge_ifcx::to_step(
+        &[source],
+        ir,
+        OpenOptions {
+            memory_budget: Some(1 << 20),
+            ..OpenOptions::default()
+        },
+    )
+    .expect("converted");
+    assert!(!model.is_empty() && summary.objects > 0);
+    let express = std::fs::read_to_string(root().join("schemas/IFC4X3_ADD2.exp")).unwrap();
+    let mut provide = |_: &'static ifcforge_schema::registry::SchemaEntry| {
+        Ok(ifcforge_check::SchemaText {
+            text: express.clone(),
+            source: "IFC4X3_ADD2.exp".into(),
+        })
+    };
+    let options = ifcforge_check::CheckOptions {
+        file_name: "model.ifcx".into(),
+        rules: true,
+        ..ifcforge_check::CheckOptions::default()
+    };
+    let report = ifcforge_check::check(&step, &options, &mut provide);
+    assert_eq!(
+        report.result.outcome,
+        ifcforge_check::Outcome::Valid,
+        "{}",
+        report.summary_text()
+    );
+    assert!(ifcforge_ifcx::check_note(&summary).contains("IFC4X3_ADD2"));
 }

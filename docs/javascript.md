@@ -78,7 +78,7 @@ addSchema("IFC4X3_ADD2");
 
 `addText(id, text)` gives the EXPRESS text of registered schema `id` (`IFC2X3_TC1`, `IFC4_ADD2_TC1`, `IFC4X3_ADD2`...). Add every schema you will open, create or migrate to.
 
-`ifc.open(source, schemas, options)` opens STEP, ifcXML or ifcZIP holding either; the format and the schema are recognized from the content, not from the name.
+`ifc.open(source, schemas, options)` opens STEP, ifcXML or ifcZIP holding either, or IFC5 (IFCX, read into IFC4.3); the format and the schema are recognized from the content, not from the name. `ifc.openLayers(sources, schemas, options)` opens IFC5 (IFCX) files as layers of one model, the first the weakest.
 
 ```js
 // From a path (Node), read a slice at a time while the model lives.

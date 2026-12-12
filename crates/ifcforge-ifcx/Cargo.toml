@@ -19,6 +19,8 @@ serde_json = { workspace = true, features = ["raw_value"] }
 
 [dev-dependencies]
 ifcforge-step.workspace = true
+ifcforge-check.workspace = true
+ifcforge-schema.workspace = true
 
 [lints]
 workspace = true

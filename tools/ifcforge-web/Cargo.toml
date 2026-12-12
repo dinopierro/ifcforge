@@ -19,6 +19,7 @@ ifcforge-check.workspace = true
 ifcforge-model.workspace = true
 ifcforge-geometry.workspace = true
 ifcforge-rules.workspace = true
+ifcforge-ifcx.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

@@ -143,6 +143,25 @@ using (var m = Model.Open(sample, schemas))
     Check(ifcx.Contains("\"ifcx_alpha\"") && ifcx.Contains("\"bsi::ifc::class\""), "IFCX");
 }
 
+// IFC5 (IFCX) layers: a second layer renames a wall.
+using (var m = Model.Open(sample, schemas))
+{
+    m.Set(m.InstancesOf("IfcWall")[0], "Name", "Wall for layers");
+    string ifcx = System.Text.Encoding.UTF8.GetString(m.ToBytes(IfcFormat.Ifcx));
+    var doc = JsonNode.Parse(ifcx)!;
+    string wallPath = (string)doc["data"]!.AsArray().First(d => (string?)d!["attributes"]?["bsi::ifc::prop::Name"] == "Wall for layers")!["path"]!;
+    string dir = Path.Combine(Path.GetTempPath(), $"ifcforge-layers-{Environment.ProcessId}");
+    Directory.CreateDirectory(dir);
+    File.WriteAllText(Path.Combine(dir, "a.ifcx"), ifcx);
+    File.WriteAllText(Path.Combine(dir, "b.ifcx"), $$$"""{"header":{"id":"rename","ifcxVersion":"ifcx_alpha"},"imports":[],"schemas":{},"data":[{"path":"{{{wallPath}}}","attributes":{"bsi::ifc::prop::Name":"Renamed"}}]}""");
+    using (var layered = Model.OpenLayers(new[] { Path.Combine(dir, "a.ifcx"), Path.Combine(dir, "b.ifcx") }, schemas))
+    {
+        var names = layered.InstancesOf("IfcWall").Select(w => (string?)layered.Get(w, "Name")).ToList();
+        Check(names.Contains("Renamed") && !names.Contains("Wall for layers"), "IFCX layers");
+    }
+    Directory.Delete(dir, true);
+}
+
 using (var spilled = new Schemas(Path.Combine(root, "schemas")))
 {
     string spillPath = Path.Combine(Path.GetTempPath(), $"ifcforge-dotnet-{Environment.ProcessId}.spill");

@@ -159,11 +159,8 @@ pub fn open(
     }
     if ifcx_source(source.as_ref()) {
         // IFC5 (IFCX): read into an IFC4.3 model.
-        let bytes = ifcforge_ifcx::read_all(source.as_ref())
-            .map_err(|e| Error::from(ModelError::Read(e.to_string())))?;
-        drop(source);
         let ir = schemas.lib.by_id(ifcforge_ifcx::SCHEMA)?;
-        let (model, _) = ifcforge_ifcx::read_ifcx(&[&bytes], ir, options)
+        let (model, _) = ifcforge_ifcx::read_ifcx(&[source.as_ref()], ir, options)
             .map_err(|e| Error::from(ModelError::Read(format!("IFCX: {e}"))))?;
         return Ok(Handle::new(model));
     }
@@ -174,10 +171,45 @@ pub fn open(
     )?))
 }
 
+/// IFC5 (IFCX) layers composed into one IFC4.3 model: the first the
+/// weakest, a later one adding to and overriding the earlier ones.
+pub fn open_layers(
+    schemas: &mut Schemas,
+    sources: Vec<ifcforge_model::Source>,
+    strict: bool,
+    budget: u64,
+    progress: Option<Progress>,
+) -> Result<Handle> {
+    if sources.is_empty() {
+        return Err(Error::from(ModelError::Value("no layer to open".into())));
+    }
+    for (k, s) in sources.iter().enumerate() {
+        if !ifcx_source(s.as_ref()) {
+            return Err(Error::from(ModelError::Read(format!(
+                "layer {} is not IFCX: only IFC5 (IFCX) files are layers",
+                k + 1
+            ))));
+        }
+    }
+    let mut options = OpenOptions {
+        strict,
+        memory_budget: (budget > 0).then_some(budget as usize),
+        progress: progress_fn(progress),
+        ..OpenOptions::default()
+    };
+    if let Some(spill) = &schemas.spill {
+        options.spill = Some(spill.clone());
+    }
+    let ir = schemas.lib.by_id(ifcforge_ifcx::SCHEMA)?;
+    let refs: Vec<&dyn ifcforge_step::ByteSource> = sources.iter().map(|s| s.as_ref()).collect();
+    let (model, _) = ifcforge_ifcx::read_ifcx(&refs, ir, options)
+        .map_err(|e| Error::from(ModelError::Read(format!("IFCX: {e}"))))?;
+    Ok(Handle::new(model))
+}
+
 /// Whether a source holds IFCX (from its first bytes).
 fn ifcx_source(source: &dyn ifcforge_step::ByteSource) -> bool {
-    let mut head = vec![0u8; source.len().min(4096) as usize];
-    source.read_exact_at(0, &mut head).is_ok() && ifcforge_ifcx::is_ifcx(&head)
+    ifcforge_ifcx::is_ifcx_source(source)
 }
 
 pub fn new_model(schemas: &mut Schemas, schema: &str, budget: u64) -> Result<Handle> {

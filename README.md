@@ -42,7 +42,7 @@ ifcforge aims to cover the openBIM standards published by [buildingSMART Interna
 | **BCF 2.1 / 3.0** | BIM Collaboration Format: file-based (`.bcfzip`) and BCF API | Planned |
 | **bSDD** | buildingSMART Data Dictionary: lookup and classification | Planned |
 | **MVD** | Model View Definitions: conformance checking | Planned |
-| **IFC5** | Next-generation IFC (in development at buildingSMART): IFCX, JSON, alpha | Writing from any IFC version and reading into IFC4.3, layers included ✅ ([IFCX](docs/ifcx.md)) |
+| **IFC5** | Next-generation IFC (in development at buildingSMART): IFCX, JSON, alpha | Writing from any IFC version and reading into IFC4.3, streaming, layers included; checked as IFC4.3 ✅ ([IFCX](docs/ifcx.md)) |
 
 ## Design principles
 

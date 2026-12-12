@@ -82,6 +82,23 @@ mod web {
     }
 
     pub fn identify_json() -> String {
+        // IFC5 (IFCX): checked through its conversion to IFC4.3.
+        if ifcforge_ifcx::is_ifcx_source(&HostFile) {
+            let e = registry::by_id(ifcforge_ifcx::SCHEMA);
+            let out = Identity {
+                format: "IFC5 (IFCX)".into(),
+                declared_schema: Some(ifcforge_ifcx::SCHEMA.into()),
+                schema: e.map(|e| SchemaRef {
+                    id: e.id,
+                    url: e.url,
+                    sha256: e.sha256,
+                    release: e.release,
+                    approximate: false,
+                }),
+                error: None,
+            };
+            return serde_json::to_string(&out).unwrap_or_default();
+        }
         let out = match identify(&HostFile) {
             Ok(id) => Identity {
                 format: id.describe(),
@@ -186,11 +203,42 @@ mod web {
         let cache = opts
             .memory_budget
             .map_or(32 << 20, |b| (b / 4).clamp(1 << 20, 32 << 20));
-        let mut report = check(
-            ifcforge_step::CachedSource::new(HostFile, cache),
-            &opts,
-            &mut provider,
-        );
+        // IFC5 (IFCX) is not based on EXPRESS: converted to IFC4.3, which is
+        // checked, the report saying so.
+        let mut built: Option<ifcforge_model::Model> = None;
+        let mut report = if ifcforge_ifcx::is_ifcx_source(&HostFile) && !o.user_schema {
+            match convert_ifcx(&schema_text, &opts, cache) {
+                Ok((bytes, model, summary)) => {
+                    let mut r = check(&bytes, &opts, &mut provider);
+                    r.input.size = HostFile.len();
+                    r.input.format = match &summary.version {
+                        Some(v) => format!("IFC5 (IFCX {v})"),
+                        None => "IFC5 (IFCX)".into(),
+                    };
+                    r.input.converted = Some(ifcforge_ifcx::check_note(&summary));
+                    built = Some(model);
+                    r
+                }
+                Err(e) => {
+                    let mut r = check(
+                        ifcforge_step::CachedSource::new(HostFile, cache),
+                        &opts,
+                        &mut provider,
+                    );
+                    r.input.format = "IFC5 (IFCX)".into();
+                    r.input.converted = Some(format!(
+                        "the conversion of IFC5 (IFCX) to IFC4.3 failed: {e}"
+                    ));
+                    r
+                }
+            }
+        } else {
+            check(
+                ifcforge_step::CachedSource::new(HostFile, cache),
+                &opts,
+                &mut provider,
+            )
+        };
         if (o.buildingsmart || o.geometry) && ifcforge_rules::report::applies(&report) {
             let first = if o.buildingsmart {
                 Stage::BuildingSmart
@@ -221,7 +269,11 @@ mod web {
                 ..ifcforge_model::OpenOptions::default()
             };
             let source = ifcforge_step::CachedSource::new(HostFile, cache);
-            match ifcforge_model::Model::open_with(Box::new(source), options, &mut resolve) {
+            let opened = match built.take() {
+                Some(model) => Ok(model),
+                None => ifcforge_model::Model::open_with(Box::new(source), options, &mut resolve),
+            };
+            match opened {
                 Ok(model) => {
                     if o.buildingsmart {
                         let t0 = ffi::now();
@@ -268,6 +320,35 @@ mod web {
         }
         LAST_HTML.with(|h| *h.borrow_mut() = html::to_html(&report));
         report.to_json()
+    }
+
+    /// The IFCX file of the host as an IFC4.3 Part 21 file and model.
+    fn convert_ifcx(
+        schema_text: &str,
+        opts: &CheckOptions,
+        cache: usize,
+    ) -> Result<
+        (
+            ifcforge_model::migrate::SpillBytes,
+            ifcforge_model::Model,
+            ifcforge_ifcx::ReadSummary,
+        ),
+        String,
+    > {
+        if schema_text.is_empty() {
+            return Err("the EXPRESS text of IFC4.3 was not downloaded".into());
+        }
+        ffi::progress(Stage::Identify as u32, 0, 0, "converting IFCX to IFC4.3");
+        let lenient = registry::by_id(ifcforge_ifcx::SCHEMA).is_some_and(|e| e.lenient);
+        let ir = Rc::new(ifcforge_check::compile_schema(schema_text, lenient)?.0);
+        let source = ifcforge_step::CachedSource::new(HostFile, cache);
+        let options = ifcforge_model::OpenOptions {
+            memory_budget: opts.memory_budget,
+            spill: opts.spill.clone(),
+            ..ifcforge_model::OpenOptions::default()
+        };
+        ifcforge_ifcx::to_step(&[&source as &dyn ByteSource], ir, options)
+            .map_err(|e| e.to_string())
     }
 
     pub fn last_html() -> String {

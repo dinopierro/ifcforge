@@ -381,6 +381,7 @@ internal static class Native
     [DllImport(Lib)] internal static extern int ifc_schemas_set_spill(IntPtr s, SpillWrite? write, SpillRead? read, IntPtr user);
     [DllImport(Lib)] internal static extern IntPtr ifc_model_open_reader(IntPtr s, ulong len, Read read, IntPtr readUser, int strict, ulong budget, Progress? progress, IntPtr user);
     [DllImport(Lib)] internal static extern IntPtr ifc_model_open(IntPtr s, [MarshalAs(UnmanagedType.LPUTF8Str)] string path, int strict, ulong budget, Progress? progress, IntPtr user);
+    [DllImport(Lib)] internal static extern IntPtr ifc_model_open_layers(IntPtr s, IntPtr[] paths, uint count, int strict, ulong budget, Progress? progress, IntPtr user);
     [DllImport(Lib)] internal static extern IntPtr ifc_model_open_memory(IntPtr s, byte[] data, nuint len, int strict, ulong budget, Progress? progress, IntPtr user);
     [DllImport(Lib)] internal static extern IntPtr ifc_model_new(IntPtr s, [MarshalAs(UnmanagedType.LPUTF8Str)] string schema, ulong budget);
     [DllImport(Lib)] internal static extern void ifc_model_free(IntPtr m);
@@ -805,6 +806,27 @@ public sealed class Model : IDisposable
         var h = Native.ifc_model_open(schemas.Live, path, strict ? 1 : 0, memoryBudget, cb, IntPtr.Zero);
         GC.KeepAlive(cb);
         return new Model(h, schemas);
+    }
+
+    /// <summary>
+    /// Opens IFC5 (IFCX) files as layers of one model (IFC4.3): the first the
+    /// weakest, a later one adding to and overriding the earlier ones.
+    /// </summary>
+    public static Model OpenLayers(IReadOnlyList<string> paths, Schemas schemas, bool strict = false, ulong memoryBudget = 0, IfcProgress? progress = null)
+    {
+        var cb = Native.Wrap(progress);
+        // UTF-8 paths, freed after the call.
+        var array = paths.Select(Marshal.StringToCoTaskMemUTF8).ToArray();
+        try
+        {
+            var h = Native.ifc_model_open_layers(schemas.Live, array, (uint)array.Length, strict ? 1 : 0, memoryBudget, cb, IntPtr.Zero);
+            GC.KeepAlive(cb);
+            return new Model(h, schemas);
+        }
+        finally
+        {
+            foreach (var p in array) Marshal.FreeCoTaskMem(p);
+        }
     }
 
     /// <summary>Opens a file held in memory.</summary>

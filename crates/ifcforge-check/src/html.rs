@@ -299,6 +299,13 @@ pub fn to_html(r: &Report) -> String {
         "<div class=\"verdict {class}\"><b>{word}</b><div>{}</div></div>",
         esc(&r.result.summary)
     );
+    if let Some(c) = &r.input.converted {
+        let _ = write!(
+            o,
+            "<p class=\"sub\"><b>Converted to be checked:</b> {}</p>",
+            esc(c)
+        );
+    }
     // Summary cards.
     let total_ms: f64 = r.timings.iter().map(|t| t.ms).sum();
     let mut cards: Vec<(&str, String)> = vec![
@@ -426,6 +433,7 @@ pub fn to_html(r: &Report) -> String {
                 format!("{} ({} bytes)", bytes(r.input.size), num(r.input.size)),
             ),
             ("Format", r.input.format.clone()),
+            ("Converted", r.input.converted.clone().unwrap_or_default()),
             (
                 "STEP data read",
                 if r.input.step_bytes > 0 {

@@ -219,11 +219,11 @@ pub(crate) fn run(raw: &[&str]) -> Result<ExitCode, Failure> {
     }
     let (model, source_format) = if ifcx {
         live.set("reading", "", 0, 0, "IFCX", false);
-        let mut texts =
-            vec![ifcforge_ifcx::read_all(&source).map_err(|e| format!("{}: {e}", a.input))?];
-        drop(source);
+        let mut layers: Vec<Box<dyn ifcforge_step::ByteSource>> = vec![Box::new(source)];
         for l in &a.layers {
-            texts.push(std::fs::read(l).map_err(|e| format!("{l}: {e}"))?);
+            layers.push(Box::new(
+                ifcforge_step::FileSource::open(l).map_err(|e| format!("{l}: {e}"))?,
+            ));
         }
         let entry = ifcforge_schema::registry::by_id(ifcforge_ifcx::SCHEMA)
             .ok_or_else(|| "the IFC4.3 schema is not registered".to_string())?;
@@ -233,26 +233,12 @@ pub(crate) fn run(raw: &[&str]) -> Result<ExitCode, Failure> {
             .map_err(|e| e.to_string())?;
         let ir = lib.by_id(entry.id).map_err(|e| e.to_string())?;
         live.set("building the model", "", 0, 0, "", false);
-        let refs: Vec<&[u8]> = texts.iter().map(Vec::as_slice).collect();
+        let refs: Vec<&dyn ifcforge_step::ByteSource> = layers.iter().map(|l| l.as_ref()).collect();
         let (model, s) = ifcforge_ifcx::read_ifcx(&refs, ir, options.clone()).map_err(|e| {
             live.finish();
             Failure::Message(format!("{}: {e}", a.input))
         })?;
-        let mut info = format!(
-            "IFCX, {} layer{}, {} nodes: {} objects ({} as proxies), {} meshes, {} properties, {} materials, {} classifications",
-            s.layers,
-            if s.layers == 1 { "" } else { "s" },
-            s.nodes,
-            s.objects,
-            s.proxies,
-            s.meshes,
-            s.properties,
-            s.materials,
-            s.classifications
-        );
-        if s.skipped > 0 {
-            info.push_str(&format!(", {} values not carried over", s.skipped));
-        }
+        let mut info = ifcforge_ifcx::summary_text(&s);
         for w in s.warnings.iter().take(5) {
             info.push_str(&format!("\n  {w}"));
         }

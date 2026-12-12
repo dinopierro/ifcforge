@@ -998,6 +998,30 @@ export async function load(source) {
       });
     },
     /**
+     * Opens IFC5 (IFCX) files as layers of one model (IFC4.3): the first the
+     * weakest, a later one adding to and overriding the earlier ones. Each
+     * as `open` takes it; read while the model is built.
+     */
+    openLayers(sources, schemas, { strict = false, memoryBudget = 0, progress } = {}) {
+      const readers = sources.map((source) => {
+        const r = readerOf(source);
+        return r.bytes ? { size: r.bytes.length, read: (offset, len) => r.bytes.subarray(offset, offset + len) } : r;
+      });
+      const tokens = readers.map(keepHost);
+      try {
+        const lens = new Uint8Array(new BigUint64Array(readers.map((r) => BigInt(r.size))).buffer);
+        const users = new Uint8Array(new Uint32Array(tokens).buffer);
+        return withHost(progress && { progress }, (token) =>
+          withBytes([lens, users], ([pl], [pu]) =>
+            new Model(x.ifc_model_open_layers_reader(schemas.handle, readers.length, pl, 0, pu, strict ? 1 : 0, BigInt(memoryBudget), 0, token), schemas),
+          ),
+        );
+      } finally {
+        for (const t of tokens) hosts.delete(t);
+        for (const r of readers) if (r.own) r.close();
+      }
+    },
+    /**
      * What migrating a model of schema `source` to `target` changes, from
      * the schemas alone: a list of changes.
      */

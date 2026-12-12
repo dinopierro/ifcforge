@@ -1001,6 +1001,7 @@ Using a disposed model or library throws `ObjectDisposedException`. The library 
 | `Model.Open(path, schemas, strict = false, memoryBudget = 0, progress = null)` | Opens a file. |
 | `Model.FromBytes(bytes, schemas, ...)` | Opens bytes. |
 | `Model.FromStream(stream, schemas, ...)` | Opens a seekable stream, read while the model lives. |
+| `Model.OpenLayers(paths, schemas, ...)` | Opens IFC5 (IFCX) files as layers of one IFC4.3 model, the first the weakest. |
 | `Model.New(schemas, schema, memoryBudget = 0)` | An empty model. |
 | `Info`, `Schema`, `SetHeader(records)` | Information and header. |
 | `Count`, `Ids()`, `Contains(id)` | Instances. |

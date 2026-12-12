@@ -48,6 +48,10 @@ Memory: the model is written an object at a time, its geometry meshed by the geo
 
 `ifcforge convert model.ifcx model.ifc` (any output format, `--schema` for any other IFC version), with `--layer more.ifcx` (repeatable) for layers over the first file; the web converter and the viewer open `.ifcx` files; in the C API and the bindings, opening IFCX bytes or a file gives an IFC4.3 model.
 
+Layers: several IFCX files make one model, the first the weakest, a later one adding to and overriding the earlier ones (`null` deletes). In the console, `--layer`; in the viewer, choosing or dropping several `.ifcx` files together (models of other formats are federated instead); in the C API, `ifc_model_open_layers` (paths) and `ifc_model_open_layers_reader` (files of the host read through a callback); in the bindings, `Model.open_layers` (Python), `Model.OpenLayers` (.NET) and `ifc.openLayers` (JavaScript).
+
+The viewer says which schema a model comes from: for IFCX, *Schema* gives IFC5 with the version the header declares (`ifcx_alpha`) and *Read as* the IFC4.3 schema it was read into.
+
 | IFCX | IFC |
 |---|---|
 | A node with `bsi::ifc::class` | An object of that entity: the project, a spatial element aggregated in the one above, an element contained in the nearest spatial element or, below another element, a part of it (`IfcRelAggregates`). A class the schema lacks: the entity of its longest known prefix with the rest as predefined type (`IfcSlabFLOOR`), else an `IfcBuildingElementProxy` with the class in `ObjectType`. Types, groups and other non-products are not created; what is below them goes to the object above. |
@@ -62,7 +66,11 @@ Memory: the model is written an object at a time, its geometry meshed by the geo
 
 Imports are not fetched: the value descriptions in the files are enough. Inheritance goes 64 steps deep at most and ignores cycles; the tree 256 levels.
 
-Memory: the layers are kept as text while the model is built (attribute values are parsed one object at a time), so memory grows with the size of the IFCX files; the model built spills beyond its budget as any other.
+Memory: each layer is read once, streaming, through a window of 64 KiB (`scan.rs`, its own JSON reader): of each attribute value only its place in the file is kept, and values are read back from the file one node at a time while the model is built. Memory then grows with the number of nodes, not with the size of their values (meshes above all); the model built spills beyond its budget as any other. A 425 MB IFCX file converts to IFC4.3 with 139 MB of peak memory (592 MB when the file was kept as text), in the same time.
+
+## Checking
+
+IFCX is not based on EXPRESS: `ifcforge check model.ifcx` and the web checker convert it to IFC4.3 first (as `convert` does), then check the converted model — schema, rules, buildingSMART rules and geometry. The report says so: its input gives the format (`IFC5 (IFCX ifcx_alpha)`) and `converted`, the note that the checks are those of the model converted to IFC4.3, with the objects, proxies and meshes read; the console prints it as `converted`, the web page after the verdict. `--schema` does not apply.
 
 ## Tests
 

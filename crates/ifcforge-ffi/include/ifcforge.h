@@ -137,6 +137,19 @@ IfcModel *ifc_model_open_reader(IfcSchemas *s, uint64_t len, IfcRead read,
                                 void *read_user, int32_t strict,
                                 uint64_t memory_budget, IfcProgress progress,
                                 void *user);
+/* IFC5 (IFCX) files as layers of one model (IFC4.3): count of them, the
+ * first the weakest, a later one adding to and overriding the earlier ones.
+ * The reader form reads file i (lens[i] bytes) through read with
+ * read_users[i] while the model is built, not after. */
+IfcModel *ifc_model_open_layers(IfcSchemas *s, const char *const *paths,
+                                uint32_t count, int32_t strict,
+                                uint64_t memory_budget, IfcProgress progress,
+                                void *user);
+IfcModel *ifc_model_open_layers_reader(IfcSchemas *s, uint32_t count,
+                                       const uint64_t *lens, IfcRead read,
+                                       void *const *read_users, int32_t strict,
+                                       uint64_t memory_budget,
+                                       IfcProgress progress, void *user);
 IfcModel *ifc_model_new(IfcSchemas *s, const char *schema /* id or FILE_SCHEMA */,
                         uint64_t memory_budget);
 void ifc_model_free(IfcModel *m);

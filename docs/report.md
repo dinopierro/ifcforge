@@ -107,7 +107,7 @@ A repair means the file is not quite right, but the shape is. `ifcforge check --
 
 | Field | Content |
 |---|---|
-| `input` | File name, size, format, bytes of STEP data actually read (after decompression or transcoding). |
+| `input` | File name, size, format, bytes of STEP data actually read (after decompression or transcoding); `converted` for a file checked through a conversion: IFC5 (IFCX), converted to IFC4.3 first, the checks being those of the converted model ([IFCX](ifcx.md#checking)). |
 | `container` | For ifcZIP: every entry of the archive (name, method, sizes, CRC-32, encryption), the entry read, and whether its data was intact. |
 | `xml` | For ifcXML: root element, namespace, header items, element and instance counts. |
 | `header` | The Part 21 header: edition, implementation level, description, name, time stamp, author, organization, preprocessor, originating system, authorization, FILE_SCHEMA. |

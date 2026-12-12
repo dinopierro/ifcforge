@@ -312,7 +312,43 @@ pub(crate) fn run(raw: &[&str]) -> Result<ExitCode, Failure> {
         progress,
         ..CheckOptions::default()
     };
-    let mut report = check(source, &options, &mut provider);
+    // IFC5 (IFCX) is not based on EXPRESS: converted to IFC4.3, which is
+    // checked, the report saying so.
+    let mut built: Option<ifcforge_model::Model> = None;
+    let mut report = if ifcforge_ifcx::is_ifcx_source(&source) {
+        if a.schema.is_some() {
+            return Err(Failure::Message(
+                "--schema does not apply to IFC5 (IFCX): it is checked as IFC4.3".into(),
+            ));
+        }
+        let entry = ifcforge_schema::registry::by_id(ifcforge_ifcx::SCHEMA)
+            .ok_or_else(|| "the IFC4.3 schema is not registered".to_string())?;
+        let text = provide(&dir, offline, entry, &live)?;
+        live.set("compiling the schema", "", 0, 0, entry.id, false);
+        let ir = Rc::new(ifcforge_check::compile_schema(&text.text, entry.lenient)?.0);
+        live.set("converting IFCX to IFC4.3", "", 0, 0, "", false);
+        let open = ifcforge_model::OpenOptions {
+            memory_budget: a.memory,
+            ..ifcforge_model::OpenOptions::default()
+        };
+        let (bytes, model, summary) =
+            ifcforge_ifcx::to_step(&[&source as &dyn ifcforge_step::ByteSource], ir, open)
+                .map_err(|e| {
+                    live.finish();
+                    Failure::Message(format!("{}: {e}", a.file))
+                })?;
+        let mut r = check(&bytes, &options, &mut provider);
+        r.input.size = ifcforge_step::ByteSource::len(&source);
+        r.input.format = match &summary.version {
+            Some(v) => format!("IFC5 (IFCX {v})"),
+            None => "IFC5 (IFCX)".into(),
+        };
+        r.input.converted = Some(ifcforge_ifcx::check_note(&summary));
+        built = Some(model);
+        r
+    } else {
+        check(source, &options, &mut provider)
+    };
     if let Some(e) = forced_entry {
         if let Some(s) = report.schema.as_mut() {
             s.matching = format!("forced by --schema ({})", e.id);
@@ -346,17 +382,20 @@ pub(crate) fn run(raw: &[&str]) -> Result<ExitCode, Failure> {
                 ifcforge_check::compile_schema(&text.text, lenient)?.0,
             ))
         };
-        let opened = FileSource::open(&a.file)
-            .map_err(|e| e.to_string())
-            .and_then(|f| {
-                let options = ifcforge_model::OpenOptions {
-                    memory_budget: a.memory,
-                    read_only: true,
-                    ..ifcforge_model::OpenOptions::default()
-                };
-                ifcforge_model::Model::open_with(Box::new(f), options, &mut resolve)
-                    .map_err(|e| e.to_string())
-            });
+        let opened = match built.take() {
+            Some(model) => Ok(model),
+            None => FileSource::open(&a.file)
+                .map_err(|e| e.to_string())
+                .and_then(|f| {
+                    let options = ifcforge_model::OpenOptions {
+                        memory_budget: a.memory,
+                        read_only: true,
+                        ..ifcforge_model::OpenOptions::default()
+                    };
+                    ifcforge_model::Model::open_with(Box::new(f), options, &mut resolve)
+                        .map_err(|e| e.to_string())
+                }),
+        };
         match opened {
             Ok(model) => {
                 if a.buildingsmart {

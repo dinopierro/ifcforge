@@ -49,7 +49,7 @@
   <button id="open" title="Open other files (O)">Open</button>
   <button id="add" title="Add models of the same project to the scene, federated with it">Add</button>
   <input id="add-file" type="file" multiple hidden accept=".ifc,.ifcxml,.ifczip,.ifcx,.xml,.zip,.stp,.step,.p21">
-  <button id="save" title="Save the model shown as one IFC file" hidden>Save IFC</button>
+  <button id="save" title="Save the model shown in a format and IFC version of your choice" hidden>Save as…</button>
   <span id="title" class="title"></span>
   <span id="status" class="muted" role="status" aria-live="polite"></span>
   <span class="spacer"></span>
@@ -118,6 +118,30 @@
     <div class="actions">
       <button value="cancel" formnovalidate>Cancel</button>
       <button id="federate-go" value="go" class="primary">Federate and show</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="save-as" class="federate" aria-labelledby="save-title">
+  <form method="dialog">
+    <h2 id="save-title">Save the model</h2>
+    <p class="muted small">The model shown is written in the format and IFC version you choose. Another version migrates every instance, as the converter does, through the versions in between; what cannot be carried over is counted.</p>
+    <label class="field"><span>Format</span>
+      <select id="save-format">
+        <option value="step">IFC (STEP, .ifc)</option>
+        <option value="ifcxml">ifcXML (.ifcXML)</option>
+        <option value="ifczip">ifcZIP holding STEP (.ifcZIP)</option>
+        <option value="ifczip-xml">ifcZIP holding ifcXML (.ifcZIP)</option>
+        <option value="ifcx">IFC5 (IFCX, alpha, .ifcx)</option>
+      </select>
+    </label>
+    <label class="field"><span>IFC version</span>
+      <select id="save-target"></select>
+    </label>
+    <p id="save-note" class="muted small"></p>
+    <div class="actions">
+      <button value="cancel" formnovalidate>Cancel</button>
+      <button id="save-go" value="go" class="primary">Save</button>
     </div>
   </form>
 </dialog>

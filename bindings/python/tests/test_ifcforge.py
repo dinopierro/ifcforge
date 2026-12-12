@@ -117,6 +117,24 @@ class BindingTest(unittest.TestCase):
                     for d in ifcx["data"]
                 )
             )
+            # A second layer renames the wall.
+            wall_path = next(
+                d["path"]
+                for d in ifcx["data"]
+                if d.get("attributes", {}).get("bsi::ifc::prop::Name") == "Wall from Python é"
+            )
+            layer = {"header": {"id": "rename", "ifcxVersion": "ifcx_alpha"}, "imports": [], "schemas": {},
+                     "data": [{"path": wall_path, "attributes": {"bsi::ifc::prop::Name": "Renamed"}}]}
+            with tempfile.TemporaryDirectory() as d:
+                a, b = os.path.join(d, "a.ifcx"), os.path.join(d, "b.ifcx")
+                with open(a, "wb") as f:
+                    f.write(m.to_bytes(ifcforge.IFCX))
+                with open(b, "w", encoding="utf-8") as f:
+                    json.dump(layer, f)
+                with ifcforge.Model.open_layers([a, b], self.schemas) as layered:
+                    names = [layered.get(w, "Name") for w in layered.instances_of("IfcWall")]
+                    self.assertIn("Renamed", names)
+                    self.assertNotIn("Wall from Python é", names)
             with tempfile.TemporaryDirectory() as d:
                 path = os.path.join(d, "edited.ifcZIP")
                 stages = []

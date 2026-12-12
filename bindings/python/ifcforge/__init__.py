@@ -144,6 +144,7 @@ _sig("ifc_schemas_free", None, _vp)
 _sig("ifc_schemas_set_spill", _i32, _vp, _SPILL_WRITE, _SPILL_READ, _vp)
 _sig("ifc_model_open_reader", _vp, _vp, _u64, _READ, _vp, _i32, _u64, _PROGRESS, _vp)
 _sig("ifc_model_open", _vp, _vp, _c, _i32, _u64, _PROGRESS, _vp)
+_sig("ifc_model_open_layers", _vp, _vp, ctypes.POINTER(_c), ctypes.c_uint32, _i32, _u64, _PROGRESS, _vp)
 _sig("ifc_model_open_memory", _vp, _vp, _c, _size, _i32, _u64, _PROGRESS, _vp)
 _sig("ifc_model_new", _vp, _vp, _c, _u64)
 _sig(
@@ -646,6 +647,19 @@ class Model:
         cb = _progress(progress)
         h = _lib.ifc_model_open(
             schemas._h, _b(os.fspath(path)), int(strict), memory_budget, cb, None
+        )
+        return cls(h, schemas)
+
+    @classmethod
+    def open_layers(cls, paths, schemas, strict=False, memory_budget=0, progress=None):
+        """Opens IFC5 (IFCX) files as layers of one model (IFC4.3): the
+        first the weakest, a later one adding to and overriding the earlier
+        ones."""
+        paths = [_b(os.fspath(p)) for p in paths]
+        array = (_c * len(paths))(*paths)
+        cb = _progress(progress)
+        h = _lib.ifc_model_open_layers(
+            schemas._h, array, len(paths), int(strict), memory_budget, cb, None
         )
         return cls(h, schemas)
 

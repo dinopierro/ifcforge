@@ -8,7 +8,7 @@ The web application views, checks, converts and federates IFC files (STEP `.ifc`
 - **On your computer**: download `ifcforge-<version>-web.zip` from the [latest release](https://github.com/dinopierro/ifcforge/releases/latest), extract it, and serve the folder over HTTP (browsers do not run WebAssembly workers from `file://` pages). For example, with Python:
 
   ```bash
-  cd ifcforge-0.6.3-web
+  cd ifcforge-0.7.0-web
   python3 -m http.server 8000
   ```
 

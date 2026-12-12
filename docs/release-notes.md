@@ -6,6 +6,8 @@ ifcforge 0.4.2 shows everything about the product selected in the 3D viewer: whe
 
 ### Fixed in 0.4.2
 
+- An ifcZIP larger than 1 MiB could not be opened in the 3D viewer, in the conversion page or from JavaScript with a `File`, a `Blob` or a reader: the schema was looked for in the first MiB only, and the directory of a ZIP archive is at its end. `ifc_detect_schema_reader` (C API) reads a host file where needed, and `detectSchema` uses it.
+- A compressed ifcZIP or an ifcXML file was read back from the decompressed data one instance at a time with no cache: in a browser, where that data is in an OPFS file, a 14 MB ifcZIP took minutes to show. Reads now come from blocks kept in memory, and the same file shows in 5 s, as fast as the plain file.
 - `<ifc-viewer>` on a phone: *Details* opened the panel at the top of the frame, over a strip of the scene, with empty space under it. The panel now sits in the lower half of the frame, or covers the scene under the bar when the frame is short (the home page's), and *Details* again shows the scene.
 
 ## New in 0.4.1

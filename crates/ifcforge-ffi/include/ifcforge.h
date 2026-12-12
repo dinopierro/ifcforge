@@ -94,6 +94,10 @@ char *ifc_schema_registry_json(void); /* the known IFC schemas */
  * looking inside ifcZIP: for hosts giving schema texts themselves. */
 char *ifc_detect_schema(const uint8_t *data, size_t len);
 char *ifc_detect_schema_file(const char *path);
+/* The same for a host file, len bytes long, read a slice at a time through
+ * read (see ifc_model_open_reader): an ifcZIP of any size, whose directory
+ * is at the end. */
+char *ifc_detect_schema_reader(uint64_t len, IfcRead read, void *read_user);
 
 /* Schemas: the EXPRESS texts of the registered IFC releases, read from
  * <dir>/<id>.exp (scripts/fetch-schemas.sh, `ifcforge check`) or given. */

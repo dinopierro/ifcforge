@@ -552,7 +552,11 @@ impl Run<'_> {
                 self.report.diagnostics_total.warnings += t.diagnostics.warnings;
                 let (source, lines) = t.into_parts();
                 self.xml_lines = Some(lines);
-                self.run_step(input::Payload::<S>::Store(source), Some(resolved), schemas);
+                self.run_step(
+                    input::Payload::<S>::store(source, self.options),
+                    Some(resolved),
+                    schemas,
+                );
             }
             Err(e) => {
                 x.status = Status::Failed;

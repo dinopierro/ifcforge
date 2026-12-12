@@ -953,12 +953,15 @@ export async function load(source) {
   return {
     version: cString(x.ifc_version()),
     registry: () => json(x.ifc_schema_registry_json()),
-    /** The registry id of the schema a file declares (bytes, or the first MiB of a file). */
+    /**
+     * The registry id of the schema a file declares: bytes, or a file read
+     * where needed (its header; the directory at the end of an ifcZIP).
+     */
     detectSchema(source) {
       const r = readerOf(source);
       try {
-        const bytes = r.bytes ?? r.read(0, Math.min(r.size, 1 << 20));
-        return withBytes([bytes], ([p, n]) => text(x.ifc_detect_schema(p, n)));
+        if (r.bytes) return withBytes([r.bytes], ([p, n]) => text(x.ifc_detect_schema(p, n)));
+        return withHost(r, (token) => text(x.ifc_detect_schema_reader(BigInt(r.size), 0, token)));
       } finally {
         // A reader given by the caller stays open for open().
         if (r.own) r.close();

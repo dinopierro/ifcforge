@@ -8,6 +8,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
@@ -44,6 +45,38 @@ test("library", () => {
   assert.match(ifc.detectSchema(bytes), /^IFC4/);
   const head = new TextEncoder().encode("ISO-10303-21;\nHEADER;FILE_SCHEMA(('IFC2X3'));ENDSEC;");
   assert.equal(ifc.detectSchema(head), "IFC2X3_TC1");
+});
+
+test("an ifcZIP larger than a MiB, read a slice at a time", () => {
+  // The directory of a ZIP is at its end: detecting the schema must read
+  // there, not only the first MiB.
+  const m = ifc.open(bytes, schemas);
+  let zip;
+  try {
+    for (let k = 0; k < 800; k++) {
+      m.create("IfcPropertySingleValue", { Name: `P${k}`, Description: randomBytes(1500).toString("base64") });
+    }
+    zip = m.toBytes(IFCZIP);
+  } finally {
+    m.free();
+  }
+  assert.ok(zip.length > 1 << 20, `${zip.length} bytes`);
+  const reads = [];
+  const reader = {
+    size: zip.length,
+    read(offset, len) {
+      reads.push(offset);
+      return zip.subarray(offset, offset + len);
+    },
+  };
+  assert.match(ifc.detectSchema(reader), /^IFC4/);
+  assert.ok(reads.some((o) => o + (1 << 20) > zip.length), "the end of the archive was read");
+  const again = ifc.open(reader, schemas);
+  try {
+    assert.equal(again.instancesOf("IfcPropertySingleValue").length >= 800, true);
+  } finally {
+    again.free();
+  }
 });
 
 test("navigating", () => {

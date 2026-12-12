@@ -387,6 +387,10 @@ int main(int argc, char **argv) {
     CHECK(f != NULL);
     fseek(f, 0, SEEK_END);
     uint64_t size = (uint64_t)ftell(f);
+    char *through = ifc_detect_schema_reader(size, host_read, f);
+    CHECK(through && strncmp(through, "IFC", 3) == 0);
+    ifc_string_free(through);
+    CHECK(ifc_detect_schema_reader(size, NULL, NULL) == NULL);
     /* A tiny budget: the index and the edit log spill. */
     IfcModel *r = ifc_model_open_reader(s, size, host_read, f, 1, 1, NULL, NULL);
     CHECK(r != NULL);

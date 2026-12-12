@@ -89,7 +89,7 @@ pub fn open<S: ByteSource>(
             let diagnostics = t.diagnostics.clone();
             let (store, _) = t.into_parts();
             let len = store.len();
-            let file = StepFile::open(Payload::Store(store), read_options(len))
+            let file = StepFile::open(Payload::store(store, options), read_options(len))
                 .map_err(|e| e.to_string())?;
             Ok(Opened {
                 file,

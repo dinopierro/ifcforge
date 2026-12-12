@@ -504,6 +504,25 @@ pub extern "C" fn ifc_detect_schema_file(path: *const c_char) -> *mut c_char {
     })
 }
 
+/// The registry id of the schema of a host file, `len` bytes long, read a
+/// slice at a time through `read` (free the string). An ifcZIP of any size
+/// is read where its directory is, at the end.
+#[unsafe(no_mangle)]
+pub extern "C" fn ifc_detect_schema_reader(
+    len: u64,
+    read: ReadCallback,
+    read_user: *mut c_void,
+) -> *mut c_char {
+    guard(std::ptr::null_mut(), || {
+        let file = HostFile {
+            len,
+            read: host(read, read_user, "read")?,
+        };
+        let source = ifcforge_step::CachedSource::new(file, 1 << 20);
+        give_text(crate::detect_schema(&source)?)
+    })
+}
+
 /// A schema library reading `<dir>/<id>.exp` (`dir` may be NULL).
 #[unsafe(no_mangle)]
 pub extern "C" fn ifc_schemas_new(dir: *const c_char) -> *mut c_void {

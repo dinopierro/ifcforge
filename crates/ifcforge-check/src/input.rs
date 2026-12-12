@@ -9,7 +9,7 @@ use std::io;
 
 use ifcforge_step::spill::{MemoryStore, StoreSource};
 use ifcforge_step::zip::{self, SubSource, ZipEntry};
-use ifcforge_step::{ByteSource, Progress};
+use ifcforge_step::{ByteSource, CachedSource, Progress};
 
 use crate::CheckOptions;
 
@@ -150,12 +150,25 @@ pub fn identify<S: ByteSource + ?Sized>(src: &S) -> io::Result<Identified> {
 }
 
 /// The data to read: the file itself, a stored ZIP entry read in place,
-/// or decompressed or transcoded data in a store.
+/// or decompressed or transcoded data in a store, read through a cache of
+/// blocks (instances are read back one at a time, and a read of the spill
+/// store can be costly: a browser's OPFS file).
 #[derive(Debug)]
 pub enum Payload<S> {
     Plain(S),
     Stored(SubSource<S>),
-    Store(StoreSource),
+    Store(CachedSource<StoreSource>),
+}
+
+impl<S> Payload<S> {
+    /// A store's data, with a cache of a quarter of the memory budget
+    /// (1 to 16 MiB; 16 MiB with no budget).
+    pub fn store(store: StoreSource, options: &CheckOptions) -> Self {
+        let cache = options
+            .memory_budget
+            .map_or(16 << 20, |b| (b / 4).clamp(1 << 20, 16 << 20));
+        Payload::Store(CachedSource::new(store, cache))
+    }
 }
 
 impl<S: ByteSource> ByteSource for Payload<S> {
@@ -244,7 +257,7 @@ pub(crate) fn open_entry<S: ByteSource>(
     r.map_err(|err| err.to_string())?;
     store.finish().map_err(|err| err.to_string())?;
     let n = store.len();
-    Ok((Payload::Store(store), n))
+    Ok((Payload::store(store, options), n))
 }
 
 /// The 1-based lines of sorted `offsets`, in one pass over the source.

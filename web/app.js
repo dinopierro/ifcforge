@@ -394,14 +394,23 @@ $("run").addEventListener("click", () => {
   const given = new URLSearchParams(location.search).get("model");
   if (given) show(given);
   else field.value = absolute(viewer.getAttribute("src"));
-  form.addEventListener("submit", (event) => {
-    event.preventDefault();
-    const address = field.value.trim();
-    if (!address) return;
+  const load = (address) => {
     const link = new URL(location.href);
     link.searchParams.set("model", address);
     history.replaceState(null, "", link);
     viewer.removeAttribute("name");
     show(address);
+  };
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const address = field.value.trim();
+    if (address) load(address);
   });
+  // The suggested models load here, without reloading the page.
+  for (const link of form.querySelectorAll("a.try")) {
+    link.addEventListener("click", (event) => {
+      event.preventDefault();
+      load(new URL(link.href).searchParams.get("model"));
+    });
+  }
 }

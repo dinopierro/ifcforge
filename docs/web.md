@@ -168,7 +168,7 @@ viewer.setAttribute("background", "#1e293b");
 
 The building on the [home page](https://dinopierro.github.io/ifcforge/) and the [embedding page](https://dinopierro.github.io/ifcforge/embed.html) (`web/demo.ifc`) is written by `scripts/make-demo.py` with the [authoring API](authoring.md#geometry-from-primitives): ten storeys, 1,157 products in 800 KB, meshed in a fraction of a second, because windows, columns and trees are mapped copies of one definition each.
 
-Under the viewer on the home page, *Address of an IFC file* shows any other model: type its address and choose *Load*. The address goes in the page's link as `?model=`, so `https://dinopierro.github.io/ifcforge/?model=https://example.com/model.ifc` opens straight on that model. A file of another site is shown only when that site allows it (CORS); GitHub's raw files do.
+Under the viewer on the home page, *Address of an IFC file* shows any other model: type its address and choose *Load*. The address goes in the page's link as `?model=`, so `https://dinopierro.github.io/ifcforge/?model=https://example.com/model.ifc` opens straight on that model. A file of another site is shown only when that site allows it (CORS); GitHub's raw files do. A link under the field opens a larger model, the Acerno viaduct (IFC4X3, 33 MB) from the public test files of [web-ifc](https://github.com/ThatOpen/engine_web-ifc).
 
 ## How it works
 

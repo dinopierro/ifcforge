@@ -43,7 +43,7 @@ with open(SAMPLE, "rb") as f:
     assert ifcforge.detect_schema(f.read()) == "IFC4_ADD2_TC1"
 ```
 
-`registry()` returns one dictionary per IFC version: `id` (the name of its `.exp` file), `file_schema` (the names a file can declare in `FILE_SCHEMA`), `release`, `status` (`current`, `withdrawn`...), `file`, `url` and `sha256`. `detect_schema(path_or_bytes)` reads the header of a file (inside an ifcZIP too) and returns the id of the schema it needs.
+`registry()` returns one dictionary per IFC version: `id` (the name of its `.exp` file), `file_schema` (the names a file can declare in `FILE_SCHEMA`), `release`, `status` (`current`, `withdrawn`...), `file`, `url`, `sha256`, and for migrations `generation` (`IFC2X2`, `IFC2X3`, `IFC4`, `IFC4X3`, `IFC4X4`), `generation_index` (0 to 4, oldest first) and `canonical` (whether a migration between generations goes through it). `detect_schema(path_or_bytes)` reads the header of a file (inside an ifcZIP too) and returns the id of the schema it needs.
 
 ## Concepts
 
@@ -992,7 +992,7 @@ attribute_dropped IfcWall PredefinedType 1 [45]
 valid after migration: True
 ```
 
-`migrate(target, tables=True, memory_budget=0, validate=False, progress=None)` returns a new model and the report; the original model is unchanged. `target` is `"IFC2X3"`, `"IFC4"`, `"IFC4X3"`, a registry id or a `FILE_SCHEMA` name. The schemas of the source, the target and the versions in between must be available to `Schemas`.
+`migrate(target, tables=True, memory_budget=0, validate=False, progress=None)` returns a new model and the report; the original model is unchanged. `target` is `"IFC2X2"`, `"IFC2X3"`, `"IFC4"`, `"IFC4X3"`, `"IFC4X4"`, a registry id or a `FILE_SCHEMA` name. The schemas of the source, the target and the versions in between must be available to `Schemas`.
 
 The report: `source_schema`, `target_schema`, `verdict` (`unchanged`, `lossless`, `lossy`), `losses` and `invalidating` (occurrences), `steps` (one per IFC generation crossed, with `instances_read`, `instances_written`, `instances_created`, `instances_dropped`), `changes` (one per kind, entity and attribute: `kind`, `loss`, `entity`, `attribute`, `from`, `to`, `count`, `examples`, `step`, `explanation`), `validation` (with `validate=True`: `valid`, `errors`, `warnings`, `rules_violated`, `problems`) and `html` (a self-contained page). `migration_preview(schemas, source, target)` lists the changes from the schemas alone. What each kind means and how the conversion works is in [the model runtime](model.md#migrating-between-schema-versions).
 

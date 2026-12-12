@@ -931,7 +931,7 @@ attribute_dropped IfcWall PredefinedType 1 [45]
 valid after migration: true
 ```
 
-`Migrate(target, tables = true, memoryBudget = 0, validate = false, progress = null)` returns a `Migration(Model, Report, Html)`; the original model is unchanged. `target` is `"IFC2X3"`, `"IFC4"`, `"IFC4X3"`, a registry id or a `FILE_SCHEMA` name; the schemas along the way must be available. The report: `source_schema`, `target_schema`, `verdict` (`unchanged`, `lossless`, `lossy`), `losses`, `invalidating`, `steps` (`instances_read`, `instances_written`, `instances_created`, `instances_dropped`), `changes` (`kind`, `loss`, `entity`, `attribute`, `from`, `to`, `count`, `examples`, `step`, `explanation`) and `validation`. `Ifc.MigrationPreview` lists the changes from the schemas alone. See [the model runtime](model.md#migrating-between-schema-versions).
+`Migrate(target, tables = true, memoryBudget = 0, validate = false, progress = null)` returns a `Migration(Model, Report, Html)`; the original model is unchanged. `target` is `"IFC2X2"`, `"IFC2X3"`, `"IFC4"`, `"IFC4X3"`, `"IFC4X4"`, a registry id or a `FILE_SCHEMA` name; the schemas along the way must be available. The report: `source_schema`, `target_schema`, `verdict` (`unchanged`, `lossless`, `lossy`), `losses`, `invalidating`, `steps` (`instances_read`, `instances_written`, `instances_created`, `instances_dropped`), `changes` (`kind`, `loss`, `entity`, `attribute`, `from`, `to`, `count`, `examples`, `step`, `explanation`) and `validation`. `Ifc.MigrationPreview` lists the changes from the schemas alone. See [the model runtime](model.md#migrating-between-schema-versions).
 
 ## Federating models
 

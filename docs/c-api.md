@@ -77,7 +77,7 @@ Callbacks return 0 for success. In WebAssembly a NULL callback with a non-zero `
 
 ## Migration between schema versions
 
-- `ifc_model_migrate(m, s, target, tables, memory_budget, validate, progress, user, &report_json, &report_html)`: a new model, `m` converted to `target` (a registry id, a `FILE_SCHEMA` name, or `IFC2X3`, `IFC4`, `IFC4X3`), and the report of every change as JSON and HTML (either may be NULL). `tables` uses the built-in tables between IFC generations; `validate` adds the validation of the result to the report. Progress reports `converting instances` for each step.
+- `ifc_model_migrate(m, s, target, tables, memory_budget, validate, progress, user, &report_json, &report_html)`: a new model, `m` converted to `target` (a registry id, a `FILE_SCHEMA` name, or `IFC2X2`, `IFC2X3`, `IFC4`, `IFC4X3`, `IFC4X4`), and the report of every change as JSON and HTML (either may be NULL). `tables` uses the built-in tables between IFC generations; `validate` adds the validation of the result to the report. Progress reports `converting instances` for each step.
 - `ifc_model_federate(models, count, s, options, memory_budget, progress, user, &report_json)`: a new model, the `count` models of one project merged into one, the first being the base. `options` is JSON (NULL: the defaults): `spatial` (`separate`, `globalid`, `name`), `elements` (`keep`, `globalid`, `position`, `shape`), `tolerance` (metres), `names` (for the report). See [Federation](federation.md). Progress reports `matching`, `matching elements` and `merging data` for each model.
 - `ifc_migration_preview_json(s, from, to, tables)`: the changes a migration makes, from the schemas alone.
 

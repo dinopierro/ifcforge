@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (C) 2026 Dino Pierro and ifcforge contributors
+#
+# Migration table IFC2X3-IFC2X2 (format: crates/ifcforge-model/src/migrate/table.rs).
+#
+# From IFC2x3 (TC1) to IFC2x2 (ADD1): the inverse of IFC2X2-IFC2X3. The
+# types IFC2x2 does not have become IfcTypeProduct, keeping their name in
+# ElementType where it exists.
+
+entity IfcExternallyDefinedSurfaceStyle IfcExternallyDefinedSufaceStyle
+entity IfcPresentationLayerWithStyle IfcPresentationLayerAssignmentWithStyle
+
+# Spatial references are containment in IFC2x2.
+entity IfcRelReferencedInSpatialStructure IfcRelContainedInSpatialStructure
+
+name-into IfcObject ObjectType

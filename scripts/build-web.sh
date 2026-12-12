@@ -33,4 +33,21 @@ cp bindings/javascript/ifcforge.mjs "$OUT/"
 sed -i.bak -e "s/app.js\"/app.js?v=$STAMP\"/" -e "s/__BUILD__/$STAMP/g" "$OUT/index.html" && rm -f "$OUT/index.html.bak"
 sed -i.bak "s/view.js\"/view.js?v=$STAMP\"/" "$OUT/view.html" && rm -f "$OUT/view.html.bak"
 sed "s/__BUILD__/$STAMP/g" web/embed.html > "$OUT/embed.html"
+# The schema versions a conversion can target, from the registry
+# (crates/ifcforge-schema/schemas.tsv): current, earlier releases, and
+# candidates, previews and extensions.
+awk -F'\t' '
+  /^#/ || NF < 7 { next }
+  { o = "            <option value=\"" $1 "\">" $7 "</option>\n" }
+  $5 == "current" { cur = o cur; next }
+  $5 == "retired" || $5 == "historic" { old = o old; next }
+  { dev = o dev }
+  END {
+    printf "          <optgroup label=\"Current\">\n%s          </optgroup>\n", cur
+    printf "          <optgroup label=\"Earlier releases\">\n%s          </optgroup>\n", old
+    printf "          <optgroup label=\"Candidates, previews and extensions\">\n%s          </optgroup>\n", dev
+  }' crates/ifcforge-schema/schemas.tsv > "$OUT/schema-options.tmp"
+awk -v f="$OUT/schema-options.tmp" '/<!-- schema options -->/ { while ((getline l < f) > 0) print l; next } { print }' "$OUT/index.html" > "$OUT/index.html.tmp"
+mv "$OUT/index.html.tmp" "$OUT/index.html"
+rm -f "$OUT/schema-options.tmp"
 echo "web application in $OUT"

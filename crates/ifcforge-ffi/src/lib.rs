@@ -102,6 +102,10 @@ pub fn registry_json() -> String {
     let list: Vec<Json> = ifcforge_schema::registry::registry()
         .iter()
         .map(|e| {
+            use ifcforge_model::migrate::Generation;
+            // The generation, for the migration route: a migration goes
+            // through the canonical schema of every generation in between.
+            let g = Generation::of(e.id);
             serde_json::json!({
                 "id": e.id,
                 "file_schema": e.identifiers,
@@ -110,6 +114,9 @@ pub fn registry_json() -> String {
                 "file": e.file_name(),
                 "url": e.url,
                 "sha256": e.sha256,
+                "generation": g.map(|g| g.label()),
+                "generation_index": g.and_then(|g| Generation::ALL.iter().position(|x| *x == g)),
+                "canonical": g.is_some_and(|g| g.canonical() == e.id),
             })
         })
         .collect();

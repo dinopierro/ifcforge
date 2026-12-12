@@ -32,7 +32,8 @@ pub(crate) const USAGE: &str = "\
         (IFC2x3 or IFC4); ifcxml-2x3 forces the IFC2x3 one. --validate also
         checks the instances and the rules before writing (written anyway).
         --schema migrates the model to another IFC version (IFC2X3, IFC4,
-        IFC4X3 or any registry id): every instance is converted using the
+        IFC4X3, IFC2X2, IFC4X4 or any registry id, from IFC 1.5.1 to the
+        IFC4.4 previews): every instance is converted using the
         two schemas and the built-in migration tables between generations
         (--no-tables: the schemas only), and a report of every change,
         saying what was lost, is written to <OUT name>.migration.html and

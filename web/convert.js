@@ -16,25 +16,24 @@ const FORMATS = {
   ifczip: { code: IFCZIP, ext: "ifcZIP", type: "application/zip" },
   "ifczip-xml": { code: IFCZIP_XML, ext: "ifcZIP", type: "application/zip" },
 };
-// The IFC generations, in order, and the schema a migration goes through.
-const GENERATIONS = [
-  { key: "IFC2X3", id: "IFC2X3_TC1", match: /^IFC2X3|^IFC2X_|^IFC2X2|^IFC20|^IFC1/ },
-  { key: "IFC4", id: "IFC4_ADD2_TC1", match: /^IFC4($|_)|^IFC2X4/ },
-  { key: "IFC4X3", id: "IFC4X3_ADD2", match: /^IFC4X3|^IFC4X4/ },
-];
-const generation = (id) => GENERATIONS.findIndex((g) => g.match.test(id));
 const OUTPUT = "ifcforge-output";
 
-/// The schemas a conversion needs: the file's, and every generation up
-/// to the target.
-function needed(source, target) {
+/// The schemas a conversion needs: the file's, the target, and the
+/// canonical schema of every IFC generation in between (from the registry,
+/// as the engine routes a migration).
+function needed(registry, source, target) {
   const ids = [source];
-  if (!target) return ids;
-  const a = generation(source);
-  const b = GENERATIONS.findIndex((g) => g.key === target);
-  if (a < 0 || b < 0) return ids;
-  const [lo, hi] = a < b ? [a, b] : [b, a];
-  for (let i = lo; i <= hi; i++) if (!ids.includes(GENERATIONS[i].id)) ids.push(GENERATIONS[i].id);
+  if (!target || target === source) return ids;
+  const gen = (id) => registry.find((e) => e.id === id)?.generation_index ?? null;
+  const a = gen(source);
+  const b = gen(target);
+  if (a !== null && b !== null && Math.abs(a - b) > 1) {
+    const [lo, hi] = a < b ? [a, b] : [b, a];
+    for (const e of registry) {
+      if (e.canonical && e.generation_index > lo && e.generation_index < hi && !ids.includes(e.id)) ids.push(e.id);
+    }
+  }
+  if (!ids.includes(target)) ids.push(target);
   return ids;
 }
 
@@ -60,7 +59,7 @@ onmessage = async (event) => {
     step("identify", 0, 0, `${file.name}: detecting the schema`);
     const declared = ifc.detectSchema(file);
     step("identify", 1, 1, `schema ${declared}`);
-    const schemas = await schemasFor(needed(declared, options.target));
+    const schemas = await schemasFor(needed(ifc.registry(), declared, options.target));
     step("storage", 0, 0, "opening a private file (OPFS) for data beyond the memory budget");
     try {
       spill = await openSpill();
@@ -76,8 +75,7 @@ onmessage = async (event) => {
     let html = null;
     let result = model;
     const source = model.schema;
-    const wanted = GENERATIONS.find((g) => g.key === options.target);
-    if (wanted && wanted.id !== declared) {
+    if (options.target && options.target !== declared) {
       const m = model.migrate(options.target, {
         memoryBudget,
         validate: options.validate,

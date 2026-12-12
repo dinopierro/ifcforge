@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (C) 2026 Dino Pierro and ifcforge contributors
+#
+# Migration table IFC2X2-IFC2X3 (format: crates/ifcforge-model/src/migrate/table.rs).
+#
+# From IFC2x2 (ADD1) to IFC2x3 (TC1): the entities IFC2x3 renamed. Sources:
+# the IFC2x3 change log of buildingSMART and `ifcforge schema diff
+# IFC2X2_ADD1 IFC2X3_TC1`. Earlier versions (IFC1.5.1, IFC2.0, IFC2x) go
+# through the same table.
+
+entity IfcExternallyDefinedSufaceStyle IfcExternallyDefinedSurfaceStyle
+entity IfcPresentationLayerAssignmentWithStyle IfcPresentationLayerWithStyle

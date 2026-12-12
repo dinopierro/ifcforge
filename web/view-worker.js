@@ -131,20 +131,19 @@ async function release() {
 
 // The IFC generations, in order: federating models of several generations
 // migrates them to the base's, through the ones in between.
-const GENERATIONS = [
-  { id: "IFC2X3_TC1", match: /^IFC2X3|^IFC2X_|^IFC2X2|^IFC20|^IFC1/ },
-  { id: "IFC4_ADD2_TC1", match: /^IFC4($|_)|^IFC2X4/ },
-  { id: "IFC4X3_ADD2", match: /^IFC4X3|^IFC4X4/ },
-];
-
 /// The schemas the files need: their own and, when they are of several
-/// generations, every generation from the oldest to the newest.
-function needed(declared) {
+/// IFC generations, the canonical schema of every generation in between
+/// (from the registry, as the engine routes a migration).
+function needed(registry, declared) {
   const ids = [...new Set(declared)];
-  const gens = declared.map((id) => GENERATIONS.findIndex((g) => g.match.test(id))).filter((g) => g >= 0);
+  const gens = declared
+    .map((id) => registry.find((e) => e.id === id)?.generation_index)
+    .filter((g) => g !== undefined && g !== null);
   if (ids.length > 1 && gens.length) {
-    for (let g = Math.min(...gens); g <= Math.max(...gens); g++) {
-      if (!ids.includes(GENERATIONS[g].id)) ids.push(GENERATIONS[g].id);
+    const lo = Math.min(...gens);
+    const hi = Math.max(...gens);
+    for (const e of registry) {
+      if (e.canonical && e.generation_index > lo && e.generation_index < hi && !ids.includes(e.id)) ids.push(e.id);
     }
   }
   return ids;
@@ -163,7 +162,7 @@ async function open(files, options) {
     }
   }
   step("identify", 1, 1, `schema ${[...new Set(declared)].join(", ")}`);
-  const schemas = await schemasFor(needed(declared));
+  const schemas = await schemasFor(needed(ifc.registry(), declared));
   step("storage", 0, 0, "opening a private file (OPFS) for data beyond the memory budget");
   try {
     spill = await openSpill();

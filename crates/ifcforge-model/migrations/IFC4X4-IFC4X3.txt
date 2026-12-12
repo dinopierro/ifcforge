@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (C) 2026 Dino Pierro and ifcforge contributors
+#
+# Migration table IFC4X4-IFC4X3 (format: crates/ifcforge-model/src/migrate/table.rs).
+#
+# From IFC4.4 (preview) to IFC4.3 (ADD2). Sources: the IFC4.4 development
+# schemas of buildingSMART and `ifcforge schema diff IFC4X4_PREVIEW
+# IFC4X3_ADD2`. What IFC4.4 adds and IFC4.3 does not have (tunnels,
+# geoscience, datasets, voxels) becomes the nearest IFC4.3 entity; the
+# other new entities become their IFC4.3 supertype, keeping their name in
+# ObjectType.
+
+# Tunnels and their parts, and underground excavation.
+entity IfcTunnelPart IfcFacilityPartCommon
+entity IfcFaceExcavation IfcEarthworksCut
+entity IfcRadialExcavation IfcEarthworksCut
+
+# Datasets are documents in IFC4.3.
+entity IfcDatasetReference IfcDocumentReference
+entity IfcRelAssociatesDataset IfcRelAssociatesDocument
+attribute IfcDatasetReference.ReferencedDataset ReferencedDocument
+attribute IfcRelAssociatesDataset.RelatingDataset RelatingDocument
+
+# Geoscience elements and other elements without a counterpart.
+fallback IfcElement IfcBuildingElementProxy
+fallback IfcElementType IfcBuildingElementProxyType
+name-into IfcObject ObjectType
+name-into IfcElementType ElementType
+default IfcBuildingElementProxyType.PredefinedType .NOTDEFINED.

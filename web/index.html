@@ -62,11 +62,9 @@
         <span>Schema version</span>
         <select id="target">
           <option value="">Keep the schema of the file</option>
-          <option value="IFC2X3">IFC2x3 (IFC2X3 TC1)</option>
-          <option value="IFC4">IFC4 (IFC4 ADD2 TC1)</option>
-          <option value="IFC4X3">IFC4.3 (IFC4X3 ADD2)</option>
+          <!-- schema options -->
         </select>
-        <small>Another version migrates every instance and reports every change: what was renamed, what changed type and what could not be carried over.</small>
+        <small>Another version migrates every instance and reports every change: what was renamed, what changed type and what could not be carried over. Earlier releases, candidates and previews are converted like the current ones; the schema is downloaded the first time.</small>
       </label>
       <label class="check"><input id="validate" type="checkbox" checked> Validate the result (schema and rules)</label>
     </div>

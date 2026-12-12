@@ -41,7 +41,7 @@ Supported browsers: current Chrome, Edge, Firefox and Safari (WebAssembly, Web W
 The *Convert* tab (or the page address ending in `#convert`) converts the file instead of checking it:
 
 - *Output format*: IFC (STEP), ifcXML, ifcZIP holding STEP or ifcXML.
-- *Schema version*: keep the file's, or migrate it to IFC2x3, IFC4 or IFC4.3. Every instance is converted, and a report lists every change: what was renamed, what changed type, and what could not be carried over (see [the model runtime](model.md#migrating-between-schema-versions)).
+- *Schema version*: keep the file's, or migrate it to any registered version: the current ones (IFC2x3, IFC4, IFC4.3), the earlier releases back to IFC 1.5.1, and the candidates, previews (IFC4.4) and extensions. The schema is downloaded from buildingSMART the first time. Every instance is converted, and a report lists every change: what was renamed, what changed type, and what could not be carried over (see [the model runtime](model.md#migrating-between-schema-versions)).
 - *Validate the result*: the schema and its rules, on the converted model.
 - *Memory budget*: as for checking; data beyond it is spilled to the browser's private storage.
 

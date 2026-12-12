@@ -42,8 +42,9 @@ USAGE:
     ifcforge schema diff <FROM> <TO> [--no-tables]
         What migrating a model from schema FROM to schema TO changes, by
         entity and attribute: renamed, generalized, removed, new mandatory
-        attributes, changed types. Consecutive IFC generations (IFC2X3,
-        IFC4, IFC4X3) use the built-in migration table between them.
+        attributes, changed types. Consecutive IFC generations (IFC2X2,
+        IFC2X3, IFC4, IFC4X3, IFC4X4) use the built-in migration table
+        between them.
 
     <SCHEMA> is a registry id (e.g. IFC4X3_ADD2, see `schema list`) or the path
     of an .exp file. Registry schemas are read from ./schemas, or from the

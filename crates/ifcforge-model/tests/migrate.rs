@@ -44,6 +44,9 @@ fn has_attribute(ir: &SchemaIr, entity: &str, attribute: &str) -> bool {
 fn built_in_tables_name_what_exists() {
     let Some(mut lib) = library() else { return };
     let pairs = [
+        (Generation::Ifc2x2, Generation::Ifc2x3),
+        (Generation::Ifc2x3, Generation::Ifc2x2),
+        (Generation::Ifc4x4, Generation::Ifc4x3),
         (Generation::Ifc2x3, Generation::Ifc4),
         (Generation::Ifc4, Generation::Ifc2x3),
         (Generation::Ifc4, Generation::Ifc4x3),
@@ -128,8 +131,9 @@ fn built_in_tables_name_what_exists() {
 fn known_gap(sample: &str, target: &str) -> bool {
     // IFC4.3 requires a surface feature to adhere to an element and not to
     // be contained in the spatial structure; the IFC4 sample contains its
-    // line markings in the road.
-    sample.contains("4.0.2.1__Simple-Scene__Infra-Road") && target == "IFC4X3_ADD2"
+    // line markings in the road. So does IFC4.4.
+    sample.contains("4.0.2.1__Simple-Scene__Infra-Road")
+        && (target == "IFC4X3_ADD2" || target == "IFC4X4_PREVIEW")
 }
 
 #[test]
@@ -162,7 +166,13 @@ fn every_sample_migrates_to_every_generation() {
             &mut resolve,
         )
         .unwrap();
-        for target in ["IFC2X3_TC1", "IFC4_ADD2_TC1", "IFC4X3_ADD2"] {
+        for target in [
+            "IFC2X2_ADD1",
+            "IFC2X3_TC1",
+            "IFC4_ADD2_TC1",
+            "IFC4X3_ADD2",
+            "IFC4X4_PREVIEW",
+        ] {
             let mut provide =
                 |id: &str| -> Result<Rc<SchemaIr>, ModelError> { lib.borrow_mut().by_id(id) };
             let mut options = MigrateOptions::new();
@@ -203,4 +213,75 @@ fn every_sample_migrates_to_every_generation() {
         }
     }
     eprintln!("{done} migrations");
+}
+
+/// A small IFC4.4 model with what IFC4.3 does not have: a tunnel with a
+/// part, a geoscience feature and a dataset.
+const TUNNEL: &str = "ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');
+FILE_NAME('tunnel.ifc','2026-12-12T00:00:00',(''),(''),'ifcforge','ifcforge','');
+FILE_SCHEMA(('IFC4X4_PREVIEW_20261126'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('2u$7jFyl1EYQ8iv9kpXBYm',$,'Tunnel project',$,$,$,$,(#4),#2);
+#2=IFCUNITASSIGNMENT((#3));
+#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#4=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#5,$);
+#5=IFCAXIS2PLACEMENT3D(#6,$,$);
+#6=IFCCARTESIANPOINT((0.,0.,0.));
+#7=IFCSITE('0Oe0QKD3j2ZRGZhCsrLqJ3',$,'Site',$,$,#8,$,$,.ELEMENT.,$,$,$,$,$);
+#8=IFCLOCALPLACEMENT($,#5);
+#9=IFCTUNNEL('3HfLJ8Ffj5Gx8Ud3cPCuCh',$,'Main tunnel',$,$,#10,$,$,.ELEMENT.,.ROAD.);
+#10=IFCLOCALPLACEMENT(#8,#5);
+#11=IFCTUNNELPART('1kQq$1GZr7qOFTpmZqZCpU',$,'Portal',$,$,#12,$,$,.ELEMENT.,.LONGITUDINAL.,.PORTAL.);
+#12=IFCLOCALPLACEMENT(#10,#5);
+#13=IFCRELAGGREGATES('2bOXJpNTnEaeVo6rdURZy2',$,$,$,#1,(#7));
+#14=IFCRELAGGREGATES('0dq5xWTqT7cvdVWPWkAh7u',$,$,$,#7,(#9));
+#15=IFCRELAGGREGATES('1Jd3YdFhb4gemDjI2O8Hj1',$,$,$,#9,(#11));
+#16=IFCGEOSCIENCEFEATURE('0Ap0mzhVz6CRmB$vb4XlqF',$,'Fault zone',$,$,#10,$,$,.FAULT.);
+#18=IFCRELCONTAINEDINSPATIALSTRUCTURE('3vUYK$x2v8yhGL0bxxzV9W',$,$,$,(#16),#9);
+#20=IFCDATASETINFORMATION('DS-1','Borehole logs',$,$,$,$,$,$,$,$,$,$,$,$,$,$,$,$);
+#21=IFCDATASETREFERENCE('https://example.org/logs.csv','L-1',$,$,#20,$);
+#22=IFCRELASSOCIATESDATASET('2C7oAfa7r1VBhBYgGrJS_m',$,$,$,(#16),#21);
+ENDSEC;
+END-ISO-10303-21;
+";
+
+#[test]
+fn ifc4x4_comes_down_to_ifc4x3() {
+    let Some(mut lib) = library() else { return };
+    if !root().join("schemas/IFC4X4_PREVIEW.exp").exists() {
+        assert!(
+            !required("IFCFORGE_REQUIRE_SCHEMAS"),
+            "IFC4X4_PREVIEW is missing"
+        );
+        return;
+    }
+    let model = Model::open_source(
+        Box::new(TUNNEL.as_bytes().to_vec()),
+        &mut lib,
+        OpenOptions::default(),
+    )
+    .unwrap();
+    assert!(model.validate(true).unwrap().is_valid());
+    let lib = std::cell::RefCell::new(lib);
+    let mut provide = |id: &str| -> Result<Rc<SchemaIr>, ModelError> { lib.borrow_mut().by_id(id) };
+    let (out, report) =
+        migrate::migrate(&model, "IFC4X3_ADD2", &mut provide, &MigrateOptions::new()).unwrap();
+    assert_eq!(out.schema().name, "IFC4X3_ADD2");
+    let v = out.validate(true).unwrap();
+    assert!(v.is_valid(), "{:?}", report.to_json());
+    let one = |e: &str| out.instances_of(e, false).unwrap();
+    assert_eq!(one("IfcFacility").len(), 1);
+    assert_eq!(one("IfcFacilityPartCommon").len(), 1);
+    assert_eq!(one("IfcBuildingElementProxy").len(), 1);
+    assert_eq!(one("IfcDocumentReference").len(), 1);
+    assert_eq!(one("IfcRelAssociatesDocument").len(), 1);
+    // What the tunnel and the feature were is kept in ObjectType.
+    let text = String::from_utf8(out.write_step(Vec::new()).unwrap()).unwrap();
+    assert!(
+        text.contains("'IfcTunnel'") || text.contains("'IFCTUNNEL'"),
+        "{text}"
+    );
 }

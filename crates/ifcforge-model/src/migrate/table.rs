@@ -175,21 +175,38 @@ impl Table {
 /// A generation of IFC schemas, between which the tables convert.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Generation {
+    /// IFC2x2 and the versions before it (IFC1.5.1, IFC2.0, IFC2x).
+    Ifc2x2,
     Ifc2x3,
+    /// IFC4, with IFC4.1 and IFC4.2.
     Ifc4,
     Ifc4x3,
+    Ifc4x4,
 }
 
 impl Generation {
+    /// Every generation, oldest first.
+    pub const ALL: [Generation; 5] = [
+        Generation::Ifc2x2,
+        Generation::Ifc2x3,
+        Generation::Ifc4,
+        Generation::Ifc4x3,
+        Generation::Ifc4x4,
+    ];
+
     /// The generation of a schema, from its name (`IFC2X3`, `IFC4X3_ADD2`).
     pub fn of(schema: &str) -> Option<Generation> {
         let s = up(schema);
-        if s.starts_with("IFC4X3") || s.starts_with("IFC4X4") {
+        if s.starts_with("IFC4X4") {
+            Some(Generation::Ifc4x4)
+        } else if s.starts_with("IFC4X3") {
             Some(Generation::Ifc4x3)
         } else if s.starts_with("IFC4") || s.starts_with("IFC2X4") {
             Some(Generation::Ifc4)
-        } else if s.starts_with("IFC2X") || s.starts_with("IFC1") || s.starts_with("IFC20") {
+        } else if s.starts_with("IFC2X3") {
             Some(Generation::Ifc2x3)
+        } else if s.starts_with("IFC2X") || s.starts_with("IFC1") || s.starts_with("IFC20") {
+            Some(Generation::Ifc2x2)
         } else {
             None
         }
@@ -198,22 +215,35 @@ impl Generation {
     /// The registry id of the schema used between generations.
     pub fn canonical(self) -> &'static str {
         match self {
+            Generation::Ifc2x2 => "IFC2X2_ADD1",
             Generation::Ifc2x3 => "IFC2X3_TC1",
             Generation::Ifc4 => "IFC4_ADD2_TC1",
             Generation::Ifc4x3 => "IFC4X3_ADD2",
+            Generation::Ifc4x4 => "IFC4X4_PREVIEW",
         }
     }
 
-    fn label(self) -> &'static str {
+    /// The short name of the generation (`IFC4X3`).
+    pub fn label(self) -> &'static str {
         match self {
+            Generation::Ifc2x2 => "IFC2X2",
             Generation::Ifc2x3 => "IFC2X3",
             Generation::Ifc4 => "IFC4",
             Generation::Ifc4x3 => "IFC4X3",
+            Generation::Ifc4x4 => "IFC4X4",
         }
     }
 }
 
 const TABLES: &[(&str, &str)] = &[
+    (
+        "IFC2X2-IFC2X3",
+        include_str!("../../migrations/IFC2X2-IFC2X3.txt"),
+    ),
+    (
+        "IFC2X3-IFC2X2",
+        include_str!("../../migrations/IFC2X3-IFC2X2.txt"),
+    ),
     (
         "IFC2X3-IFC4",
         include_str!("../../migrations/IFC2X3-IFC4.txt"),
@@ -229,6 +259,10 @@ const TABLES: &[(&str, &str)] = &[
     (
         "IFC4X3-IFC4",
         include_str!("../../migrations/IFC4X3-IFC4.txt"),
+    ),
+    (
+        "IFC4X4-IFC4X3",
+        include_str!("../../migrations/IFC4X4-IFC4X3.txt"),
     ),
 ];
 

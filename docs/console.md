@@ -175,7 +175,7 @@ ifcforge convert house.ifc house-43.ifc --schema IFC4X3_ADD2 --report reports
 ifcforge schema diff IFC4X3_ADD2 IFC4_ADD2_TC1
 ```
 
-`--schema` migrates the model to another IFC version (`IFC2X3`, `IFC4`, `IFC4X3`, or any registry id) while converting it, in any output format. Every instance is converted using the two schemas and the built-in migration tables between generations (see [the model runtime](model.md#migrating-between-schema-versions)); `--no-tables` uses the schemas only. The schemas needed are downloaded as for `check`.
+`--schema` migrates the model to another IFC version (`IFC2X3`, `IFC4`, `IFC4X3`, `IFC2X2`, `IFC4X4`, or any registry id: every version from IFC 1.5.1 to the IFC4.4 previews) while converting it, in any output format. Every instance is converted using the two schemas and the built-in migration tables between generations (see [the model runtime](model.md#migrating-between-schema-versions)); `--no-tables` uses the schemas only. The schemas needed are downloaded as for `check`.
 
 The console shows the progress of each step, then the verdict (nothing changed, nothing lost, or some information could not be carried over) and the changes that lose information, for example:
 

@@ -43,7 +43,7 @@ console.log(ifc.detectSchema(SAMPLE)); // "IFC4_ADD2_TC1": a path (Node)
 assert.equal(ifc.detectSchema(readFileSync(SAMPLE)), "IFC4_ADD2_TC1"); // or bytes
 ```
 
-`load(source)` instantiates the module: with no argument, `ifcforge.wasm` next to `ifcforge.mjs`; or bytes (`ArrayBuffer`, `Uint8Array`), or a URL. Each `load` gives an independent instance: in a browser, call it in each worker. `ifc.registry()` returns one object per IFC version: `id` (the schema id to give `addText`), `file_schema` (the names a file can declare in `FILE_SCHEMA`), `release`, `status`, `file`, `url`, `sha256`. `ifc.detectSchema(source)` reads the header of a file (bytes, a path in Node, a File or Blob in a worker; inside an ifcZIP too) and returns the id of the schema it needs: load that one.
+`load(source)` instantiates the module: with no argument, `ifcforge.wasm` next to `ifcforge.mjs`; or bytes (`ArrayBuffer`, `Uint8Array`), or a URL. Each `load` gives an independent instance: in a browser, call it in each worker. `ifc.registry()` returns one object per IFC version: `id` (the schema id to give `addText`), `file_schema` (the names a file can declare in `FILE_SCHEMA`), `release`, `status`, `file`, `url`, `sha256`, and for migrations `generation`, `generation_index` (oldest first) and `canonical`: a migration between generations needs the source, the target and the canonical schema of every generation in between. `ifc.detectSchema(source)` reads the header of a file (bytes, a path in Node, a File or Blob in a worker; inside an ifcZIP too) and returns the id of the schema it needs: load that one.
 
 ## Concepts
 

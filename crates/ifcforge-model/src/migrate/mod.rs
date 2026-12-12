@@ -87,9 +87,11 @@ pub fn target_entry(name: &str) -> Option<&'static ifcforge_schema::registry::Sc
     use ifcforge_schema::registry;
     let n = up(name);
     let short = match n.as_str() {
+        "IFC2X2" => Some(Generation::Ifc2x2),
         "IFC2X3" => Some(Generation::Ifc2x3),
         "IFC4" => Some(Generation::Ifc4),
         "IFC4X3" => Some(Generation::Ifc4x3),
+        "IFC4X4" => Some(Generation::Ifc4x4),
         _ => None,
     };
     if let Some(g) = short {
@@ -108,7 +110,7 @@ pub fn route(source: &str, target_id: &str, tables: bool) -> Vec<(String, Option
     if !tables || from == to {
         return vec![(target_id.to_string(), None)];
     }
-    let all = [Generation::Ifc2x3, Generation::Ifc4, Generation::Ifc4x3];
+    let all = Generation::ALL;
     let (a, b) = (
         all.iter().position(|g| *g == from).unwrap_or(0),
         all.iter().position(|g| *g == to).unwrap_or(0),
@@ -1693,6 +1695,46 @@ impl<'a> Migrator<'a> {
                 );
                 if let Some(pd) = p.predefined {
                     params[pd] = Value::Enumeration("USERDEFINED".into());
+                }
+            }
+        }
+        // A predefined type the target does not have became USERDEFINED,
+        // which needs ObjectType (or ElementType): the original item goes
+        // there when it is unset.
+        if let Some(k) = de
+            .layout
+            .iter()
+            .position(|x| x.name.eq_ignore_ascii_case("PredefinedType"))
+        {
+            let replaced = match (&params[k], p.slots.get(k)) {
+                (Value::Enumeration(now), Some(From::Src(j)))
+                    if now.eq_ignore_ascii_case("USERDEFINED") =>
+                {
+                    match r.params.get(*j) {
+                        Some(Value::Enumeration(old))
+                            if !old.eq_ignore_ascii_case("USERDEFINED") =>
+                        {
+                            Some(old.clone())
+                        }
+                        _ => None,
+                    }
+                }
+                _ => None,
+            };
+            let slot = de.layout.iter().position(|x| {
+                x.name.eq_ignore_ascii_case("ObjectType")
+                    || x.name.eq_ignore_ascii_case("ElementType")
+            });
+            if let (Some(old), Some(o)) = (replaced, slot) {
+                if matches!(params[o], Value::Null) {
+                    params[o] = Value::String(old.clone());
+                    self.note(
+                        ChangeKind::NameRecorded,
+                        &de.name,
+                        Some(&de.layout[o].name),
+                        Some(&old),
+                        None,
+                    );
                 }
             }
         }

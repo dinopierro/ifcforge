@@ -199,6 +199,9 @@ pub struct FederatedFile {
     pub length_unit: f64,
     /// Lengths, areas and volumes were converted to the base units.
     pub converted: bool,
+    /// Placed in the base's coordinates through its map conversion and
+    /// the base's (the two models are georeferenced differently).
+    pub georeferenced: bool,
     /// Ids in the result are the model's plus this.
     pub id_offset: u64,
     pub spatial_merged: u64,
@@ -258,6 +261,7 @@ impl FederationReport {
                     "instances": f.instances,
                     "lengthUnit": f.length_unit,
                     "converted": f.converted,
+                    "georeferenced": f.georeferenced,
                     "idOffset": f.id_offset,
                     "spatialMerged": f.spatial_merged,
                     "elementsMerged": f.elements_merged,
@@ -372,7 +376,7 @@ pub fn federate_step<W: Write>(
         f.analyse()?;
         for k in f.placed_elsewhere.clone() {
             f.warn(format!(
-                "{}: objects merged with objects of an earlier model at another place (its coordinates may differ from the base's): what they place keeps its place",
+                "{}: objects merged with objects of an earlier model at another place: what they place keeps its place",
                 name_of(options, k)
             ));
         }
@@ -416,6 +420,9 @@ struct Plan {
     set: HashMap<u64, Vec<(String, Value)>>,
     /// Factor of lengths to the base units.
     scale: f64,
+    /// From the project coordinates of the model to the base's, in
+    /// metres, when the two are georeferenced differently.
+    geo: Option<[f64; 12]>,
     /// References left in a list attribute of a relationship.
     left: HashMap<u64, usize>,
 }
@@ -588,6 +595,10 @@ struct Federation<'a> {
     /// World coordinate system and precision of the base contexts.
     base_wcs: Option<(Value, Value)>,
     base_angle: f64,
+    /// Metres per length unit of the base model.
+    base_length: f64,
+    /// The georeferencing of the base model (map conversion), if any.
+    base_map: Option<[f64; 12]>,
     /// Applications written: identifier, (full name, version), id.
     applications: Vec<(String, (String, String), u64)>,
     /// Types whose own property sets were read.
@@ -651,6 +662,8 @@ impl<'a> Federation<'a> {
             subcontexts: HashMap::new(),
             base_wcs: None,
             base_angle: 1.0,
+            base_length: 1.0,
+            base_map: None,
             applications: Vec::new(),
             typed: HashSet::new(),
             news: Vec::new(),
@@ -718,7 +731,26 @@ impl<'a> Federation<'a> {
             let make = self.options.shapes.as_ref()?;
             self.shapers[k] = Some(make(self.models[k]));
         }
-        let z = (self.shapers[k].as_mut()?)(id)?;
+        let mut z = (self.shapers[k].as_mut()?)(id)?;
+        if let Some(g) = self.plans[k].geo {
+            // The bounds of the corners in the base's coordinates.
+            let mut lo = [f64::INFINITY; 3];
+            let mut hi = [f64::NEG_INFINITY; 3];
+            for c in 0..8 {
+                let p = [
+                    if c & 1 == 0 { z.lo[0] } else { z.hi[0] },
+                    if c & 2 == 0 { z.lo[1] } else { z.hi[1] },
+                    if c & 4 == 0 { z.lo[2] } else { z.hi[2] },
+                ];
+                let q = apply(&g, &p);
+                for i in 0..3 {
+                    lo[i] = lo[i].min(q[i]);
+                    hi[i] = hi[i].max(q[i]);
+                }
+            }
+            z.lo = lo;
+            z.hi = hi;
+        }
         let ok =
             z.lo.iter().chain(&z.hi).all(|v| v.is_finite()) && (0..3).all(|i| z.lo[i] <= z.hi[i]);
         ok.then_some(z)
@@ -777,6 +809,14 @@ impl<'a> Federation<'a> {
     fn warn(&mut self, w: String) {
         if self.report.warnings.len() < 100 && !self.report.warnings.contains(&w) {
             self.report.warnings.push(w);
+        }
+    }
+
+    /// A point of model `k` in metres, in the base's coordinates.
+    fn to_base(&self, p: [f64; 3], k: usize) -> [f64; 3] {
+        match &self.plans[k].geo {
+            Some(g) => apply(g, &p),
+            None => p,
         }
     }
 
@@ -870,6 +910,7 @@ impl<'a> Federation<'a> {
             let (length, angle) = self.units(k);
             if k == 0 {
                 base_length = length;
+                self.base_length = length;
                 self.base_angle = angle;
             } else if (angle - self.base_angle).abs() > 1e-9 * self.base_angle.abs().max(1.0) {
                 self.warn(format!(
@@ -908,6 +949,9 @@ impl<'a> Federation<'a> {
                 self.sweep(k);
             }
             self.other_roots(k);
+            if k > 0 {
+                self.georeference(k);
+            }
         }
         Ok(())
     }
@@ -927,6 +971,9 @@ impl<'a> Federation<'a> {
                 .text("ContextType")
                 .unwrap_or_default()
                 .to_ascii_uppercase();
+            if self.base_map.is_none() {
+                self.base_map = self.map_conversion(k, c);
+            }
             self.contexts.entry(t).or_insert(c);
             if self.base_wcs.is_none() && o.entity == "IFCGEOMETRICREPRESENTATIONCONTEXT" {
                 self.base_wcs = Some((
@@ -980,26 +1027,40 @@ impl<'a> Federation<'a> {
                 self.plans[k].redirect.insert(c, b);
                 self.plans[k].drop.insert(c);
                 self.report.files[k].contexts_merged += 1;
-                // Its map conversion: the base context has its own.
-                let base_map = self
-                    .locate(b)
-                    .and_then(|(j, bc)| self.map_conversion(j, bc));
+                // Its map conversion: the base context has its own. A
+                // model georeferenced otherwise is brought into the base's
+                // coordinates through the two conversions.
+                let own = self.map_conversion(k, c);
                 for r in self.used_in(k, c) {
                     if self.kind(k, r, "IfcCoordinateOperation") {
                         self.plans[k].drop.insert(r);
-                        let same = match (&base_map, self.map_conversion(k, c)) {
-                            (Some(a), Some(b)) => a
-                                .iter()
-                                .zip(&b)
-                                .all(|(x, y)| (x - y).abs() <= 1e-3 * x.abs().max(1.0)),
-                            _ => false,
-                        };
-                        if !same {
-                            self.warn(format!(
-                                "{}: its georeferencing differs from the base model's, which applies",
-                                name_of(self.options, k)
-                            ));
+                    }
+                }
+                if self.plans[k].geo.is_none() {
+                    match (self.base_map, own) {
+                        (Some(b), Some(m)) => {
+                            let t = compose(&invert_similar(&b), &m);
+                            if !same_place(&t, &IDENTITY) {
+                                let s = (t[0] * t[0] + t[1] * t[1] + t[2] * t[2]).sqrt();
+                                if (s - 1.0).abs() > 1e-6 {
+                                    self.warn(format!(
+                                        "{}: its map conversion scales its coordinates by {s} relative to the base's: they are placed by the conversions, not scaled",
+                                        name_of(self.options, k)
+                                    ));
+                                }
+                                self.plans[k].geo = Some(orthonormal(&t));
+                                self.report.files[k].georeferenced = true;
+                                self.warn(format!(
+                                    "{}: georeferenced otherwise than the base model: brought into the base's coordinates through the two map conversions",
+                                    name_of(self.options, k)
+                                ));
+                            }
                         }
+                        (None, Some(_)) | (Some(_), None) => self.warn(format!(
+                            "{}: georeferenced and the base model not, or the other way round: its coordinates are taken as the base's",
+                            name_of(self.options, k)
+                        )),
+                        (None, None) => {}
                     }
                 }
             } else {
@@ -1042,24 +1103,111 @@ impl<'a> Federation<'a> {
         }
     }
 
-    /// The map conversion of context `c` of model `k`: eastings, northings
-    /// and height in metres, axis and scale.
-    fn map_conversion(&mut self, k: usize, c: u64) -> Option<Vec<f64>> {
+    /// The map conversion of context `c` of model `k`: from project
+    /// coordinates to map coordinates, both in metres (the map unit is the
+    /// CRS's, else the project's length unit).
+    fn map_conversion(&mut self, k: usize, c: u64) -> Option<[f64; 12]> {
         let (length, _) = self.units(k);
         let op = self
             .used_in(k, c)
             .into_iter()
-            .find(|&r| self.kind(k, r, "IfcCoordinateOperation"))?;
+            .find(|&r| self.kind(k, r, "IfcMapConversion"))?;
         let o = self.obj(k, op)?;
         let n = |name: &str| number(o.get(name));
-        Some(vec![
-            n("Eastings").unwrap_or(0.0) * length,
-            n("Northings").unwrap_or(0.0) * length,
-            n("OrthogonalHeight").unwrap_or(0.0) * length,
+        let map = o
+            .reference("TargetCRS")
+            .and_then(|crs| self.obj(k, crs))
+            .and_then(|crs| crs.reference("MapUnit"))
+            .map_or(length, |u| self.unit_factor(k, u, 0));
+        let scale = n("Scale").filter(|s| *s > 0.0).unwrap_or(1.0);
+        let (a, b) = (
             n("XAxisAbscissa").unwrap_or(1.0),
             n("XAxisOrdinate").unwrap_or(0.0),
-            n("Scale").unwrap_or(1.0),
-        ])
+        );
+        let r = (a * a + b * b).sqrt();
+        let (a, b) = if r > 0.0 && r.is_finite() {
+            (a / r, b / r)
+        } else {
+            (1.0, 0.0)
+        };
+        let f = map * scale / length;
+        let m = [
+            f * a,
+            f * b,
+            0.0,
+            -f * b,
+            f * a,
+            0.0,
+            0.0,
+            0.0,
+            f,
+            n("Eastings").unwrap_or(0.0) * map,
+            n("Northings").unwrap_or(0.0) * map,
+            n("OrthogonalHeight").unwrap_or(0.0) * map,
+        ];
+        m.iter().all(|v| v.is_finite()).then_some(m)
+    }
+
+    /// Gives the absolute placements of model `k` its georeferencing
+    /// transformation (to the base's coordinates), each in a new placement.
+    fn georeference(&mut self, k: usize) {
+        let Some(geo) = self.plans[k].geo else { return };
+        let mut g = geo;
+        for v in &mut g[9..] {
+            *v /= self.base_length;
+        }
+        let scale = self.plans[k].scale;
+        for p in self.instances_of(k, "IfcLocalPlacement") {
+            if self.plans[k].drop.contains(&p) || self.plans[k].set.contains_key(&p) {
+                continue;
+            }
+            let Some(o) = self.obj(k, p) else { continue };
+            if o.reference("PlacementRelTo").is_some() {
+                continue;
+            }
+            let mut local = o
+                .reference("RelativePlacement")
+                .and_then(|a| self.axis(k, a))
+                .unwrap_or(IDENTITY);
+            for v in &mut local[9..] {
+                *v *= scale;
+            }
+            let m = compose(&g, &local);
+            let placement = self.new_axis(&m);
+            self.plans[k]
+                .set
+                .entry(p)
+                .or_default()
+                .push(("RelativePlacement".into(), Value::Ref(placement)));
+        }
+        if !self.instances_of(k, "IfcLinearPlacement").is_empty() {
+            self.warn(format!(
+                "{}: its linear placements follow their alignment curves, which are not moved to the base's coordinates",
+                name_of(self.options, k)
+            ));
+        }
+    }
+
+    /// A new `IfcAxis2Placement3D` for transformation `m`.
+    fn new_axis(&mut self, m: &[f64; 12]) -> u64 {
+        let reals = |v: &[f64]| Value::List(v.iter().map(|x| Value::Real(*x)).collect());
+        let point = self.next_new;
+        let axis = point + 1;
+        let x = point + 2;
+        let placement = point + 3;
+        self.next_new += 4;
+        self.news
+            .push((point, "IFCCARTESIANPOINT".into(), vec![reals(&m[9..12])]));
+        self.news
+            .push((axis, "IFCDIRECTION".into(), vec![reals(&m[6..9])]));
+        self.news
+            .push((x, "IFCDIRECTION".into(), vec![reals(&m[0..3])]));
+        self.news.push((
+            placement,
+            "IFCAXIS2PLACEMENT3D".into(),
+            vec![Value::Ref(point), Value::Ref(axis), Value::Ref(x)],
+        ));
+        placement
     }
 
     /// Matches the objects of model `k` with those already written: the
@@ -1195,7 +1343,7 @@ impl<'a> Federation<'a> {
                 place = o
                     .reference("ObjectPlacement")
                     .and_then(|p| self.placement(k, p, &mut placements, 0))
-                    .map(|m| [m[9] * length, m[10] * length, m[11] * length]);
+                    .map(|m| self.to_base([m[9] * length, m[10] * length, m[11] * length], k));
                 let name = o.text("Name").unwrap_or_default();
                 if target.is_none()
                     && k > 0
@@ -2009,6 +2157,13 @@ impl<'a> Federation<'a> {
         for v in &mut m[9..] {
             *v *= s;
         }
+        if let Some(geo) = self.plans[k].geo {
+            let mut g = geo;
+            for v in &mut g[9..] {
+                *v /= self.base_length;
+            }
+            m = compose(&g, &m);
+        }
         m.iter().all(|v| v.is_finite()).then_some(m)
     }
 
@@ -2031,23 +2186,7 @@ impl<'a> Federation<'a> {
                 *v *= scale;
             }
             let m = compose(&t, &local);
-            let reals = |v: &[f64]| Value::List(v.iter().map(|x| Value::Real(*x)).collect());
-            let point = self.next_new;
-            let axis = point + 1;
-            let x = point + 2;
-            let placement = point + 3;
-            self.next_new += 4;
-            self.news
-                .push((point, "IFCCARTESIANPOINT".into(), vec![reals(&m[9..12])]));
-            self.news
-                .push((axis, "IFCDIRECTION".into(), vec![reals(&m[6..9])]));
-            self.news
-                .push((x, "IFCDIRECTION".into(), vec![reals(&m[0..3])]));
-            self.news.push((
-                placement,
-                "IFCAXIS2PLACEMENT3D".into(),
-                vec![Value::Ref(point), Value::Ref(axis), Value::Ref(x)],
-            ));
+            let placement = self.new_axis(&m);
             let set = self.plans[k].set.entry(c).or_default();
             set.push(("PlacementRelTo".into(), Value::Ref(ge)));
             set.push(("RelativePlacement".into(), Value::Ref(placement)));
@@ -2414,6 +2553,43 @@ fn invert(m: &[f64; 12]) -> [f64; 12] {
     }
     for i in 0..3 {
         r[9 + i] = -(0..3).map(|j| r[j * 3 + i] * m[9 + j]).sum::<f64>();
+    }
+    r
+}
+
+/// A point transformed by `m`.
+fn apply(m: &[f64; 12], p: &[f64; 3]) -> [f64; 3] {
+    [0, 1, 2].map(|r| m[r] * p[0] + m[3 + r] * p[1] + m[6 + r] * p[2] + m[9 + r])
+}
+
+/// The inverse of a rotation scaled by the same factor on every axis, and
+/// an origin.
+fn invert_similar(m: &[f64; 12]) -> [f64; 12] {
+    let s2 = m[0] * m[0] + m[1] * m[1] + m[2] * m[2];
+    let s2 = if s2 > 0.0 && s2.is_finite() { s2 } else { 1.0 };
+    let mut r = [0.0; 12];
+    for c in 0..3 {
+        for i in 0..3 {
+            r[c * 3 + i] = m[i * 3 + c] / s2;
+        }
+    }
+    for i in 0..3 {
+        r[9 + i] = -(0..3).map(|j| r[j * 3 + i] * m[9 + j]).sum::<f64>();
+    }
+    r
+}
+
+/// The rotation of `m` (its axes made unit) and its origin.
+fn orthonormal(m: &[f64; 12]) -> [f64; 12] {
+    let mut r = *m;
+    for c in 0..3 {
+        let n = (r[c * 3] * r[c * 3] + r[c * 3 + 1] * r[c * 3 + 1] + r[c * 3 + 2] * r[c * 3 + 2])
+            .sqrt();
+        if n > 0.0 && n.is_finite() {
+            for i in 0..3 {
+                r[c * 3 + i] /= n;
+            }
+        }
     }
     r
 }

@@ -248,3 +248,97 @@ fn merged_storeys_at_another_place_keep_what_they_place() {
     let in_a = bounds(&a, 0..u64::MAX);
     assert!((in_b[0][0] - in_a[0][0] - 7.0).abs() < 1e-6 || in_b != in_a);
 }
+
+/// Every product with geometry of `m`, by `GlobalId`: its bounds in map
+/// coordinates (metres).
+fn map_bounds(m: &Model) -> std::collections::HashMap<String, [f64; 6]> {
+    let engine = Engine::new(
+        m,
+        Options {
+            coordinates: Coordinates::Map,
+            openings: false,
+            ..Options::default()
+        },
+    );
+    let mut out = std::collections::HashMap::new();
+    for p in engine.products() {
+        let Ok(Some(shape)) = engine.product_shape(p) else {
+            continue;
+        };
+        let mut b = [f64::MAX, f64::MAX, f64::MAX, f64::MIN, f64::MIN, f64::MIN];
+        for piece in &shape.pieces {
+            for v in &piece.mesh.positions {
+                let q = shape.placement.point(*v);
+                for (i, x) in [q.x, q.y, q.z].into_iter().enumerate() {
+                    b[i] = b[i].min(x);
+                    b[i + 3] = b[i + 3].max(x);
+                }
+            }
+        }
+        if b[0] <= b[3]
+            && let Ok(Value::String(g)) = m.get(p, "GlobalId")
+        {
+            out.insert(g, b);
+        }
+    }
+    out
+}
+
+#[test]
+fn models_georeferenced_otherwise_stay_in_place() {
+    let Some(mut lib) = setup() else { return };
+    // The buildings of the scene are rotated by 30° on the map and have
+    // another origin than the infrastructure.
+    let names = [
+        "4.3.2.0__Simple-Scene__Building-Architecture.ifc",
+        "4.3.2.0__Simple-Scene__Infra-Road.ifc",
+        "4.3.2.0__Simple-Scene__Infra-Bridge.ifc",
+        "4.3.2.0__Simple-Scene__Building-Landscaping.ifc",
+        "4.3.2.0__Simple-Scene__Building-Hvac.ifc",
+        "4.3.2.0__Simple-Scene__Building-Structural.ifc",
+        "4.3.2.0__Simple-Scene__Infra-Electrical.ifc",
+        "4.3.2.0__Simple-Scene__Infra-Landscaping.ifc",
+        "4.3.2.0__Simple-Scene__Infra-Plumbing.ifc",
+        "4.3.2.0__Simple-Scene__Infra-Rail.ifc",
+    ];
+    let models: Vec<Model> = names
+        .iter()
+        .map(|n| {
+            Model::open(
+                root().join("samples").join(n),
+                &mut lib,
+                OpenOptions::default(),
+            )
+            .unwrap()
+        })
+        .collect();
+    let refs: Vec<&Model> = models.iter().collect();
+    // Spatial elements merged by name (one site for the scene), elements
+    // by shape: what is merged must be where each file puts it.
+    let options = FederateOptions {
+        spatial: SpatialMerge::Name,
+        elements: ElementMerge::Shape,
+        shapes: Some(federation_shapes()),
+        ..FederateOptions::default()
+    };
+    let mut provide = |id: &str| lib.by_id(id);
+    let (m, report) = federate(&refs, &mut provide, &options).unwrap();
+    assert!(m.validate_with(true, None).unwrap().is_valid());
+    assert!(report.files[1].georeferenced && report.files[2].georeferenced);
+    assert!(!report.files[3].georeferenced);
+    let after = map_bounds(&m);
+    let mut compared = 0;
+    for (k, model) in models.iter().enumerate() {
+        for (g, b) in map_bounds(model) {
+            let Some(a) = after.get(&g) else { continue };
+            let d = a
+                .iter()
+                .zip(&b)
+                .map(|(x, y)| (x - y).abs())
+                .fold(0.0, f64::max);
+            assert!(d < 0.01, "{}: {g} moved by {d} m", names[k]);
+            compared += 1;
+        }
+    }
+    assert!(compared > 200, "{compared}");
+}

@@ -950,6 +950,7 @@ function showFederation(report) {
     const unit = UNITS[f.lengthUnit] ?? `${f.lengthUnit} m`;
     if (i === 0) rows.push(["Length unit", unit]);
     else if (f.converted) rows.push(["Length unit", `${unit}, converted`]);
+    if (f.georeferenced) rows.push(["Coordinates", "moved to the base's by the georeferencing"]);
     if (i === 0) rows.push(["Role", "base"]);
     else {
       rows.push(["Merged", `${n(f.spatialMerged)} spatial, ${n(f.elementsMerged)} elements, ${n(f.typesMerged)} types`]);

@@ -105,7 +105,7 @@ pub(super) fn thens(d: &mut Defs) {
     d.each(&["All {i:values_or_types} must be '{value}."], all_must_be);
     d.full_stack(
         &["the value '{varname1}' must be ^{op}^ the value '{varname2}'"],
-        |_, _, _| Err("comparing stored values is not supported".into()),
+        compare_stored,
     );
 }
 
@@ -250,5 +250,43 @@ fn all_must_be(ctx: &mut Ctx<'_, '_>, inst: Option<&Val>, a: &Args) -> StepResul
         one(fail(v, Some(value.to_string()), Some(s)))
     } else {
         none()
+    }
+}
+
+/// `the value 'a' must be ^op^ the value 'b'`: two values stored by earlier
+/// steps, compared as Python does.
+fn compare_stored(ctx: &mut Ctx<'_, '_>, inst: Option<&Val>, a: &Args) -> StepResult {
+    let get = |k: &str| {
+        let name = a.text(k);
+        ctx.stored(name)
+            .ok_or_else(|| format!("no value stored as '{name}'"))
+    };
+    let (v1, v2) = (get("varname1")?, get("varname2")?);
+    let op = a.text("op");
+    let order = || -> Result<std::cmp::Ordering, String> {
+        let unordered = || format!("'{op}' is not supported between these values");
+        match (v1.as_f64(), v2.as_f64(), v1.as_str(), v2.as_str()) {
+            (Some(x), Some(y), _, _) => x.partial_cmp(&y).ok_or_else(unordered),
+            (_, _, Some(x), Some(y)) => Ok(x.cmp(y)),
+            _ => Err(unordered()),
+        }
+    };
+    let passed = match op {
+        "equal to" => v1.py_eq(&v2),
+        "not equal to" => !v1.py_eq(&v2),
+        "greater than" => order()?.is_gt(),
+        "less than" => order()?.is_lt(),
+        "greater than or equal to" => order()?.is_ge(),
+        "less than or equal to" => order()?.is_le(),
+        other => return Err(format!("unknown operator '{other}'")),
+    };
+    if passed {
+        one(pass(inst.cloned().unwrap_or(Val::None)))
+    } else {
+        one(fail(
+            inst.cloned().unwrap_or(Val::None),
+            Some(ctx.ifc.display(&v2)),
+            Some(ctx.ifc.display(&v1)),
+        ))
     }
 }

@@ -16,7 +16,7 @@ mod model;
 mod rules;
 mod val;
 
-pub use api::{attribute, used_in};
+pub use api::{attribute, meets_type_rules, used_in};
 pub use interp::{DEFAULT_FUEL, DEFAULT_STACK, EvalError};
 pub use like::like;
 pub use model::{Model, ReverseIndex};

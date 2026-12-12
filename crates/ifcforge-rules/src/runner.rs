@@ -96,6 +96,9 @@ impl RuleResult {
 
 pub(crate) struct Layer {
     pub instances: Option<Val>,
+    /// The name the step that made the layer stores it under
+    /// (`[stored as 'name']`).
+    pub stored: Option<String>,
 }
 
 /// The state shared by the steps of a scenario.
@@ -136,6 +139,27 @@ impl Ctx<'_, '_> {
 
     pub fn has_tag(&self, tag: &str) -> bool {
         self.tags.iter().any(|t| t.eq_ignore_ascii_case(tag))
+    }
+
+    /// The value stored under `name` by an earlier step
+    /// (`[stored as 'name']`), at the indices of the current value.
+    pub fn stored(&self, name: &str) -> Option<Val> {
+        let layer = self
+            .layers
+            .iter()
+            .rev()
+            .find(|l| l.stored.as_deref() == Some(name))?;
+        let mut v = layer.instances.clone()?;
+        for &i in &self.npath {
+            match v {
+                Val::List(ref items) if i < items.len() => {
+                    let next = items[i].clone();
+                    v = next;
+                }
+                _ => break,
+            }
+        }
+        Some(v)
     }
 
     /// The text of the step before this one in its scenario.
@@ -194,7 +218,10 @@ pub(crate) fn run_feature(
         tags.extend(scenario.tags.iter().cloned());
         let mut visited = None;
         let mut applicable = true;
-        let mut layers = vec![Layer { instances: None }];
+        let mut layers = vec![Layer {
+            instances: None,
+            stored: None,
+        }];
         for step in &steps {
             let Some((def, args)) = registry.iter().find_map(|d| {
                 d.patterns
@@ -275,11 +302,20 @@ fn given(ctx: &mut Ctx<'_, '_>, def: &StepDef, args: &Args) -> Result<StepEnd, S
     }
     let depth = depth_of(&ctx.step.text);
     let current = ctx.instances().cloned().unwrap_or(Val::None);
-    ctx.layers.push(Layer { instances: None });
+    ctx.layers.push(Layer {
+        instances: None,
+        stored: stored_name(&ctx.step.text),
+    });
     let mut path = Vec::new();
     let new = map_given(ctx, def, args, &current, depth, 0, &mut path)?;
     ctx.layers.last_mut().unwrap().instances = Some(new);
     Ok(StepEnd::Continue)
+}
+
+/// The name in `[stored as 'name']` of a step text.
+fn stored_name(text: &str) -> Option<String> {
+    let rest = &text[text.find("[stored as '")? + "[stored as '".len()..];
+    Some(rest[..rest.find('\'')?].to_string())
 }
 
 fn set_instances(ctx: &mut Ctx<'_, '_>, v: Val) {

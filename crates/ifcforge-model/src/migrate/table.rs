@@ -42,6 +42,13 @@
 //! property  Pset_Old.Prop Pset_New           a property of a standard property set that moved
 //!                                            to another one (with `adjust IfcPropertySet
 //!                                            property-moves`)
+//! property-type Pset.Prop IfcOld IfcNew     a property of a standard property set whose
+//!                                            value type changed: an IfcOld value becomes
+//!                                            IfcNew when it meets the type's rules
+//! property-name Pset.Prop NewName            a property of a standard property set that was
+//!                                            renamed (unless the set has NewName already)
+//!                                            (both with `adjust` standard-properties on the
+//!                                            IfcProperty entities)
 //! ```
 //!
 //! Names are case-insensitive; `#` starts a comment.
@@ -77,6 +84,11 @@ pub struct Table {
     /// (property set, property, property set it moved to), names as
     /// written.
     pub moves: Vec<(String, String, String)>,
+    /// (property set, property, old value type, new value type):
+    /// standard properties whose value type changed.
+    pub retypes: Vec<(String, String, String, String)>,
+    /// (property set, property, new name): standard properties renamed.
+    pub prop_renames: Vec<(String, String, String)>,
     /// (entity, attribute) left unset.
     pub unsets: Vec<(String, String)>,
     /// (entity, attribute, property set, property, value type): values of
@@ -225,6 +237,20 @@ impl Table {
                         return Err(format!("{name}:{n}: expected Pset.Property"));
                     };
                     t.moves
+                        .push((pset.to_string(), prop.to_string(), to.to_string()));
+                }
+                ["property-type", from, old, new] => {
+                    let Some((pset, prop)) = from.split_once('.') else {
+                        return Err(format!("{name}:{n}: expected Pset.Property"));
+                    };
+                    t.retypes
+                        .push((pset.to_string(), prop.to_string(), up(old), up(new)));
+                }
+                ["property-name", from, to] => {
+                    let Some((pset, prop)) = from.split_once('.') else {
+                        return Err(format!("{name}:{n}: expected Pset.Property"));
+                    };
+                    t.prop_renames
                         .push((pset.to_string(), prop.to_string(), to.to_string()));
                 }
                 ["adjust", e, what] => {

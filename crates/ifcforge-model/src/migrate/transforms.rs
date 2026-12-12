@@ -11,7 +11,7 @@ use ifcforge_step::{Record, Value};
 
 use ifcforge_step::Population;
 
-use super::{ChangeKind, Migrator, fits, label, ultimate, up};
+use super::{ChangeKind, Migrator, fits, label, select_allows, ultimate, up};
 
 /// The entity a transform produces (for checking references to it).
 pub(super) fn output(what: &str) -> Option<&'static str> {
@@ -828,6 +828,7 @@ pub(super) fn adjust(
         "compound-angles" => compound_angles(m, id, entity, layout, params),
         "unique-names" => unique_names(m, id, entity, layout, params),
         "property-moves" => property_moves(m, id, entity, layout, params),
+        "standard-properties" => standard_properties(m, id, entity, layout, params),
         "attribute-moves" => attribute_moves(m, id, entity, layout, params),
         "address-pset" => address_pset(m, id, entity, layout, params),
         "material-elements" => material_elements(m, entity, layout, params),
@@ -2038,5 +2039,164 @@ fn single_decomposition(
         Some("RelatedObjects"),
         Some(&format!("{} decompositions of one object", rels.len())),
         Some("one"),
+    );
+}
+
+/// What changes in the properties of standard property sets (tables
+/// `property-name`, `property-type`): the new name, the old and new
+/// value types.
+pub(crate) type StandardChange = (Option<String>, Option<(String, String)>);
+type Standard = std::collections::HashMap<u64, StandardChange>;
+
+fn standard(m: &Migrator<'_>) -> Standard {
+    let mut out = Standard::new();
+    let t = m.table;
+    if t.retypes.is_empty() && t.prop_renames.is_empty() {
+        return out;
+    }
+    for pset in m
+        .src
+        .instances_of("IfcPropertySet", true)
+        .unwrap_or_default()
+    {
+        let Ok(Value::String(name)) = m.src.get(pset, "Name") else {
+            continue;
+        };
+        let renames: Vec<(String, String)> = t
+            .prop_renames
+            .iter()
+            .filter(|(p, _, _)| p.eq_ignore_ascii_case(&name))
+            .map(|(_, a, b)| (a.clone(), b.clone()))
+            .collect();
+        let retypes: Vec<(String, (String, String))> = t
+            .retypes
+            .iter()
+            .filter(|(p, _, _, _)| p.eq_ignore_ascii_case(&name))
+            .map(|(_, a, o, n)| (a.clone(), (o.clone(), n.clone())))
+            .collect();
+        if retypes.is_empty() && renames.is_empty() {
+            continue;
+        }
+        let props: Vec<(u64, String)> =
+            list(m.src.get(pset, "HasProperties").unwrap_or(Value::Null))
+                .iter()
+                .filter_map(reff)
+                .filter_map(|p| match m.src.get(p, "Name") {
+                    Ok(Value::String(n)) => Some((p, n)),
+                    _ => None,
+                })
+                .collect();
+        for (p, n) in &props {
+            // Not renamed onto a name the set has already.
+            let rename = renames
+                .iter()
+                .find(|(a, _)| a.eq_ignore_ascii_case(n))
+                .map(|(_, b)| b.clone())
+                .filter(|new| !props.iter().any(|(_, o)| o.eq_ignore_ascii_case(new)));
+            let retype = retypes
+                .iter()
+                .find(|(a, _)| a.eq_ignore_ascii_case(n))
+                .map(|(_, b)| b.clone());
+            if rename.is_some() || retype.is_some() {
+                out.insert(*p, (rename, retype));
+            }
+        }
+    }
+    out
+}
+
+/// `standard-properties`: a property of a standard property set renamed
+/// (table `property-name`) takes its new name; one whose value type
+/// changed (table `property-type`) has a value of the old type take the
+/// new type when the value meets the type's rules (an IfcInteger count becomes an
+/// IfcCountMeasure; a zero IfcLengthMeasure stays, IfcPositiveLengthMeasure
+/// not allowing it).
+fn standard_properties(
+    m: &mut Migrator<'_>,
+    id: u64,
+    entity: &str,
+    layout: &[ifcforge_schema::ir::Slot],
+    params: &mut [Value],
+) {
+    if m.standard.is_none() {
+        let r = standard(m);
+        m.standard = Some(r);
+    }
+    let Some((rename, retype)) = m.standard.as_ref().and_then(|r| r.get(&id)).cloned() else {
+        return;
+    };
+    let at = |n: &str| layout.iter().position(|s| s.name.eq_ignore_ascii_case(n));
+    if let (Some(new), Some(k)) = (rename, at("Name")) {
+        if let Value::String(old) = &params[k] {
+            let old = old.clone();
+            params[k] = Value::String(new.clone());
+            m.note(
+                ChangeKind::ValueMapped,
+                entity,
+                Some("Name"),
+                Some(&old),
+                Some(&new),
+            );
+        }
+    }
+    let (Some((from, ty)), Some(k)) = (retype, at("NominalValue")) else {
+        return;
+    };
+    let Value::Typed(old, inner) = &params[k] else {
+        return;
+    };
+    let d = m.d;
+    let Some(t) = d.type_by_name(&ty) else {
+        return;
+    };
+    // Only a value of the type the standard used before: another one is
+    // what the author chose.
+    if !old.eq_ignore_ascii_case(&from) || !select_allows(d, &layout[k].ty, t.id) {
+        return;
+    }
+    let target = TypeRef::Defined {
+        id: t.id,
+        name: t.name.clone(),
+    };
+    let (value, val) = match (ultimate(d, &target), &**inner) {
+        (TypeRef::Integer | TypeRef::Number, Value::Integer(i)) => {
+            (Value::Integer(*i), ifcforge_eval::Val::Integer(*i))
+        }
+        (TypeRef::Real { .. }, Value::Integer(i)) => {
+            (Value::Real(*i as f64), ifcforge_eval::Val::Real(*i as f64))
+        }
+        (TypeRef::Real { .. } | TypeRef::Number, Value::Real(x)) => {
+            (Value::Real(*x), ifcforge_eval::Val::Real(*x))
+        }
+        (TypeRef::Integer, Value::Real(x)) if x.fract() == 0.0 && x.abs() < 9.0e15 => (
+            Value::Integer(*x as i64),
+            ifcforge_eval::Val::Integer(*x as i64),
+        ),
+        (TypeRef::String { width }, Value::String(text)) => {
+            let n = text.chars().count() as i64;
+            if let Some(w) = width
+                && let ifcforge_schema::ir::Bound::Fixed(max) = w.width
+                && n > max
+            {
+                return;
+            }
+            (
+                Value::String(text.clone()),
+                ifcforge_eval::Val::string(text),
+            )
+        }
+        _ => return,
+    };
+    if !m.meets_type_rules(t.id, &val) {
+        return;
+    }
+    let (old, new) = (old.clone(), t.name.clone());
+    params[k] = Value::Typed(up(&new), Box::new(value));
+    m.note(
+        ChangeKind::ValueMapped,
+        entity,
+        Some("NominalValue"),
+        Some(&old),
+        Some(&new),
     );
 }

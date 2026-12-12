@@ -52,6 +52,7 @@ cargo run --release -p ifcforge-cli -- schema diff IFC4_ADD2_TC1 IFC2X3_TC1
 cargo run --release -p ifcforge-cli -- geometry model.ifc model.glb   # --info: georeferencing
 cargo run --release -p ifcforge-cli -- crs find 45.07 7.69            # EPSG codes at a place; info, to-latlon, to-map, map-conversion
 scripts/build-epsg.py                                             # rewrite the EPSG tables from a pinned pyproj wheel
+scripts/pset-changes.py                                           # standard property set rules of the migration tables
 scripts/check-budgets.sh target/release/ifcforge samples/*.ifc   # same verdict at every budget
 ./scripts/test-c-api.sh                                           # C API, header = exports
 ./scripts/test-bindings.sh                                        # Python, .NET, JavaScript

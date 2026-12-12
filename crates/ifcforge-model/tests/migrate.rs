@@ -141,6 +141,7 @@ fn built_in_tables_name_what_exists() {
                     "virtual-element",
                     "unique-names",
                     "property-moves",
+                    "standard-properties",
                     "attribute-moves",
                     "address-pset",
                     "material-elements",
@@ -162,6 +163,12 @@ fn built_in_tables_name_what_exists() {
         for (e, a, _, _, ty) in &t.into_psets {
             if !has_attribute(&d, e, a) || d.type_by_name(ty).is_none() {
                 bad.push(format!("attribute-into {e}.{a} {ty}"));
+            }
+        }
+        // The value types of standard properties exist on both sides.
+        for (p, n, old, new) in &t.retypes {
+            if s.type_by_name(old).is_none() || d.type_by_name(new).is_none() {
+                bad.push(format!("property-type {p}.{n} {old} {new}"));
             }
         }
         for (a, b) in &t.wider {
@@ -603,4 +610,91 @@ fn ifc2x3_becomes_what_ifc2x_requires() {
             .len(),
         1
     );
+}
+
+/// An IFC4 file with standard properties that IFC4.3 renamed, retyped or
+/// no longer has.
+const IFC4_PROPERTIES: &str = "ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');
+FILE_NAME('properties.ifc','2026-12-12T00:00:00',(''),(''),'ifcforge','ifcforge','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('2u$7jFyl1EYQ8iv9kpXBYm',$,'Project',$,$,$,$,(#4),#2);
+#2=IFCUNITASSIGNMENT((#3));
+#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#4=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#5,$);
+#5=IFCAXIS2PLACEMENT3D(#6,$,$);
+#6=IFCCARTESIANPOINT((0.,0.,0.));
+#7=IFCBUILDING('0Oe0QKD3j2ZRGZhCsrLqJ3',$,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);
+#8=IFCRELAGGREGATES('2bOXJpNTnEaeVo6rdURZy2',$,$,$,#1,(#7));
+#10=IFCPROPERTYSINGLEVALUE('NumberOfStoreys',$,IFCINTEGER(4),$);
+#11=IFCPROPERTYSET('3HfLJ8Ffj5Gx8Ud3cPCuCh',$,'Pset_BuildingCommon',$,(#10));
+#12=IFCPROPERTYSINGLEVALUE('FinishColor',$,IFCLABEL('White'),$);
+#13=IFCPROPERTYSET('1kQq$1GZr7qOFTpmZqZCpU',$,'Pset_AirTerminalTypeCommon',$,(#12));
+#14=IFCPROPERTYSINGLEVALUE('ConnectionSize',$,IFCLENGTHMEASURE(0.),$);
+#15=IFCPROPERTYSINGLEVALUE('Length',$,IFCLENGTHMEASURE(1.5),$);
+#16=IFCPROPERTYSET('0dq5xWTqT7cvdVWPWkAh7u',$,'Pset_CooledBeamTypeActive',$,(#14));
+#17=IFCPROPERTYSET('1Jd3YdFhb4gemDjI2O8Hj1',$,'Pset_DuctSilencerTypeCommon',$,(#15));
+#18=IFCPROPERTYSINGLEVALUE('Reference',$,IFCIDENTIFIER('A-1'),$);
+#19=IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('New'),$);
+#20=IFCPROPERTYSET('0Ap0mzhVz6CRmB$vb4XlqF',$,'Pset_ActuatorTypeCommon',$,(#18,#19));
+#21=IFCPROPERTYSINGLEVALUE('Note',$,IFCLABEL('x'),$);
+#22=IFCPROPERTYSET('3vUYK$x2v8yhGL0bxxzV9W',$,'Pset_CoveringCeiling',$,(#21));
+#30=IFCRELDEFINESBYPROPERTIES('2C7oAfa7r1VBhBYgGrJS_m',$,$,$,(#7),#11);
+#31=IFCRELDEFINESBYPROPERTIES('1pQ1H8kxv8z9tRgQHgK5mC',$,$,$,(#7),#13);
+#32=IFCRELDEFINESBYPROPERTIES('2zV$9mY3P0nvz0XGJ3p2nV',$,$,$,(#7),#16);
+#33=IFCRELDEFINESBYPROPERTIES('0bJ2r4a5X3x8b2NqfHn7aT',$,$,$,(#7),#17);
+#34=IFCRELDEFINESBYPROPERTIES('3sG0hX1Kz5bB7m0w0pVv1Q',$,$,$,(#7),#20);
+#35=IFCRELDEFINESBYPROPERTIES('1yX4cQ7mD9u2Pz6bLr0kTa',$,$,$,(#7),#22);
+ENDSEC;
+END-ISO-10303-21;
+";
+
+#[test]
+fn standard_properties_follow_ifc4x3() {
+    use ifcforge_step::Value;
+    let Some(mut lib) = library() else { return };
+    let model = Model::open_source(
+        Box::new(IFC4_PROPERTIES.as_bytes().to_vec()),
+        &mut lib,
+        OpenOptions::default(),
+    )
+    .unwrap();
+    assert!(model.validate(true).unwrap().is_valid());
+    let lib = std::cell::RefCell::new(lib);
+    let mut provide = |id: &str| -> Result<Rc<SchemaIr>, ModelError> { lib.borrow_mut().by_id(id) };
+    let (out, report) =
+        migrate::migrate(&model, "IFC4X3_ADD2", &mut provide, &MigrateOptions::new()).unwrap();
+    let v = out.validate(true).unwrap();
+    assert!(v.is_valid(), "{v:?}\n{}", report.to_json());
+    let typed = |id: u64| match out.get(id, "NominalValue").unwrap() {
+        Value::Typed(t, _) => t,
+        x => panic!("{x:?}"),
+    };
+    // Retyped (a count), but not when the value breaks the new type's rule
+    // (a zero length is not a positive length).
+    assert_eq!(typed(10), "IFCCOUNTMEASURE");
+    assert_eq!(typed(15), "IFCPOSITIVELENGTHMEASURE");
+    assert_eq!(typed(14), "IFCLENGTHMEASURE");
+    // Renamed.
+    assert_eq!(
+        psets(&out, "Pset_AirTerminalTypeCommon")[0].1,
+        ["FinishColour"]
+    );
+    // No longer standard: kept in sets of the project.
+    assert_eq!(psets(&out, "Pset_ActuatorTypeCommon")[0].1, ["Reference"]);
+    assert_eq!(psets(&out, "ActuatorTypeCommon")[0].1, ["Status"]);
+    assert!(psets(&out, "Pset_CoveringCeiling").is_empty());
+    assert_eq!(psets(&out, "CoveringCeiling")[0].1, ["Note"]);
+    // The moved property's set describes the building too.
+    let moved = psets(&out, "ActuatorTypeCommon")[0].0;
+    let rels = out
+        .instances_of("IfcRelDefinesByProperties", false)
+        .unwrap();
+    assert!(rels.iter().any(|&r| {
+        out.get(r, "RelatingPropertyDefinition").unwrap() == Value::Ref(moved)
+            && out.get(r, "RelatedObjects").unwrap() == Value::List(vec![Value::Ref(7)])
+    }));
 }

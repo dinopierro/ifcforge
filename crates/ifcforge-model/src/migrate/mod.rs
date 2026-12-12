@@ -544,7 +544,7 @@ pub(crate) fn fits(ir: &SchemaIr, ent: EntityId, ty: &TypeRef) -> bool {
 }
 
 /// Whether a value of defined type `tid` may be given (typed) to `ty`.
-fn select_allows(ir: &SchemaIr, ty: &TypeRef, tid: u32) -> bool {
+pub(crate) fn select_allows(ir: &SchemaIr, ty: &TypeRef, tid: u32) -> bool {
     match ultimate(ir, ty) {
         TypeRef::Defined { id, .. } => match &ir.defined_type(*id).underlying {
             Underlying::Select { leaves, .. } => leaves
@@ -749,6 +749,12 @@ pub(crate) struct Migrator<'a> {
     /// Objects decomposed by several relationships of one entity: the
     /// relationships, by id (table correction `single-decomposition`).
     pub(crate) decompositions: Option<HashMap<u64, Vec<u64>>>,
+    /// Standard properties renamed or whose value type changed (tables
+    /// `property-name`, `property-type`): property → (new name, (old
+    /// type, new type)), computed on first use.
+    pub(crate) standard: Option<HashMap<u64, transforms::StandardChange>>,
+    /// The target schema's rules evaluated on values (made on first use).
+    type_check: Option<ifcforge_eval::Model<'a, Model>>,
     /// Instances created while converting the current one, as Part 21
     /// lines (spilled beyond the budget: a large mesh makes many).
     pending: SpillBytes,
@@ -765,6 +771,16 @@ pub(crate) struct Migrator<'a> {
 }
 
 impl<'a> Migrator<'a> {
+    /// Whether `value` meets the WHERE rules of defined type `t` of the
+    /// target schema.
+    pub(crate) fn meets_type_rules(&mut self, t: u32, value: &ifcforge_eval::Val) -> bool {
+        let (src, d) = (self.src, self.d);
+        let check = self
+            .type_check
+            .get_or_insert_with(|| ifcforge_eval::Model::new(src, d));
+        ifcforge_eval::meets_type_rules(check, t, value)
+    }
+
     fn new(
         src: &'a Model,
         d: &'a SchemaIr,
@@ -785,6 +801,8 @@ impl<'a> Migrator<'a> {
             pset_renames: None,
             pending_props: HashMap::new(),
             decompositions: None,
+            standard: None,
+            type_check: None,
             pending: SpillBytes::new(None, None),
             pending_len: 0,
             budget: options.open.memory_budget.map(|b| (b / 8).max(1 << 16)),

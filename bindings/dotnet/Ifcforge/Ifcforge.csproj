@@ -8,7 +8,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <PackageId>Ifcforge</PackageId>
-    <Version>0.6.1</Version>
+    <Version>0.6.2</Version>
     <Authors>Dino Pierro and ifcforge contributors</Authors>
     <Description>Open, navigate, edit, validate and write IFC models (STEP, ifcXML, ifcZIP) with the ifcforge library.</Description>
     <PackageLicenseExpression>AGPL-3.0-only</PackageLicenseExpression>

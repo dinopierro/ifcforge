@@ -1,14 +1,21 @@
-ifcforge 0.6.1 fixes three things in the 3D viewer: models cut by a plane when the camera came close, surfaces covered with dots up close, and glass drawn opaque when the file keeps its style without linking it. Version 0.6.0 converts models between every IFC version, from IFC 1.5.1 to the IFC4.4 previews, so that the result meets what the target version requires, standard property sets included; it writes and reads IFC5 (IFCX), the JSON format of the IFC5 alpha; federation places models georeferenced differently; and the 3D viewer saves the model shown in any format and version.
+ifcforge 0.6.2 fixes federation: merging several models no longer leaves unused placements behind, and an object decomposed in two models is decomposed once. Version 0.6.1 fixes three things in the 3D viewer: models cut by a plane when the camera came close, surfaces covered with dots up close, and glass drawn opaque when the file keeps its style without linking it. Version 0.6.0 converts models between every IFC version, from IFC 1.5.1 to the IFC4.4 previews, so that the result meets what the target version requires, standard property sets included; it writes and reads IFC5 (IFCX), the JSON format of the IFC5 alpha; federation places models georeferenced differently; and the 3D viewer saves the model shown in any format and version.
 
-## Fixed in 0.6.1
+## Fixed in 0.6.2
+
+- **Federation warnings**: when a model was brought into the base's coordinates, or placed under a storey merged by name, its placements got new ones but the old ones stayed in the file, used by nothing; a placement replaced twice also left the one in between. The buildingSMART rule IFC106 reported each of them (152 warnings on the buildingSMART sample scene federated by name, 692 in IFC2x3). They are no longer written.
+- **An object decomposed twice**: an object in two models with parts in each (a roof made of slabs in the architecture model and of beams in the structural one) ended up with two `IfcRelAggregates`, which IFC2x3 forbids for a roof (`IfcRoof` WR1). It now has one, with the parts of both. See [federation](https://github.com/dinopierro/ifcforge/blob/main/docs/federation.md).
+
+## In 0.6.1
+
+### Fixed in 0.6.1
 
 - **Models cut by a plane up close**: zooming brings the camera up to 2 mm from a surface, but the near plane of the view never came closer than 1 cm, so a surface that close was cut away and the model looked sliced. The near plane now comes as close as the camera can.
 - **Dotted surfaces up close**: the shading of each pixel was computed from positions in the model's coordinates, too large for the 32-bit precision of graphics cards when seen from close by; walls and roofs looked covered with dots. It is now computed from positions relative to the camera, and surfaces stay smooth at any distance, in WebGPU and WebGL.
 - **Glass drawn opaque**: some exports (Revit, for curtain wall panels) keep a material's surface style, with its transparency, without linking it to the material or to the geometry. A material that nothing styles now takes the colour of the surface style of the same name, when every style of that name gives the same one; the Details panel says the colour was found by name. The glazed panels of a curtain wall are drawn as transparent glass instead of opaque grey. See [geometry](https://github.com/dinopierro/ifcforge/blob/main/docs/geometry.md).
 
-## In 0.6.0
+### In 0.6.0
 
-### New in 0.6.0
+#### New in 0.6.0
 
 - **Conversion between every IFC version**: IFC2x2 (with IFC 1.5.1, 2.0 and 2x) and IFC4.4 join IFC2x3, IFC4 and IFC4.3, up and down. The result meets what the target version requires, not only its schema: from IFC2x3 to IFC4, door and window styles become types, generic distribution elements the entity their type names, material lists constituent sets; from IFC4 to IFC4.3, what IFC4.3 deprecates (buildingSMART rule IFC102) goes into the attributes and property sets that replace it; down to IFC2x3, styles are grouped in one assignment, a currency becomes its enumeration item again, nested ports are connected to their elements and a placement shared by several products is copied for each; down to IFC2x, surface styles, port connections and decompositions follow IFC2x. An enumeration item the target lacks becomes `USERDEFINED` with the item kept. The four Duplex models (IFC2x3, 790,000 instances) convert to IFC4, IFC4.3 and IFC2x and back with no schema error and no rule failure their source does not have. See [migrating between schema versions](https://github.com/dinopierro/ifcforge/blob/main/docs/model.md#migrating-between-schema-versions).
 - **Standard property sets follow the version written**, in both directions between IFC2x3, IFC4 and IFC4.3, as the property set definitions of the buildingSMART rules (PSE001) say: renamed properties take their new name, a value whose type changed takes the new type when it meets that type's rules, and properties or sets no longer standard move to sets named without `Pset_`. A converted model has the PSE001 results of its source.

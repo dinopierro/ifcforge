@@ -7,7 +7,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ifcforge"
-version = "0.6.1"
+version = "0.6.2"
 description = "Open, navigate, edit, validate and write IFC models (STEP, ifcXML, ifcZIP) with the ifcforge library"
 readme = "README.md"
 license = { text = "AGPL-3.0-only" }

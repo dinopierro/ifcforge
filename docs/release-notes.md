@@ -4,6 +4,10 @@ ifcforge 0.4.2 shows everything about the product selected in the 3D viewer: whe
 
 - **Everything about the selected product** in the Details panel of the viewer, at the top: where it is in the model (project, site, building, storey, and the wall and opening a door or window fills); its property and quantity sets with the units of the project, its own and its type's; its materials, down to each layer of a layer set with its thickness; its type, classifications and documents; every attribute; and every relationship that refers to it, with links that select the products on the other side. The same code reads IFC2x3, IFC4 and IFC4.3. A selection takes a few tens of milliseconds on a 13 MB Revit model. See [the web application](https://github.com/dinopierro/ifcforge/blob/main/docs/web.md#view-a-file-in-3d).
 
+### Fixed in 0.4.2
+
+- `<ifc-viewer>` on a phone: *Details* opened the panel at the top of the frame, over a strip of the scene, with empty space under it. The panel now sits in the lower half of the frame, or covers the scene under the bar when the frame is short (the home page's), and *Details* again shows the scene.
+
 ## New in 0.4.1
 
 - **Any model on the home page**: under the viewer of the [home page](https://dinopierro.github.io/ifcforge/), *Address of an IFC file* shows the model at that address. The address goes in the page's link (`?model=`), so the link opens straight on that model and can be shared. A link opens a larger model, the Acerno viaduct (IFC4X3, 33 MB, from the public test files of [web-ifc](https://github.com/ThatOpen/engine_web-ifc)). A file of another site is shown when that site allows it (CORS), as GitHub's raw files do.

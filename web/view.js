@@ -963,6 +963,10 @@ function setPanel(open) {
   redraw();
 }
 $("panel-toggle").addEventListener("click", () => setPanel($("panel").hidden));
+// The bar's height (it wraps on narrow screens), for a panel placed under it.
+new ResizeObserver(() => {
+  document.documentElement.style.setProperty("--bar", `${document.querySelector(".bar").offsetHeight}px`);
+}).observe(document.querySelector(".bar"));
 // iOS and iPadOS map `accept` to known file types: extensions they do not
 // know (.ifc, .ifcXML, .ifcZIP) would be greyed out and could not be
 // picked. There, accept any file: the format is detected from the content.

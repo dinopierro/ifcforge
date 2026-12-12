@@ -73,3 +73,9 @@ body.panel-open .loader{right:340px}
 .side .ref small,.side .rel-head small,.side .rel-line small{display:inline;font-size:12px;margin:0;color:var(--mute)}
 .side button.link{border:0;background:none;padding:0;font:inherit;color:var(--accent);cursor:pointer;text-align:left;text-decoration:underline;text-underline-offset:2px}
 .side .muted{color:var(--mute)}
+/* Inside another site's page on a narrow screen: the panel at the bottom,
+   half of the frame (the frame is short), the scene above it. */
+@media (max-width:700px){body.embed .side{top:auto;height:50vh}body.embed.panel-open #scene,body.embed.panel-open #labels{height:50vh;height:50dvh}body.embed.panel-open .loader{bottom:50vh}}
+/* A short frame on a narrow screen: the panel covers the scene under the
+   bar; Details again shows the scene. */
+@media (max-width:700px) and (max-height:520px){body.embed .side{top:var(--bar,72px);height:auto}body.embed.panel-open #scene,body.embed.panel-open #labels{height:100vh;height:100dvh}body.embed.panel-open .loader{bottom:0}}

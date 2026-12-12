@@ -151,7 +151,7 @@ The viewer is also a component for any site: two lines of HTML show an IFC file 
 | `renderer` | `webgpu` or `webgl2`. Default: WebGPU where the browser has it. |
 | `viewer` | The address of `view.html`, for a viewer hosted elsewhere. |
 
-The element's size is set like any block's (CSS `height`, `width`); its default height is 480 pixels.
+The element's size is set like any block's (CSS `height`, `width`); its default height is 480 pixels. On a narrow screen *Details* opens the panel in the lower half of the frame, or over the whole scene under the bar when the frame is shorter than 520 pixels; *Details* again shows the scene.
 
 While the file loads, a card in the middle of the viewer shows one progress bar for the whole load: the download, the engine and the schema, then the meshing, with the stage and the count of products meshed. If the file cannot be shown, the card says why. The full viewer (`view.html`) shows the same card.
 

@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "ifcforge-author"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ifcforge-crs",
  "ifcforge-geometry",
@@ -17,7 +17,7 @@ dependencies = [
 
 [[package]]
 name = "ifcforge-check"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ifcforge-eval",
  "ifcforge-express",
@@ -29,7 +29,7 @@ dependencies = [
 
 [[package]]
 name = "ifcforge-cli"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ifcforge-check",
  "ifcforge-crs",
@@ -44,11 +44,11 @@ dependencies = [
 
 [[package]]
 name = "ifcforge-crs"
-version = "0.5.0"
+version = "0.5.1"
 
 [[package]]
 name = "ifcforge-eval"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ifcforge-express",
  "ifcforge-schema",
@@ -57,7 +57,7 @@ dependencies = [
 
 [[package]]
 name = "ifcforge-express"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -65,7 +65,7 @@ dependencies = [
 
 [[package]]
 name = "ifcforge-ffi"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ifcforge-author",
  "ifcforge-check",
@@ -80,7 +80,7 @@ dependencies = [
 
 [[package]]
 name = "ifcforge-geometry"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ifcforge-check",
  "ifcforge-model",
@@ -91,7 +91,7 @@ dependencies = [
 
 [[package]]
 name = "ifcforge-model"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ifcforge-check",
  "ifcforge-eval",
@@ -104,7 +104,7 @@ dependencies = [
 
 [[package]]
 name = "ifcforge-rules"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ifcforge-check",
  "ifcforge-crs",
@@ -117,7 +117,7 @@ dependencies = [
 
 [[package]]
 name = "ifcforge-schema"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ifcforge-express",
  "serde",
@@ -126,7 +126,7 @@ dependencies = [
 
 [[package]]
 name = "ifcforge-step"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ifcforge-express",
  "ifcforge-schema",
@@ -134,7 +134,7 @@ dependencies = [
 
 [[package]]
 name = "ifcforge-web"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ifcforge-check",
  "ifcforge-geometry",

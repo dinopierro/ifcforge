@@ -8,6 +8,7 @@ The buildingSMART Validation Service checks IFC files against normative rules wr
 - ifcforge implements every step the rules use, in Rust, following what the validation service does (its steps are in Python, on IfcOpenShell): which instances a step selects, how a value is compared, what counts as an error. Where the validation service reads a value in a way that looks unintended, ifcforge reads it the same way, so that both give the same outcome.
 - A rule tagged `@disabled` is skipped, as the validation service does. A rule tagged `@industry-practice` gives warnings; the others give errors.
 - Geometry steps (self-intersections, continuity of alignment segments, placements along an alignment) use the geometry engine of ifcforge (see [geometry](geometry.md)).
+- One deviation: 63 rows of the property set tables of IFC2x3 and IFC4 (`pset_definitions.csv`: 34 and 29, among them `Pset_BeamCommon` and `Pset_RoofCommon`) are written with Python literals (`None`) or a missing quote, which the validation service cannot read (it fails on them, so PSE001 does not check those sets). ifcforge reads them repaired and checks the sets; the `note` of the rule names the rows read so.
 - A step that cannot be run on a file (a table the rules do not have for its schema, data that is not embedded) makes its rule *not performed*, with the reason; it never stops the check.
 
 The rules apply to IFC2x3, IFC4 and IFC4.3 files that could be read and validated against their schema.

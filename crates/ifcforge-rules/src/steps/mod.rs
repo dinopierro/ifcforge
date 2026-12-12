@@ -11,7 +11,7 @@ mod attributes;
 mod crs;
 mod entities;
 mod existence;
-mod psets;
+pub(crate) mod psets;
 mod relations;
 pub(crate) mod topology;
 mod values;

@@ -144,7 +144,13 @@ fn rule(
         status,
         errors,
         warnings,
-        note: r.problems.join("; "),
+        note: r
+            .problems
+            .iter()
+            .chain(&r.deviations)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("; "),
     }
 }
 

@@ -132,6 +132,10 @@ fn table(schema: &str, name: &str, lower: bool) -> Result<Rc<Table>, String> {
 fn accepted_for(schema: &str, table_name: &str, set: &str) -> Result<Rc<Option<Accepted>>, String> {
     let key = (schema.to_string(), table_name.to_string(), set.to_string());
     if let Some(a) = ACCEPTED.with(|c| c.borrow().get(&key).cloned()) {
+        // Read repaired for an earlier file: noted again for this one.
+        if a.as_ref().as_ref().is_some_and(|a| a.repaired) {
+            REPAIRED.with(|r| r.borrow_mut().insert(set.to_string()));
+        }
         return Ok(a);
     }
     let defs = table(schema, table_name, false)?;
@@ -172,13 +176,95 @@ struct Accepted {
     data_types: Vec<Json>,
     applicable_entities: Vec<String>,
     with_types: Vec<(String, Option<String>)>,
+    /// Its row could be read only once repaired.
+    repaired: bool,
 }
 
-fn make_obj(s: &str) -> Result<Json, String> {
+thread_local! {
+    /// Table rows read only once repaired, since the last `take_repaired`.
+    static REPAIRED: std::cell::RefCell<std::collections::BTreeSet<String>> = Default::default();
+}
+
+/// The table rows read only once repaired since the last call (the
+/// reference implementation cannot read them).
+pub(crate) fn take_repaired() -> Vec<String> {
+    REPAIRED.with(|r| std::mem::take(&mut *r.borrow_mut()).into_iter().collect())
+}
+
+/// `make_obj`: a cell of a table written as a Python literal, read as
+/// JSON once its quotes are made double. Some rows of the published tables
+/// are not JSON then (`None`, a missing opening quote); the reference
+/// implementation fails on them, here they are repaired and noted under
+/// the name `row`.
+fn make_obj(s: &str, row: &str) -> Result<Json, String> {
     if s.is_empty() {
         return Ok(Json::String(String::new()));
     }
-    serde_json::from_str(&s.replace('\'', "\"")).map_err(|e| e.to_string())
+    let text = s.replace('\'', "\"");
+    match serde_json::from_str(&text) {
+        Ok(v) => Ok(v),
+        Err(e) => match serde_json::from_str(&repair(&text)) {
+            Ok(v) => {
+                REPAIRED.with(|r| r.borrow_mut().insert(row.to_string()));
+                Ok(v)
+            }
+            Err(_) => Err(e.to_string()),
+        },
+    }
+}
+
+/// Python literals outside strings made JSON: `None`, `True`, `False`, and
+/// a name that lost its quotes (`[IfcX]`) or its opening one (`: IfcX"`).
+fn repair(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 16);
+    let mut chars = text.chars().peekable();
+    let mut in_string = false;
+    while let Some(c) = chars.next() {
+        if in_string {
+            out.push(c);
+            match c {
+                '\\' => {
+                    if let Some(n) = chars.next() {
+                        out.push(n);
+                    }
+                }
+                '"' => in_string = false,
+                _ => {}
+            }
+            continue;
+        }
+        if c == '"' {
+            in_string = true;
+            out.push(c);
+        } else if c.is_ascii_alphabetic() || c == '_' {
+            let mut word = String::from(c);
+            while let Some(&n) = chars.peek() {
+                if n.is_ascii_alphanumeric() || n == '_' {
+                    word.push(n);
+                    chars.next();
+                } else {
+                    break;
+                }
+            }
+            match word.as_str() {
+                "None" | "null" => out.push_str("null"),
+                "True" | "true" => out.push_str("true"),
+                "False" | "false" => out.push_str("false"),
+                // A name that lost its quotes, or its opening one.
+                _ => {
+                    out.push('"');
+                    out.push_str(&word);
+                    out.push('"');
+                    if chars.peek() == Some(&'"') {
+                        chars.next();
+                    }
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 fn accepted(defs: &Table, name: &str) -> Result<Option<Accepted>, String> {
@@ -190,7 +276,7 @@ fn accepted(defs: &Table, name: &str) -> Result<Option<Accepted>, String> {
         template_type: get("template_type"),
         ..Accepted::default()
     };
-    if let Json::Array(props) = make_obj(&get("property_definitions"))? {
+    if let Json::Array(props) = make_obj(&get("property_definitions"), name)? {
         for p in props {
             a.property_names
                 .push(p["property_name"].as_str().unwrap_or("").to_string());
@@ -201,7 +287,7 @@ fn accepted(defs: &Table, name: &str) -> Result<Option<Accepted>, String> {
             }
         }
     }
-    let entities: Vec<String> = match make_obj(&get("applicable_entities"))? {
+    let entities: Vec<String> = match make_obj(&get("applicable_entities"), name)? {
         Json::Array(v) => v
             .iter()
             .filter_map(|e| e.as_str().map(str::to_string))
@@ -233,6 +319,7 @@ fn accepted(defs: &Table, name: &str) -> Result<Option<Accepted>, String> {
             })
             .collect();
     }
+    a.repaired = REPAIRED.with(|r| r.borrow().contains(name));
     Ok(Some(a))
 }
 
@@ -682,5 +769,50 @@ fn conversion_unit(ctx: &mut Ctx<'_, '_>, inst: Option<&Val>, a: &Args) -> StepR
             }
         }
         _ => none(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn python_literals_are_repaired() {
+        let text = r#"[{"a": None, "b": True, "c": "None", "d": {"instance": IfcX", "e": False, "f": [IfcY]}}]"#;
+        let v: Json = serde_json::from_str(&repair(text)).unwrap();
+        assert_eq!(v[0]["a"], Json::Null);
+        assert_eq!(v[0]["b"], Json::Bool(true));
+        assert_eq!(v[0]["c"], "None");
+        assert_eq!(v[0]["d"]["instance"], "IfcX");
+        assert_eq!(v[0]["d"]["e"], Json::Bool(false));
+        assert_eq!(v[0]["d"]["f"][0], "IfcY");
+    }
+
+    /// Every row of the property and quantity set tables is read, repaired
+    /// where the published text is not JSON.
+    #[test]
+    fn every_definition_is_read() {
+        let mut repaired = 0;
+        for schema in ["IFC2X3", "IFC4", "IFC4X3"] {
+            for table in ["pset_definitions", "qto_definitions"] {
+                let Some(text) = crate::tables::text(&format!("{schema}/{table}.csv")) else {
+                    continue;
+                };
+                for row in crate::tables::dicts(text) {
+                    let name = row.get("Name").cloned().unwrap_or_default();
+                    for col in ["property_definitions", "applicable_entities"] {
+                        let cell = row.get(col).cloned().unwrap_or_default();
+                        assert!(
+                            make_obj(&cell, &name).is_ok(),
+                            "{schema}/{table} {name} {col}"
+                        );
+                    }
+                }
+                repaired += take_repaired().len();
+            }
+        }
+        // The rows of IFC2X3 and IFC4 the reference implementation cannot
+        // read (34 and 29 in ifc-gherkin-rules 669bc4a).
+        assert_eq!(repaired, 63);
     }
 }

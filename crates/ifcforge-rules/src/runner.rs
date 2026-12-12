@@ -60,6 +60,9 @@ pub struct RuleResult {
     /// Steps that could not be run: a step no implementation matches, or
     /// one that failed on the data. The rule may then be incomplete.
     pub problems: Vec<String>,
+    /// Where the rule was run otherwise than the reference implementation
+    /// (table rows it cannot read, read here once repaired).
+    pub deviations: Vec<String>,
 }
 
 impl RuleResult {
@@ -205,7 +208,9 @@ pub(crate) fn run_feature(
         more_errors: 0,
         more_warnings: 0,
         problems: Vec::new(),
+        deviations: Vec::new(),
     };
+    crate::steps::psets::take_repaired();
     let mut kept = 0;
     for scenario in &feature.scenarios {
         let steps: Vec<Step> = feature
@@ -272,6 +277,14 @@ pub(crate) fn run_feature(
                 }
             }
         }
+    }
+    let repaired = crate::steps::psets::take_repaired();
+    if !repaired.is_empty() {
+        result.deviations.push(format!(
+            "{} rows of the property set definitions are not readable by the reference implementation and were read repaired: {}",
+            repaired.len(),
+            repaired.join(", ")
+        ));
     }
     result
 }
